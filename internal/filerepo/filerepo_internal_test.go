@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -102,9 +103,18 @@ func TestNewInternal_NonExistentDir(t *testing.T) {
 }
 
 func TestNewInternal_FilepathAbsError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows forbids removing the active working directory")
+	}
 	dir := t.TempDir()
 	t.Chdir(dir)
-	_ = os.RemoveAll(dir)
+	t.Setenv("PWD", "")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Skipf("cannot remove active working directory: %v", err)
+	}
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("os.Getwd succeeds on unlinked working directory on this platform")
+	}
 
 	repo, err := New("relative_path", Options{})
 	if err == nil {

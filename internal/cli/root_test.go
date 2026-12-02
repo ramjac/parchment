@@ -14,22 +14,33 @@ type cliRunner struct {
 	dir  string
 }
 
+func evalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // newCLI isolates the CLI from the real home directory and returns a runner
 // whose working directory is an ordinary temporary folder.
 func newCLI(t *testing.T) cliRunner {
 	t.Helper()
-	home := t.TempDir()
+	t.Cleanup(Close)
+	home := evalTempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PARCHMENT_CONFIG", "")
 	t.Setenv("PARCHMENT_UNDO_LIMIT", "100")
-	dir := t.TempDir()
+	dir := evalTempDir(t)
 	t.Chdir(dir)
 	return cliRunner{t: t, home: home, dir: dir}
 }
 
 func (c cliRunner) run(args ...string) (string, error) {
 	c.t.Helper()
+	defer Close()
 	var stdout, stderr bytes.Buffer
 	cmd := New(&stdout, &stderr)
 	cmd.SetArgs(args)
@@ -39,6 +50,7 @@ func (c cliRunner) run(args ...string) (string, error) {
 
 func (c cliRunner) runWithStderr(args ...string) (string, string, error) {
 	c.t.Helper()
+	defer Close()
 	var stdout, stderr bytes.Buffer
 	cmd := New(&stdout, &stderr)
 	cmd.SetArgs(args)

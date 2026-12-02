@@ -40,16 +40,37 @@ func ValidateDirectives(p Presentation) error {
 
 	for _, match := range codeDirectiveRE.FindAllStringSubmatch(p.Source, -1) {
 		relpath := match[1]
-		if filepath.IsAbs(relpath) {
+		if isAbsoluteOrRootedDirectivePath(relpath) {
 			return fmt.Errorf("code directive path %q must not be absolute", relpath)
 		}
-		cleaned := filepath.Clean(relpath)
-		if strings.HasPrefix(cleaned, "..") || strings.Contains(cleaned, "/../") {
+		if escapesParentDirectivePath(relpath) {
 			return fmt.Errorf("code directive path %q cannot traverse outside parent directory", relpath)
 		}
 	}
 
 	return nil
+}
+
+func isAbsoluteOrRootedDirectivePath(relpath string) bool {
+	if filepath.IsAbs(relpath) || strings.HasPrefix(relpath, "/") || strings.HasPrefix(relpath, `\`) {
+		return true
+	}
+	return len(relpath) >= 2 &&
+		((relpath[0] >= 'a' && relpath[0] <= 'z') || (relpath[0] >= 'A' && relpath[0] <= 'Z')) &&
+		relpath[1] == ':'
+}
+
+func escapesParentDirectivePath(relpath string) bool {
+	normalized := strings.ReplaceAll(relpath, `\`, "/")
+	for _, part := range strings.Split(normalized, "/") {
+		if part == ".." {
+			return true
+		}
+	}
+	cleaned := filepath.Clean(relpath)
+	return cleaned == ".." ||
+		strings.HasPrefix(cleaned, "../") ||
+		strings.HasPrefix(cleaned, `..\`)
 }
 
 // ExpandDirectives resolves .image and .code directives within a presentation's slide content.
@@ -195,14 +216,14 @@ func loadCodeSnippet(baseDir, relpath, bounds string) (string, error) {
 		return "", errors.New("cannot resolve .code directive without a base directory")
 	}
 
-	if filepath.IsAbs(relpath) {
+	if isAbsoluteOrRootedDirectivePath(relpath) {
 		return "", fmt.Errorf("code directive path %q must not be absolute", relpath)
 	}
 
-	cleaned := filepath.Clean(relpath)
-	if strings.HasPrefix(cleaned, "..") || strings.Contains(cleaned, "/../") {
+	if escapesParentDirectivePath(relpath) {
 		return "", fmt.Errorf("code directive path %q cannot traverse outside parent directory", relpath)
 	}
+	cleaned := filepath.Clean(relpath)
 
 	fullPath := filepath.Join(baseDir, cleaned)
 

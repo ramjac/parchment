@@ -7,6 +7,26 @@ phases and merged PR checklists are intentionally omitted. See the
 
 ## Cross-platform support and 1.0 releases
 
+> **Status: Partially complete.** Lossless handling of Windows-authored
+> plain-text notes (UTF-8 with/without BOM, UTF-16LE/BE, Windows-1252,
+> ISO-8859-1, Shift-JIS, and per-boundary LF/CRLF/CR preservation across edits,
+> undo/redo, and recovery) is implemented for the Notes TUI (`internal/notetext`,
+> `internal/filerepo/note_text.go`, `internal/tui/editor/text.go`,
+> `internal/tui/note_recovery.go`, and `--encoding` in `internal/cli/tui.go`),
+> though it does not apply to noninteractive note CLI commands or typed
+> artifacts. Platform-specific file locking and directory sync
+> (`internal/filerepo/lock_*.go`, `dirsync_*.go`), `.gitattributes` LF checkout
+> rules, and cross-platform test portability fixes are in place. CI
+> (`.github/workflows/ci.yml`, running on `ubuntu-latest`) now runs
+> `go test -race` on Linux, smoke-tests the Linux CLI binary, and cross-builds
+> static binaries while compiling and vetting all production and test packages
+> for `linux/amd64`, `linux/arm64`, `darwin/arm64`, `darwin/amd64`,
+> `windows/amd64`, and `windows/arm64`. Linux `amd64` prerelease packaging
+> exists (`.github/workflows/release.yml`,
+> `.github/scripts/package-linux-release.sh`). Manual native macOS/Windows test
+> execution and interactive terminal validation, multi-platform 1.0 release
+> packages and checksums, and platform documentation remain open.
+
 Make ordinary Windows-authored Markdown usable on every supported platform,
 and prepare native Linux, macOS, and Windows releases for 1.0.0.
 
@@ -22,6 +42,22 @@ and prepare native Linux, macOS, and Windows releases for 1.0.0.
   existing beta releases Linux-only until the additional packages are ready.
 
 ## Long-document reader loading and rendering
+
+> **Status: Partially complete.** Provisional bounded preview, progressive
+> ~500-source-line verified batches, bounded viewport
+> (`internal/tui/documents_reader.go`), streaming document-root Glamour layout
+> (`third_party/glamour`), lazy per-block image decoding, conservative preflight
+> checks and explicit resource limits (`internal/tui/documents_images.go`),
+> post-load checkpoint indexing with asynchronous distant-window reconstruction
+> and a bounded 16 MiB search index (`internal/tui/reader_window.go`), and Linux
+> benchmarks plus a PTY harness (`internal/tui/novel_bench_test.go`,
+> `internal/tui/testdata/reader-open-pty.go`) are implemented. Initial loading
+> still renders and retains the full document until completion (and ineligible
+> documents retain it afterward), chart/sheet expansion runs before streaming,
+> parsing/expanded buffers/spreadsheet evaluation/temporary image decoding are
+> not yet fully bounded or cancellable, width changes repeat the full render
+> without reflow position restoration, and controlled multi-size/physical-terminal
+> comparisons remain open.
 
 Investigate reducing the work and memory needed to open long documents. The
 reader can show a bounded provisional full-screen preview before indexing,
@@ -71,6 +107,17 @@ workloads and measurement limitations.
 
 ## Expanding the maximum usable file size
 
+> **Status: Partially complete.** Reader rendered-output and expanded-content
+> limits were raised from 64 MiB to 256 MiB (`internal/tui/documents_images.go`,
+> `internal/printing/embedded.go`) independently of the 16 MiB
+> `artifactfile.MaxFileSize` cap, explicit reader limits fail cleanly without
+> altering source files, and exploratory 16 MiB repeated-novel PTY measurements
+> are recorded in `docs/Performance_Baselines.md`. The 16 MiB file cap remains
+> unchanged; testing larger and varied files (including media and structured
+> content) across open, edit, save, recovery, and history, reviewing all file,
+> reader, media, and editor limits together, and designing source/reopen
+> position restoration remain open.
+
 Investigate supporting files larger than the current 16 MiB Markdown artifact
 and plain-note file cap. This cap is an application-defined safeguard, not a
 Markdown or Go limit; raising the constant alone does not establish that
@@ -111,6 +158,19 @@ for the setup and other reader limits.
 
 ## Spreadsheet edit, recalculation, and save
 
+> **Status: Partially complete.** Scalar-formula spill discovery
+> (`internal/spreadsheet/spill.go`) and streaming aggregate evaluation
+> (`internal/spreadsheet/formula.go`) reduced the mortgage-budget edit,
+> recalculate, and save benchmark median from ~151 ms / 84 MB to 50.3 ms /
+> 47.6 MB/op, and separate scrolling and sheet-switching benchmarks exist
+> (`internal/tui/large_spreadsheet_bench_test.go`,
+> `internal/spreadsheet/workload_bench_test.go`). Separate profiling of
+> recalculation, rendering, serialization, history, and atomic persistence,
+> dependent-only recalculation (`internal/tui/spreadsheet.go:computeValues`
+> still re-evaluates the active sheet with a fresh evaluator), and reducing
+> full workbook cloning/re-encoding on save (`internal/spreadsheet/spreadsheet.go`,
+> `internal/filerepo/spreadsheets.go`) remain open.
+
 Investigate the cost of a single cell edit in large workbooks. An earlier
 exploratory model benchmark on the mortgage-and-budget fixture measured about
 151 ms and 84 MB cumulatively for editing an input, recalculating, and saving.
@@ -132,6 +192,18 @@ costs still warrant separate profiling.
 
 ## Presentation save cost
 
+> **Status: Partially complete.** The main save path is optimized
+> (`internal/presentation/presentation.go`, `internal/filerepo/presentations.go`,
+> `internal/filerepo/filerepo.go`, `internal/filerepo/history.go`): source-only
+> saves reuse the raw `parchment-presentation` JSON block via a fingerprint,
+> redundant workbook/image copies were removed, `updateCanonical` skips the
+> redundant history re-encode check, and save/recovery benchmarks are in
+> `internal/tui/history_bench_test.go`. Optimizing recovery-draft writes
+> (`internal/tui/presentation.go:saveRecovery` and
+> `internal/tui/recovery.go:presentationRecoveryData` still JSON-marshal the
+> full baseline presentation, including embedded images, and workbook on
+> autosave) remains open.
+
 For the 251-slide history presentation, three single-iteration Linux
 benchmarks now measure a service save at a 31.1 ms median and 33.6 MB/op with
 embedded media, and 12.1 ms and 3.24 MB/op without media. The editor edit/save
@@ -151,6 +223,19 @@ retaining exact history snapshot reconstruction checks.
 
 ## Embedded media memory
 
+> **Status: Partially complete (early progress).** The document reader caps
+> retained scaled image data (`maxReaderImageBytes = 64 MiB`,
+> `maxReaderImages = 4,096` in `internal/tui/documents_images.go`) and decodes
+> images lazily during streaming, `termimg.DecodeImage` bounds pixel dimensions
+> (16M pixels) before decoding, `BenchmarkEmbeddedMedia`
+> (`internal/tui/media_bench_test.go`) exercises ANSI half-block rendering, and
+> `internal/artifactfile/file_test.go` verifies rejection above the 16 MiB cap.
+> Fresh-process peak and retained RSS measurements while paging through media
+> (isolated from fixture setup), measurements under Kitty/Sixel/iTerm2 and near
+> the 16 MiB artifact cap, and auditing/bounding presentation
+> `imageRenderCache` (`internal/tui/presentation.go`, currently unbounded)
+> remain open.
+
 Measure real application memory while navigating image-heavy documents and
 presentations before optimizing. Existing benchmarks reported about 140-153
 MiB test-process RSS, which includes fixture setup and does not isolate the
@@ -164,6 +249,21 @@ running application.
 - Verify rendered output and clean refusal of oversized artifacts.
 
 ## Raising text editor size limits
+
+> **Status: Not started.** The shared native editor
+> (`internal/tui/editor/editor.go`, `internal/tui/editor/text.go`) still stores
+> full `Lines [][]rune` snapshots for undo/redo (`undoStack`), rebuilds
+> `Value()` on every insertion in `allowInsertion`, and processes full text for
+> save, recovery, find, preview, and history. Although `editor.Model` maintains
+> a `contentRevision` counter (used for document editor outline caching in
+> `internal/tui/documents_editor.go`), `dirty()` in notes
+> (`internal/tui/model.go`), documents (`internal/tui/documents.go`), and
+> presentations (`internal/tui/presentation.go`) still compares full text; the
+> 1,000,000-byte / 10,000-line limits remain duplicated between
+> `internal/notetext/text.go` and `internal/tui/model.go:isUnpreservableText`
+> (and are not checked up front by `internal/tui/presentation.go` on
+> `SetValue`); and large-note workloads beyond the 42 KB guide note remain to
+> be added.
 
 The shared native text editor refuses text over 1,000,000 UTF-8 bytes or
 10,000 lines. That prevents opening long plain-text files as notes; for
@@ -207,6 +307,23 @@ explicit cap that protects memory.
   unchanged, and record results before choosing new limits.
 
 ## Startup with unresponsive terminals
+
+> **Status: Partially complete.** Blocking startup background-color detection
+> (`lipgloss.HasDarkBackground`) was replaced by nonblocking `theme.AutoDark()`
+> (using `COLORFGBG` with a dark fallback) plus asynchronous
+> `tea.RequestBackgroundColor` in `terminalModel.Init()` and live re-theming
+> via `Model.updateBackgroundTheme` (`internal/tui/theme/theme.go`,
+> `internal/tui/model.go`). Image protocol detection
+> (`internal/tui/termimg/termimg.go:DetectProtocol`) is environment-variable-only,
+> and keyboard enhancement sequences (`internal/tui/keyboard.go`) do not block
+> on queries. In Linux PTY runs with no terminal replies
+> (`internal/tui/testdata/reader-open-pty.go`), *War and Peace* first visible
+> content dropped from ~15 s (including the earlier ~4 s wait noted below) to
+> ~0.22–0.43 s (`docs/Performance_Baselines.md`). Identifying unresponsive real
+> terminals/multiplexers/CI environments, validating Bubble Tea v2 queries and
+> async theme updates in real terminals, and measuring time to first usable
+> view across all artifact types on responsive and unresponsive terminals
+> remain open.
 
 When a terminal does not answer capability queries (the background-color OSC
 11 query and the DA1 device-attributes query), startup waited about 4 seconds

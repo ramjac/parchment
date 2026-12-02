@@ -299,7 +299,7 @@ func TestPathAndEnsureDefault(t *testing.T) {
 	if err != nil || string(data) != defaultFile {
 		t.Fatalf("default config = %q, %v", data, err)
 	}
-	if info, err := os.Stat(filepath.Dir(path)); err != nil || info.Mode().Perm() != 0o700 {
+	if info, err := os.Stat(filepath.Dir(path)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
 		t.Fatalf("config directory = %v, %v", info, err)
 	}
 	if err := os.WriteFile(path, []byte("version = 1\nundo_limit = 50\n"), 0o600); err != nil {

@@ -9,23 +9,65 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: Go build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go build ./cmd/parchment
+      - name: Cross-build CLI and compile tests for Linux, macOS, and Windows
+        run: |
+          set -euo pipefail
+          out_dir="$RUNNER_TEMP/parchment-bins"
+          mkdir -p "$out_dir"
+          for target in \
+            linux/amd64 \
+            linux/arm64 \
+            darwin/arm64 \
+            darwin/amd64 \
+            windows/amd64 \
+            windows/arm64
+          do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            ext=""
+            if [ "$goos" = "windows" ]; then
+              ext=".exe"
+            fi
+            echo "Building and vetting $goos/$goarch..."
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+              go build -trimpath -o "$out_dir/parchment-${goos}-${goarch}${ext}" ./cmd/parchment
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+              go test -exec=true ./...
+          done
+      - name: Smoke test Linux CLI binary
+        run: |
+          set -euo pipefail
+          smoke_dir="$RUNNER_TEMP/parchment-smoke"
+          bin="$RUNNER_TEMP/parchment-bins/parchment-linux-amd64"
+          mkdir -p "$smoke_dir/home"
+          env -u PARCHMENT_CONFIG HOME="$smoke_dir/home" "$bin" --help > /dev/null
+          env -u PARCHMENT_CONFIG HOME="$smoke_dir/home" "$bin" note create "$smoke_dir/note.md" \
+            --body "ci smoke test" --no-edit > /dev/null
+          env -u PARCHMENT_CONFIG HOME="$smoke_dir/home" "$bin" note show "$smoke_dir/note.md" \
+            | grep -Fx "ci smoke test"
 
   test:
     name: Go test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test ./...
+      - name: Run tests with race detector
+        run: go test -race -timeout 15m ./...
