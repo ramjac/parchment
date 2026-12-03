@@ -60,6 +60,20 @@ func TestValidateDirectives_CodeSecurity(t *testing.T) {
 	if err := Validate(p); err == nil || !strings.Contains(err.Error(), "cannot traverse outside") {
 		t.Fatalf("expected traversal error, got: %v", err)
 	}
+
+	// Parent steps that end inside the presentation directory are safe.
+	p.Source = "# Title\n\n## Slide\n\n.code src/../sample.go\n"
+	if err := Validate(p); err != nil {
+		t.Fatalf("in-directory parent step should be allowed, got: %v", err)
+	}
+
+	// Net upward steps still escape the parent directory.
+	for _, escaper := range []string{"a/../../b.go", `a\..\..\b.go`, ".."} {
+		p.Source = "# Title\n\n## Slide\n\n.code " + escaper + "\n"
+		if err := Validate(p); err == nil || !strings.Contains(err.Error(), "cannot traverse outside") {
+			t.Fatalf("expected traversal error for %q, got: %v", escaper, err)
+		}
+	}
 }
 
 func TestExpandDirectives_Image(t *testing.T) {
@@ -141,6 +155,19 @@ func main() {
 	}
 	if strings.Contains(got, "// HL") {
 		t.Fatalf("// HL marker was not removed:\n%s", got)
+	}
+
+	// Parent steps that end inside the presentation directory resolve.
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	srcParent := ".code sub/../sample.go"
+	gotParent, err := ExpandDirectives(srcParent, dir, nil)
+	if err != nil {
+		t.Fatalf("ExpandDirectives with in-directory parent step failed: %v", err)
+	}
+	if !strings.Contains(gotParent, "fmt.Println(\"Hello\")") {
+		t.Fatalf("in-directory parent step did not resolve sample.go:\n%s", gotParent)
 	}
 
 	// Line number range

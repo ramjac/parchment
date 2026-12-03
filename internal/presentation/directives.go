@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -61,16 +62,15 @@ func isAbsoluteOrRootedDirectivePath(relpath string) bool {
 }
 
 func escapesParentDirectivePath(relpath string) bool {
+	// Normalize Windows separators and check whether the path actually
+	// escapes the parent after cleaning. Safe in-directory parent steps
+	// such as "src/../sample.go" collapse back inside the parent and stay
+	// allowed; only a net upward step ("../x", "a/../../b") is rejected.
+	// Symlink containment is enforced separately in loadCodeSnippet.
 	normalized := strings.ReplaceAll(relpath, `\`, "/")
-	for _, part := range strings.Split(normalized, "/") {
-		if part == ".." {
-			return true
-		}
-	}
-	cleaned := filepath.Clean(relpath)
+	cleaned := path.Clean(normalized)
 	return cleaned == ".." ||
-		strings.HasPrefix(cleaned, "../") ||
-		strings.HasPrefix(cleaned, `..\`)
+		strings.HasPrefix(cleaned, "../")
 }
 
 // ExpandDirectives resolves .image and .code directives within a presentation's slide content.
