@@ -27,7 +27,6 @@ func evalTempDir(t *testing.T) string {
 // whose working directory is an ordinary temporary folder.
 func newCLI(t *testing.T) cliRunner {
 	t.Helper()
-	t.Cleanup(Close)
 	home := evalTempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -35,6 +34,12 @@ func newCLI(t *testing.T) cliRunner {
 	t.Setenv("PARCHMENT_UNDO_LIMIT", "100")
 	dir := evalTempDir(t)
 	t.Chdir(dir)
+	// Register Close last so that, because cleanup callbacks run in reverse
+	// registration order, it runs before the temporary home and working
+	// directories are deleted. Closing the log first avoids a still-open
+	// file (e.g. parchment.log under the temporary HOME) blocking deletion
+	// on Windows.
+	t.Cleanup(Close)
 	return cliRunner{t: t, home: home, dir: dir}
 }
 
