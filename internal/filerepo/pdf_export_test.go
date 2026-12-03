@@ -18,6 +18,10 @@ func TestPDFDestinationState(t *testing.T) {
 	if path, err := repo.LastPDFPath(ctx); err != nil || path != "" {
 		t.Fatalf("initial PDF path = %q, %v", path, err)
 	}
+	folder, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(folder)
 	if err := repo.SavePDFPath(ctx, "report.pdf"); err != nil {
 		t.Fatal(err)
@@ -30,7 +34,7 @@ func TestPDFDestinationState(t *testing.T) {
 		t.Fatalf("reopened PDF path = %q, %v", path, err)
 	}
 	info, err := os.Stat(filepath.Join(state, "last-pdf-path"))
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("PDF state permissions: %v, %v", info, err)
 	}
 }
@@ -62,7 +66,7 @@ func TestWritePDFExport(t *testing.T) {
 		t.Fatalf("confirmed output = %q, %v", data, err)
 	}
 	info, err := os.Stat(target)
-	if err != nil || info.Mode().Perm() != 0o640 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o640) {
 		t.Fatalf("overwritten output permissions = %v, %v", info, err)
 	}
 

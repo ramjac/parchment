@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -121,7 +122,7 @@ func TestDocumentPrintPDFCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("new PDF permissions = %v; want 0600", info.Mode().Perm())
 	}
 	if _, err := c.run("document", "print", "pdf.md", "--format", "pdf", "-o", "pdf.md", "--force"); err == nil {
@@ -139,7 +140,7 @@ func TestDocumentPrintPDFCLI(t *testing.T) {
 		t.Fatalf("PDF output file is invalid: %v", err)
 	}
 	info, err = os.Stat("output.pdf")
-	if err != nil || info.Mode().Perm() != 0o640 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o640) {
 		t.Fatalf("overwritten PDF permissions = %v, %v; want 0640", info, err)
 	}
 
@@ -162,7 +163,7 @@ func TestDocumentPrintPDFCLI(t *testing.T) {
 	}
 	c.must("document", "print", "pdf.md", "-o", "text.out")
 	info, err = os.Stat("text.out")
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("new text output permissions = %v, %v; want 0600", info, err)
 	}
 	source, err := os.ReadFile("pdf.md")

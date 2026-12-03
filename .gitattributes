@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.golden -text
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary

@@ -213,7 +213,9 @@ var globalCloser func() error
 // Close cleans up resources held by the CLI (like open log files).
 func Close() {
 	if globalCloser != nil {
-		_ = globalCloser()
+		closer := globalCloser
+		globalCloser = nil
+		_ = closer()
 	}
 }
 

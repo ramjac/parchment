@@ -47,15 +47,32 @@ func TestValidateDirectives_CodeSecurity(t *testing.T) {
 		Source:  "# Title\n\n## Slide\n\n.code /etc/passwd\n",
 	}
 
-	// Absolute path
-	if err := Validate(p); err == nil || !strings.Contains(err.Error(), "must not be absolute") {
-		t.Fatalf("expected absolute path error, got: %v", err)
+	// Absolute paths (Unix and Windows)
+	for _, absPath := range []string{"/etc/passwd", `C:\Windows\win.ini`} {
+		p.Source = "# Title\n\n## Slide\n\n.code " + absPath + "\n"
+		if err := Validate(p); err == nil || !strings.Contains(err.Error(), "must not be absolute") {
+			t.Fatalf("expected absolute path error for %q, got: %v", absPath, err)
+		}
 	}
 
 	// Directory traversal
 	p.Source = "# Title\n\n## Slide\n\n.code ../secret.go\n"
 	if err := Validate(p); err == nil || !strings.Contains(err.Error(), "cannot traverse outside") {
 		t.Fatalf("expected traversal error, got: %v", err)
+	}
+
+	// Parent steps that end inside the presentation directory are safe.
+	p.Source = "# Title\n\n## Slide\n\n.code src/../sample.go\n"
+	if err := Validate(p); err != nil {
+		t.Fatalf("in-directory parent step should be allowed, got: %v", err)
+	}
+
+	// Net upward steps still escape the parent directory.
+	for _, escaper := range []string{"a/../../b.go", `a\..\..\b.go`, ".."} {
+		p.Source = "# Title\n\n## Slide\n\n.code " + escaper + "\n"
+		if err := Validate(p); err == nil || !strings.Contains(err.Error(), "cannot traverse outside") {
+			t.Fatalf("expected traversal error for %q, got: %v", escaper, err)
+		}
 	}
 }
 
@@ -140,6 +157,19 @@ func main() {
 		t.Fatalf("// HL marker was not removed:\n%s", got)
 	}
 
+	// Parent steps that end inside the presentation directory resolve.
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	srcParent := ".code sub/../sample.go"
+	gotParent, err := ExpandDirectives(srcParent, dir, nil)
+	if err != nil {
+		t.Fatalf("ExpandDirectives with in-directory parent step failed: %v", err)
+	}
+	if !strings.Contains(gotParent, "fmt.Println(\"Hello\")") {
+		t.Fatalf("in-directory parent step did not resolve sample.go:\n%s", gotParent)
+	}
+
 	// Line number range
 	srcRange := ".code sample.go 5,7"
 	gotRange, err := ExpandDirectives(srcRange, dir, nil)
@@ -180,18 +210,6 @@ func TestExpandDirectives_CodeSecuritySymlinkAndSize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Symlink pointing outside dir
-	symlinkPath := filepath.Join(dir, "escaped.go")
-	if err := os.Symlink(secretFile, symlinkPath); err != nil {
-		t.Fatal(err)
-	}
-
-	src := ".code escaped.go"
-	_, err := ExpandDirectives(src, dir, nil)
-	if err == nil || !strings.Contains(err.Error(), "escapes directory") {
-		t.Fatalf("expected symlink escape error, got: %v", err)
-	}
-
 	// File size exceeding 1 MiB
 	largeFile := filepath.Join(dir, "large.go")
 	largeData := make([]byte, 1024*1024+10)
@@ -200,8 +218,18 @@ func TestExpandDirectives_CodeSecuritySymlinkAndSize(t *testing.T) {
 	}
 
 	srcLarge := ".code large.go"
-	_, err = ExpandDirectives(srcLarge, dir, nil)
-	if err == nil || !strings.Contains(err.Error(), "exceeds maximum allowed size") {
+	if _, err := ExpandDirectives(srcLarge, dir, nil); err == nil || !strings.Contains(err.Error(), "exceeds maximum allowed size") {
 		t.Fatalf("expected size limit error, got: %v", err)
+	}
+
+	// Symlink pointing outside dir
+	symlinkPath := filepath.Join(dir, "escaped.go")
+	if err := os.Symlink(secretFile, symlinkPath); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	src := ".code escaped.go"
+	if _, err := ExpandDirectives(src, dir, nil); err == nil || !strings.Contains(err.Error(), "escapes directory") {
+		t.Fatalf("expected symlink escape error, got: %v", err)
 	}
 }

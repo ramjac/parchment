@@ -846,7 +846,7 @@ func TestRepositoryBackupBehavior(t *testing.T) {
 
 	// 3. Failed backup yields a warning via Warnings() without failing the save.
 	parent := filepath.Join(t.TempDir(), "blocked")
-	if err := os.MkdirAll(parent, 0400); err != nil {
+	if err := os.WriteFile(parent, []byte("blocked"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	badBackupDir := filepath.Join(parent, "permissions")

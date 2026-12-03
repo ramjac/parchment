@@ -14,22 +14,38 @@ type cliRunner struct {
 	dir  string
 }
 
+func evalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // newCLI isolates the CLI from the real home directory and returns a runner
 // whose working directory is an ordinary temporary folder.
 func newCLI(t *testing.T) cliRunner {
 	t.Helper()
-	home := t.TempDir()
+	home := evalTempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PARCHMENT_CONFIG", "")
 	t.Setenv("PARCHMENT_UNDO_LIMIT", "100")
-	dir := t.TempDir()
+	dir := evalTempDir(t)
 	t.Chdir(dir)
+	// Register Close last so that, because cleanup callbacks run in reverse
+	// registration order, it runs before the temporary home and working
+	// directories are deleted. Closing the log first avoids a still-open
+	// file (e.g. parchment.log under the temporary HOME) blocking deletion
+	// on Windows.
+	t.Cleanup(Close)
 	return cliRunner{t: t, home: home, dir: dir}
 }
 
 func (c cliRunner) run(args ...string) (string, error) {
 	c.t.Helper()
+	defer Close()
 	var stdout, stderr bytes.Buffer
 	cmd := New(&stdout, &stderr)
 	cmd.SetArgs(args)
@@ -39,6 +55,7 @@ func (c cliRunner) run(args ...string) (string, error) {
 
 func (c cliRunner) runWithStderr(args ...string) (string, string, error) {
 	c.t.Helper()
+	defer Close()
 	var stdout, stderr bytes.Buffer
 	cmd := New(&stdout, &stderr)
 	cmd.SetArgs(args)
