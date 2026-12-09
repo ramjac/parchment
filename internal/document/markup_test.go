@@ -81,6 +81,12 @@ func TestParseDirective(t *testing.T) {
 		wantCont bool
 	}{
 		{
+			name:     "column break",
+			line:     ColumnBreakMarkup,
+			wantOk:   true,
+			wantKind: columnBreak,
+		},
+		{
 			name:     "page break",
 			line:     "<!-- parchment:page-break -->",
 			wantOk:   true,
@@ -192,6 +198,32 @@ func TestParseDirective(t *testing.T) {
 			}
 			if got.continuous != tt.wantCont {
 				t.Errorf("parseDirective(%q) continuous = %v; want %v", tt.line, got.continuous, tt.wantCont)
+			}
+		})
+	}
+}
+
+func TestValidateColumnBreakInsertion(t *testing.T) {
+	tests := []struct {
+		name, before, after string
+		columns             int
+		wantErr             bool
+	}{
+		{"single column", "text", "", 1, true},
+		{"default multicolumn", "text", "", 2, false},
+		{"section columns", SectionBreakMarkup(3, true), ColumnBreakMarkup, 1, false},
+		{"later break counts", SectionBreakMarkup(2, true), ColumnBreakMarkup, 1, true},
+		{"earlier break counts", SectionBreakMarkup(2, true) + "\n" + ColumnBreakMarkup, "", 1, true},
+		{"page does not reset section", ColumnBreakMarkup + "\n" + PageBreakMarkup, "", 2, true},
+		{"new section resets count", ColumnBreakMarkup + "\n" + SectionBreakMarkup(2, true), "", 2, false},
+		{"fenced break ignored", "```\n" + ColumnBreakMarkup + "\n```\n", "", 2, false},
+		{"inside fence", "```\ntext", "\n```", 2, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateColumnBreakInsertion(tt.before, tt.after, tt.columns)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, want error %v", err, tt.wantErr)
 			}
 		})
 	}

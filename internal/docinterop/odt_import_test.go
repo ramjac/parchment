@@ -43,7 +43,11 @@ Page 2 text.
 
 <!-- parchment:section-break columns=2 continuous -->
 
-Section text.`
+Section text.
+
+<!-- parchment:column-break -->
+
+Second column.`
 
 	doc := document.Document{
 		Artifact: artifact.Artifact{
@@ -116,6 +120,9 @@ Section text.`
 	}
 	if !strings.Contains(draft.Body, "<!-- parchment:section-break columns=2 continuous -->") {
 		t.Errorf("Missing section break in imported body:\n%s", draft.Body)
+	}
+	if !strings.Contains(draft.Body, document.ColumnBreakMarkup) {
+		t.Errorf("Missing column break in imported body:\n%s", draft.Body)
 	}
 
 	// Verify imported images

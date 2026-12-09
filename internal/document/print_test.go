@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/mattn/go-runewidth"
+	"github.com/ramjac/parchment/internal/artifact"
 )
 
 func testDocument(body string, edit func(*Layout)) Document {
@@ -203,6 +203,53 @@ func TestColumnsFlowTopToBottomThenAcross(t *testing.T) {
 	}
 	if !sideBySide {
 		t.Fatal("no row contains two columns of text")
+	}
+}
+
+func TestColumnBreakPagination(t *testing.T) {
+	body := "First\n\n" + ColumnBreakMarkup + "\n\nSecond\n\n" + ColumnBreakMarkup + "\n\nThird"
+	var cells [][][]string
+	pages := paginateBody(body, 3, 60, 5, nil, func(lines []string, _, _ int, _ string) []string {
+		return lines
+	}, &cells, true)
+	if len(pages) != 1 || len(cells[0]) != 1 {
+		t.Fatalf("pages = %#v, cells = %#v", pages, cells)
+	}
+	if got := cells[0][0]; len(got) != 3 || got[0] != "First" || got[1] != "Second" || got[2] != "Third" {
+		t.Fatalf("columns = %#v", got)
+	}
+}
+
+func TestColumnBreakContinuousSectionAndOverflow(t *testing.T) {
+	body := "Intro\n\n" + SectionBreakMarkup(2, true) + "\n\nFirst\n\n" +
+		ColumnBreakMarkup + "\n\nSecond\n\n" + SectionBreakMarkup(1, true) + "\n\nClosing"
+	pages := paginateBody(body, 1, 50, 8, nil, nil, nil, true)
+	if len(pages) != 1 || len(pages[0]) >= 8 {
+		t.Fatalf("continuous sections did not share the page: %#v", pages)
+	}
+	found := false
+	for _, line := range pages[0] {
+		found = found || strings.Contains(line, "First") && strings.Contains(line, "Second")
+	}
+	if !found || !strings.Contains(strings.Join(pages[0], "\n"), "Closing") {
+		t.Fatalf("column or closing content misplaced: %#v", pages)
+	}
+
+	body = "a\nb\nc\nd\ne\nf\n\n" + ColumnBreakMarkup + "\n\nnext"
+	pages = paginateBody(body, 2, 50, 3, nil, func(lines []string, _, _ int, _ string) []string {
+		return lines
+	}, nil, true)
+	if len(pages) != 2 || !strings.Contains(pages[1][0], "next") {
+		t.Fatalf("column break after full page: %#v", pages)
+	}
+}
+
+func TestColumnBreakOutlineTracksPage(t *testing.T) {
+	body := strings.Repeat("paragraph\n\n", 12) + ColumnBreakMarkup + "\n\n# Later"
+	var outline []Section
+	pages := paginateBody(body, 2, 50, 3, &outline, nil, nil, true)
+	if len(pages) < 2 || len(outline) != 1 || outline[0].Title != "Later" || outline[0].Page != len(pages) {
+		t.Fatalf("outline = %+v, pages = %d", outline, len(pages))
 	}
 }
 

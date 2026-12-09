@@ -83,8 +83,7 @@ func (s *documentsScreen) toolbarButtons() []toolbarButton {
 		{"Text", "Link", "link", "Alt+K"},
 		{"Text", "Rule", "rule", ""},
 		{"Text", "Image", "image", "Alt+M"},
-		{"Page", "Page break", "pagebreak", "Alt+P"},
-		{"Page", "Section", "section", "Alt+S"},
+		{"Page", "Break", "break", "Alt+S"},
 		{"Page", fmt.Sprintf("Cols: %d", s.layout.Columns), "columns", ""},
 		{"Page", "Margins: " + s.marginName(), "margins", ""},
 		{"Page", "Size: " + s.layout.PageSize, "size", ""},
@@ -410,6 +409,9 @@ func (s *documentsScreen) layoutEditor() {
 		width -= outlineWidth
 	}
 	s.body.SetWidth(max(width, 1))
+	if s.prompt == promptBreak {
+		s.promptInput.Prompt = breakPromptLabel(s.body.Width)
+	}
 	height := s.height - s.toolbarRows() - 5
 	if s.prompt != promptNone {
 		height--
@@ -640,7 +642,7 @@ func (s *documentsScreen) updateFindKey(msg tea.Msg) tea.Cmd {
 var altActions = map[string]string{
 	"alt+b": "bold", "alt+i": "italic", "alt+c": "code", "alt+1": "h1", "alt+2": "h2", "alt+3": "h3",
 	"alt+l": "bullets", "alt+n": "numbers", "alt+q": "quote", "alt+k": "link", "alt+m": "image",
-	"alt+p": "pagebreak", "alt+s": "section",
+	"alt+p": "pagebreak", "alt+s": "break",
 }
 
 func (s *documentsScreen) updateToolbarKey(key string) tea.Cmd {
@@ -888,10 +890,29 @@ func (s *documentsScreen) act(action string) tea.Cmd {
 		return s.openPrompt(promptFooter, "Footer (left|center|right; {title} {page} {pages}): ", s.layout.Footer)
 	case "link":
 		return s.openPrompt(promptLink, "Link URL: ", "https://")
-	case "section":
-		return s.openPrompt(promptSection, "Section columns 1-4 (add c for continuous, e.g. 2c): ", fmt.Sprint(s.layout.Columns))
+	case "break":
+		return s.openPrompt(promptBreak, breakPromptLabel(s.body.Width), "")
 	case "pagebreak":
 		s.insertBlock(document.PageBreakMarkup)
+	case "columnbreak":
+		start, end, selected := s.body.SelectedSpan()
+		if !selected {
+			start, end = s.body.Cursor, s.body.Cursor
+		}
+		before := make([]string, 0, start.Line+1)
+		for _, line := range s.body.Lines[:start.Line] {
+			before = append(before, string(line))
+		}
+		before = append(before, string(s.body.Lines[start.Line][:start.Col]))
+		after := []string{string(s.body.Lines[end.Line][end.Col:])}
+		for _, line := range s.body.Lines[end.Line+1:] {
+			after = append(after, string(line))
+		}
+		if err := document.ValidateColumnBreakInsertion(strings.Join(before, "\n"), strings.Join(after, "\n"), s.layout.Columns); err != nil {
+			s.errMessage = err.Error()
+			return s.focusBody()
+		}
+		s.insertText("\n\n" + document.ColumnBreakMarkup + "\n\n")
 	case "rule":
 		s.insertBlock("---")
 	default:
@@ -980,10 +1001,21 @@ func (s *documentsScreen) openPDFPrompt() tea.Cmd {
 
 func textAction(action string) bool {
 	switch action {
-	case "bold", "italic", "strike", "code", "h1", "h2", "h3", "bullets", "numbers", "quote", "rule", "pagebreak":
+	case "bold", "italic", "strike", "code", "h1", "h2", "h3", "bullets", "numbers", "quote", "rule", "pagebreak", "columnbreak":
 		return true
 	}
 	return false
+}
+
+func breakPromptLabel(width int) string {
+	switch {
+	case width >= 60:
+		return "Break: p page, cb column, 1-4 section (+c continuous): "
+	case width >= 36:
+		return "p=page cb=col 1-4=sec +c=cont: "
+	default:
+		return "p/cb/1-4[c]: "
+	}
 }
 
 func (s *documentsScreen) openPrompt(kind promptKind, label, value string) tea.Cmd {
@@ -1066,12 +1098,19 @@ func (s *documentsScreen) finishPrompt(kind promptKind, value string) tea.Cmd {
 		return readImageCommand(s.startOperation(), value)
 	case promptPDF:
 		return s.exportPDF(value, false)
-	case promptSection:
+	case promptBreak:
+		value = strings.ToLower(value)
+		switch value {
+		case "p":
+			return s.act("pagebreak")
+		case "cb":
+			return s.act("columnbreak")
+		}
 		trimmed := strings.TrimSuffix(value, "c")
 		continuous := trimmed != value
 		columns, err := strconv.Atoi(trimmed)
 		if err != nil || columns < 1 || columns > document.MaxColumns {
-			s.errMessage = "Enter a column count from 1 to 4, optionally followed by c"
+			s.errMessage = "Enter p, cb, or a section column count from 1 to 4, optionally followed by c"
 			return nil
 		}
 		s.insertBlock(document.SectionBreakMarkup(columns, continuous))

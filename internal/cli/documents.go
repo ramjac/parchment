@@ -30,7 +30,7 @@ import (
 func addDocumentCommands(root *cobra.Command, streams output) {
 	docs := &cobra.Command{
 		Use: "document", Aliases: []string{"doc"}, Short: "Create and manage multi-page documents",
-		Long: "Documents are Markdown with page layout: multiple pages, columns, section and page\n" +
+		Long: "Documents are Markdown with page layout: multiple pages, columns, section, column and page\n" +
 			"breaks, embedded images, headers, footers, page numbers, and margins. Use\n" +
 			"`document print` for printer-ready text.",
 	}
@@ -47,6 +47,7 @@ func addDocumentCommands(root *cobra.Command, streams output) {
 		newDocumentRejectCmd(),
 		newDocumentLayoutCmd(streams),
 		newDocumentPageBreakCmd(),
+		newDocumentColumnBreakCmd(),
 		newDocumentSectionBreakCmd(),
 		newDocumentImageCmd(streams),
 		newDocumentImagesCmd(streams),
@@ -353,6 +354,17 @@ func newDocumentPageBreakCmd() *cobra.Command {
 		Use: "page-break <file>", Short: "Append a page break", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return appendMarkup(cmd, args[0], "Insert page break", document.PageBreakMarkup)
+		},
+	}
+	cmd.Flags().Bool("track", false, "record this edit for review")
+	return cmd
+}
+
+func newDocumentColumnBreakCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use: "column-break <file>", Short: "Append a column break", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return appendMarkup(cmd, args[0], "Insert column break", document.ColumnBreakMarkup)
 		},
 	}
 	cmd.Flags().Bool("track", false, "record this edit for review")
@@ -786,6 +798,11 @@ func appendMarkup(cmd *cobra.Command, id, description, markup string) error {
 		return err
 	}
 	_, err = service.ModifyWithTrackingChoice(cmd.Context(), id, description, track, func(d *document.Document) error {
+		if markup == document.ColumnBreakMarkup {
+			if err := document.ValidateColumnBreakInsertion(d.Body, "", d.Layout.Columns); err != nil {
+				return err
+			}
+		}
 		d.Body = trimTrailingNewlines(d.Body) + "\n\n" + markup + "\n\n"
 		return nil
 	})

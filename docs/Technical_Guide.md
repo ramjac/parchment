@@ -125,7 +125,7 @@ application.
 | Kind | Body | Structured blocks |
 | --- | --- | --- |
 | Note | Canonical Markdown note text. | No kind-specific block is required. |
-| Document | Canonical Markdown including anchors, links, page/section break comments, image references, and embedded spreadsheet/chart references. | `parchment-document`: layout, embedded image bytes, and versioned pending tracked changes; `parchment-workbook`: optional versioned shared sheets and charts. |
+| Document | Canonical Markdown including anchors, links, page/column/section break comments, image references, and embedded spreadsheet/chart references. | `parchment-document`: layout, embedded image bytes, and versioned pending tracked changes; `parchment-workbook`: optional versioned shared sheets and charts. |
 | Spreadsheet | Optional human-readable workbook description. | `parchment-spreadsheet`: versioned sheets, cell arrays, spans, explicit literal/formula cells, and chart definitions with separate placement anchors and source ranges. |
 | Presentation | Go `present`-style Markdown source: title, slides, notes, image/code directives, and embedded spreadsheet/chart references. | `parchment-presentation`: versioned presentation settings and embedded image bytes; `parchment-workbook`: optional versioned shared sheets and charts. |
 
@@ -194,7 +194,7 @@ GIF are supported.
 
 Conversion maps a defined subset rather than promising lossless office-format
 round-trips: headings, paragraphs, inline emphasis/code, links, lists,
-blockquotes, code blocks, GFM tables, page and section breaks, common page
+blockquotes, code blocks, GFM tables, page, column and section breaks, common page
 geometry, columns, headers/footers, page numbers, document-wide fonts, and
 supported embedded images. Page dimensions are mapped to supported sizes;
 margins and column counts are clamped or rounded. Per-run and per-section

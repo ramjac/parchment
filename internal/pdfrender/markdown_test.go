@@ -173,6 +173,34 @@ func TestFormattedPaginationRetainsColumnCells(t *testing.T) {
 	}
 }
 
+func TestFormattedPaginationColumnBreak(t *testing.T) {
+	layout := document.DefaultLayout()
+	layout.Columns = 2
+	d := document.Document{Body: "First\n\n" + document.ColumnBreakMarkup + "\n\nSecond", Layout: layout}
+	width, height, err := pageSizeMM(layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	measure := newMeasurePDF(width, height, pdfFont(layout.Font))
+	var refs []imageRef
+	pages, err := document.PaginateWithFormatter(d, markdownFormatter(nil, &refs, measure, layout.Font, width-float64(layout.Margins.Left+layout.Margins.Right)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range pages[0].Cells {
+		if len(row) == 2 && strings.Contains(row[0], "First") && strings.Contains(row[1], "Second") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("column break not retained in PDF cells: %#v", pages[0].Cells)
+	}
+	if err := Render(&bytes.Buffer{}, d); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMarkdownWrapCountsSeparatorSpace(t *testing.T) {
 	measure := newMeasurePDF(215.9, 279.4, "Courier")
 	measure.SetFont("Courier", "", printerFontSize)

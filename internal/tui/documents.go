@@ -248,7 +248,7 @@ const (
 	promptImage
 	promptHeader
 	promptFooter
-	promptSection
+	promptBreak
 	promptPDF
 	promptPDFOverwrite
 )
@@ -568,9 +568,19 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		if s.find.active {
 			break
 		}
+		if !s.pending && s.prompt != promptNone && s.prompt != promptPDFOverwrite {
+			if s.prompt == promptLink && s.promptInput.Value() == "https://" &&
+				(strings.HasPrefix(msg.Content, "https://") || strings.HasPrefix(msg.Content, "http://")) {
+				s.promptInput.SetValue("")
+			}
+			var cmd tea.Cmd
+			s.promptInput, cmd = s.promptInput.Update(msg)
+			return cmd
+		}
 		if s.prompt != promptNone || s.pending || s.reading || s.previewing || s.showChanges {
 			return nil
 		}
+		s.discardWarning = false
 		var cmd tea.Cmd
 		s.body, cmd = s.body.Update(msg)
 		if err := s.body.TakeInputError(); err != nil {

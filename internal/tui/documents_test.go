@@ -233,6 +233,36 @@ func TestDocumentEditorPastesClipboardText(t *testing.T) {
 	if got := h.m.documents.body.Value(); got != "before after" {
 		t.Fatalf("pasted document body = %q", got)
 	}
+	h.key("esc")
+	h.send(tea.PasteMsg{Content: " more"})
+	h.key("esc")
+	if h.m.documents.reading || !h.m.documents.discardWarning {
+		t.Fatal("paste did not reset the discard confirmation")
+	}
+}
+
+func TestDocumentLinkPromptAcceptsTerminalPaste(t *testing.T) {
+	for _, pasted := range []string{"example.com/path", "https://example.com/path", "http://example.com/path"} {
+		t.Run(pasted, func(t *testing.T) {
+			h := newDocumentHarness(t, document.Draft{})
+			h.send(tea.KeyPressMsg{Code: 'k', Mod: tea.ModAlt})
+			if h.m.documents.prompt != promptLink {
+				t.Fatal("link prompt did not open")
+			}
+			h.send(tea.PasteMsg{Content: pasted})
+			want := "https://example.com/path"
+			if strings.HasPrefix(pasted, "http://") {
+				want = pasted
+			}
+			if got := h.m.documents.promptInput.Value(); got != want {
+				t.Fatalf("link prompt = %q, want %q", got, want)
+			}
+			h.key("enter")
+			if got := h.m.documents.body.Value(); got != "[]("+want+")" {
+				t.Fatalf("inserted link = %q", got)
+			}
+		})
+	}
 }
 
 func TestDocumentReaderDoubleClickOpensEditorAtClickedWord(t *testing.T) {
@@ -350,7 +380,7 @@ func TestDocumentEditorFindBarUsesSharedMatchHighlighting(t *testing.T) {
 func TestDocumentEditorHasToolbarAndSavesLayout(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	view := h.m.View().Content
-	for _, label := range []string{"Save", "PDF", "Tracking", "Changes", "Preview", "B", "H1", "Page break", "Section", "Cols: 1", "Margins: Normal", "Header", "Footer", "Image"} {
+	for _, label := range []string{"Save", "PDF", "Tracking", "Changes", "Preview", "B", "H1", "Break", "Cols: 1", "Margins: Normal", "Header", "Footer", "Image"} {
 		if !strings.Contains(view, label) {
 			t.Fatalf("editor toolbar is missing %q:\n%s", label, view)
 		}
@@ -374,6 +404,30 @@ func TestDocumentEditorHasToolbarAndSavesLayout(t *testing.T) {
 	}
 	if h.m.stage != stageDocument || s.dirty() || h.quit {
 		t.Fatalf("after save: stage=%d dirty=%t quit=%t", h.m.stage, s.dirty(), h.quit)
+	}
+}
+
+func TestDocumentEditorColumnBreak(t *testing.T) {
+	layout := document.DefaultLayout()
+	layout.Columns = 2
+	h := newDocumentHarness(t, document.Draft{Body: "First\n\n" + document.ColumnBreakMarkup + "\n\nSecond", Layout: layout})
+	s := h.m.documents
+	s.layout.Columns = 2
+	s.body.Cursor = editor.Point{Line: 0, Col: 0}
+	before := s.body.Value()
+	s.act("columnbreak")
+	if s.errMessage == "" || s.body.Value() != before {
+		t.Fatalf("excess break accepted: error=%q body=%q", s.errMessage, s.body.Value())
+	}
+	s.body.SetValue("First")
+	s.body.Cursor = editor.Point{Line: 0, Col: 5}
+	s.act("columnbreak")
+	if s.errMessage != "" || !strings.Contains(s.body.Value(), document.ColumnBreakMarkup) {
+		t.Fatalf("column break not inserted: error=%q body=%q", s.errMessage, s.body.Value())
+	}
+	s.act("columnbreak")
+	if s.errMessage == "" {
+		t.Fatal("second break was accepted")
 	}
 }
 
@@ -963,18 +1017,95 @@ func TestToolbarFormattingOnSelectedText(t *testing.T) {
 	}
 }
 
-func TestSectionPromptRequiresWholeValue(t *testing.T) {
+func TestBreakPromptRequiresWholeValue(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
-	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0"} {
-		s.finishPrompt(promptSection, value)
+	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0", "cp", "page"} {
+		s.finishPrompt(promptBreak, value)
 		if s.body.Value() != "" || s.errMessage == "" {
-			t.Fatalf("section value %q accepted: body %q", value, s.body.Value())
+			t.Fatalf("break value %q accepted: body %q", value, s.body.Value())
 		}
 	}
-	s.finishPrompt(promptSection, "2c")
-	if !strings.Contains(s.body.Value(), document.SectionBreakMarkup(2, true)) {
-		t.Fatalf("valid section value rejected: %q", s.body.Value())
+}
+
+func TestBreakToolbarPrompt(t *testing.T) {
+	for _, tt := range []struct {
+		input, want string
+	}{
+		{"p", document.PageBreakMarkup},
+		{"cb", document.ColumnBreakMarkup},
+		{"2", document.SectionBreakMarkup(2, false)},
+		{"2c", document.SectionBreakMarkup(2, true)},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			h := newDocumentHarness(t, document.Draft{})
+			s := h.m.documents
+			s.layout.Columns = 2
+			count := 0
+			for _, button := range s.toolbarButtons() {
+				if button.action == "break" {
+					count++
+				}
+				if button.action == "pagebreak" || button.action == "columnbreak" || button.action == "section" {
+					t.Fatalf("separate break button remains: %+v", button)
+				}
+			}
+			if count != 1 {
+				t.Fatalf("break buttons = %d", count)
+			}
+			placed, _ := s.buttonLayout(s.width)
+			for _, button := range placed {
+				if s.toolbarButtons()[button.index].action == "break" {
+					h.send(mouseEvent{X: button.x + 1, Y: toolbarTop + button.row, Action: mousePress, Button: mouseLeft})
+					break
+				}
+			}
+			if s.prompt != promptBreak || s.promptInput.Value() != "" {
+				t.Fatalf("break prompt not opened empty: kind=%v value=%q", s.prompt, s.promptInput.Value())
+			}
+			h.typeText(tt.input)
+			h.key("enter")
+			if s.errMessage != "" || !strings.Contains(s.body.Value(), tt.want) || !s.body.Focused {
+				t.Fatalf("break insertion: error=%q body=%q focused=%v", s.errMessage, s.body.Value(), s.body.Focused)
+			}
+		})
+	}
+}
+
+func TestBreakPromptRejectsUnavailableColumn(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.act("break")
+	h.typeText("cb")
+	h.key("enter")
+	if s.errMessage == "" || s.body.Value() != "" {
+		t.Fatalf("column break unexpectedly accepted: error=%q body=%q", s.errMessage, s.body.Value())
+	}
+}
+
+func TestBreakShortcuts(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	h.send(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
+	if s.prompt != promptBreak {
+		t.Fatal("Alt+S did not open the break prompt")
+	}
+	h.key("esc")
+	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModAlt})
+	if !strings.Contains(s.body.Value(), document.PageBreakMarkup) {
+		t.Fatal("Alt+P did not insert a page break")
+	}
+}
+
+func TestBreakPromptFitsAfterResize(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	h.send(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 20})
+	h.typeText("cb")
+	s := h.m.documents
+	view := ansi.Strip(h.m.View().Content)
+	if !strings.Contains(view, s.promptInput.Prompt+"cb") {
+		t.Fatalf("break prompt or input was clipped after resize:\n%s", view)
 	}
 }
 

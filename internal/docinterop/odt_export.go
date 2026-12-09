@@ -434,6 +434,8 @@ func (e *OdtExporter) writeContentXML(zw *zip.Writer, doc document.Document, ima
 			raw := rawBuf.String()
 			if pageBreakRE.MatchString(raw) {
 				bodyXML.WriteString("<text:p text:style-name=\"PageBreak\"/>")
+			} else if columnBreakRE.MatchString(raw) {
+				bodyXML.WriteString("<text:p text:style-name=\"ColumnBreak\"/>")
 			} else if match := sectionBreakRE.FindStringSubmatch(raw); len(match) > 1 {
 				cols, _ := strconv.Atoi(match[1])
 				if cols < 1 {
@@ -497,6 +499,9 @@ func (e *OdtExporter) writeContentXML(zw *zip.Writer, doc document.Document, ima
     </style:style>
     <style:style style:name="PageBreak" style:family="paragraph">
       <style:paragraph-properties fo:break-before="page"/>
+    </style:style>
+    <style:style style:name="ColumnBreak" style:family="paragraph">
+      <style:paragraph-properties fo:break-before="column"/>
     </style:style>
     <style:style style:name="SectionCols2" style:family="section">
       <style:section-properties><style:columns fo:column-count="2" fo:column-gap="5mm"/></style:section-properties>

@@ -21,6 +21,7 @@ import (
 
 var (
 	pageBreakRE    = regexp.MustCompile(`<!--\s*parchment:page-break\s*-->`)
+	columnBreakRE  = regexp.MustCompile(`<!--\s*parchment:column-break\s*-->`)
 	sectionBreakRE = regexp.MustCompile(`<!--\s*parchment:section-break\s+columns=(\d+)(?:\s+(continuous))?\s*-->`)
 	anchorTagRE    = regexp.MustCompile(`<a\s+(?:id|name)="([^"]+)"(?:\s*>|\s*/>)`)
 )
@@ -343,6 +344,8 @@ func (e *DocxExporter) Export(w io.Writer, doc document.Document) ([]error, erro
 			raw := rawBuf.String()
 			if pageBreakRE.MatchString(raw) {
 				bodyXML.WriteString("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
+			} else if columnBreakRE.MatchString(raw) {
+				bodyXML.WriteString("<w:p><w:r><w:br w:type=\"column\"/></w:r></w:p>")
 			} else if match := sectionBreakRE.FindStringSubmatch(raw); len(match) > 1 {
 				cols, _ := strconv.Atoi(match[1])
 				if cols < 1 {

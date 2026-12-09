@@ -64,6 +64,29 @@ func TestDocumentCLI(t *testing.T) {
 	}
 }
 
+func TestDocumentColumnBreakCLI(t *testing.T) {
+	c := newCLI(t)
+	c.must("document", "create", "columns.md", "--body", "First")
+	if _, err := c.run("document", "column-break", "columns.md"); err == nil {
+		t.Fatal("column break accepted in a single-column section")
+	}
+	c.must("document", "section-break", "columns.md", "--columns", "2")
+	c.must("document", "column-break", "columns.md")
+	before := c.must("document", "show", "columns.md")
+	if _, err := c.run("document", "column-break", "columns.md"); err == nil {
+		t.Fatal("excess column break accepted")
+	}
+	if after := c.must("document", "show", "columns.md"); before != after {
+		t.Fatal("failed insertion modified the document")
+	}
+	if _, err := c.run("document", "edit", "columns.md", "--body", document.ColumnBreakMarkup); err == nil {
+		t.Fatal("manually entered break accepted in the default single-column section")
+	}
+	if after := c.must("document", "show", "columns.md"); before != after {
+		t.Fatal("failed edit modified the document")
+	}
+}
+
 func TestDocumentTrackingChoiceForMarkupAndImages(t *testing.T) {
 	c := newCLI(t)
 	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x35\x81\x84\x00\x00\x00\x00IEND\xaeB`\x82")

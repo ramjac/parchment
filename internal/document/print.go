@@ -243,7 +243,8 @@ func (p *bodyPaginator) paginate(body string, defaultColumns int, directives boo
 	if directives {
 		runs = splitRuns(body, defaultColumns)
 	}
-	for _, r := range runs {
+	for i := 0; i < len(runs); i++ {
+		r := runs[i]
 		if p.err = p.ctx.Err(); p.err != nil {
 			return nil
 		}
@@ -255,8 +256,18 @@ func (p *bodyPaginator) paginate(body string, defaultColumns int, directives boo
 				Columns:      clampColumns(r.columns, p.textCols),
 			})
 		}
-		wasSectionBreak = r.end == sectionBreak
-		p.processRun(r)
+		if r.end == columnBreak {
+			end := i
+			for end < len(runs)-1 && runs[end].end == columnBreak {
+				end++
+			}
+			p.processColumnRuns(runs[i : end+1])
+			i = end
+			wasSectionBreak = runs[end].end == sectionBreak
+		} else {
+			wasSectionBreak = r.end == sectionBreak
+			p.processRun(r)
+		}
 		if p.err != nil {
 			return nil
 		}
@@ -268,6 +279,142 @@ func (p *bodyPaginator) paginate(body string, defaultColumns int, directives boo
 		p.newPage()
 	}
 	return p.pages
+}
+
+type columnSegment struct {
+	lines []string
+	marks []headMark
+	pos   int
+}
+
+// columnRunsFit reports whether the remaining segments fit in one page at
+// the given height, including the empty space forced by column breaks.
+func columnRunsFit(segments []columnSegment, first, offset, columns, height int) bool {
+	col, row := 0, 0
+	for i := first; i < len(segments); i++ {
+		n := len(segments[i].lines)
+		if i == first {
+			n -= offset
+		}
+		if n > 0 {
+			total := row + n
+			col += (total - 1) / height
+			row = (total-1)%height + 1
+			if col >= columns {
+				return false
+			}
+		}
+		if i < len(segments)-1 {
+			col++
+			row = 0
+		}
+	}
+	return true
+}
+
+func (p *bodyPaginator) processColumnRuns(runs []run) {
+	columns := clampColumns(runs[0].columns, p.textCols)
+	width := ColumnWidth(p.textCols, columns)
+	segments := make([]columnSegment, len(runs))
+	hasText := false
+	for i, r := range runs {
+		var raw []string
+		if p.formatter != nil {
+			raw = p.formatter(r.lines, width, columns, p.sourceBody)
+		} else {
+			var headings *[]headMark
+			if p.sections != nil {
+				headings = &segments[i].marks
+			}
+			raw = formatBlocks(r.lines, width, headings, p.seenSlugs)
+		}
+		segments[i].pos = leadingBlanks(raw)
+		segments[i].lines = trimBlankEnds(raw)
+		hasText = hasText || len(segments[i].lines) > 0
+	}
+	if hasText {
+		for ; p.pendingBreaks > 0; p.pendingBreaks-- {
+			p.newPage()
+		}
+		if len(p.current) > 0 && p.current[len(p.current)-1] != "" && p.bodyRows-len(p.current) > 1 {
+			p.current = append(p.current, "")
+			if p.formatter != nil {
+				p.currentCells = append(p.currentCells, nil)
+			}
+		}
+	}
+	balance := runs[len(runs)-1].end == sectionBreak && runs[len(runs)-1].continuous
+	first, offset := 0, 0
+	for hasText && first < len(segments) {
+		if p.err = p.ctx.Err(); p.err != nil {
+			return
+		}
+		if len(p.current) >= p.bodyRows {
+			p.newPage()
+		}
+		height := p.bodyRows - len(p.current)
+		if balance && columnRunsFit(segments, first, offset, columns, height) {
+			lo, hi := 1, height
+			for lo < hi {
+				mid := (lo + hi) / 2
+				if columnRunsFit(segments, first, offset, columns, mid) {
+					hi = mid
+				} else {
+					lo = mid + 1
+				}
+			}
+			height = lo
+		}
+		rows := make([][]string, height)
+		for i := range rows {
+			rows[i] = make([]string, columns)
+		}
+		col, row, used := 0, 0, 0
+		for first < len(segments) {
+			seg := &segments[first]
+			for offset < len(seg.lines) {
+				if row == height {
+					col++
+					row = 0
+				}
+				if col >= columns {
+					break
+				}
+				rows[row][col] = seg.lines[offset]
+				used = max(used, row+1)
+				row++
+				offset++
+				seg.pos++
+				p.recordMarks(&seg.marks, seg.pos)
+			}
+			if offset < len(seg.lines) {
+				break
+			}
+			first++
+			offset = 0
+			if first < len(segments) {
+				col++
+				row = 0
+			}
+		}
+		for _, cells := range rows[:used] {
+			padded := make([]string, columns)
+			for col, cell := range cells {
+				padded[col] = runewidth.FillRight(cell, width)
+			}
+			p.current = append(p.current, strings.TrimRight(strings.Join(padded, strings.Repeat(" ", ColumnGutter)), " "))
+			if p.formatter != nil {
+				p.currentCells = append(p.currentCells, cells)
+			}
+		}
+		if first < len(segments) {
+			p.newPage()
+		}
+	}
+	last := runs[len(runs)-1]
+	if last.end == pageBreak || (last.end == sectionBreak && !last.continuous) {
+		p.pendingBreaks++
+	}
 }
 
 func (p *bodyPaginator) newPage() {

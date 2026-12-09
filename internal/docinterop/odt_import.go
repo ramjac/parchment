@@ -273,11 +273,15 @@ func (b *odtBodyBuilder) parse(dec *xml.Decoder, warnings *[]error) error {
 			case "p":
 				if inBody {
 					styleName := getAttr(t, "style-name")
-					if b.styles[styleName] == "PageBreak" {
+					if b.styles[styleName] == "PageBreak" || b.styles[styleName] == "ColumnBreak" {
 						if b.body.Len() > 0 {
 							b.body.WriteString("\n\n")
 						}
-						b.body.WriteString("<!-- parchment:page-break -->")
+						if b.styles[styleName] == "ColumnBreak" {
+							b.body.WriteString(document.ColumnBreakMarkup)
+						} else {
+							b.body.WriteString(document.PageBreakMarkup)
+						}
 					} else {
 						pText := b.parseParagraphOrHeading(dec, "p", warnings)
 						if pText != "" {
@@ -362,6 +366,8 @@ func (b *odtBodyBuilder) parseStyleDef(dec *xml.Decoder, name, family string) {
 				breakBefore := getAttr(t, "break-before")
 				if breakBefore == "page" {
 					b.styles[name] = "PageBreak"
+				} else if breakBefore == "column" {
+					b.styles[name] = "ColumnBreak"
 				} else if marginL >= 10.0 {
 					b.styles[name] = "Blockquote"
 				}

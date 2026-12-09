@@ -3,12 +3,27 @@ package docinterop
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/xml"
 	"strings"
 	"testing"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/document"
 )
+
+func TestDocxImportInlineColumnBreak(t *testing.T) {
+	dec := xml.NewDecoder(strings.NewReader(`<r><t>before</t><br type="column"/><t>after</t></r>`))
+	tok, err := dec.Token()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	var warnings []error
+	new(docxBodyBuilder).parseRun(dec, tok.(xml.StartElement), &body, &warnings)
+	if got, want := body.String(), "before\n\n"+document.ColumnBreakMarkup+"\n\nafter"; got != want {
+		t.Fatalf("body = %q, want %q", got, want)
+	}
+}
 
 func TestDocxImportRoundTrip(t *testing.T) {
 	pngData := createTestPNG(t)
@@ -43,7 +58,11 @@ Page 2 text.
 
 <!-- parchment:section-break columns=2 continuous -->
 
-Section text.`
+Section text.
+
+<!-- parchment:column-break -->
+
+Second column.`
 
 	doc := document.Document{
 		Artifact: artifact.Artifact{
@@ -119,6 +138,9 @@ Section text.`
 	}
 	if !strings.Contains(draft.Body, "<!-- parchment:section-break columns=2 continuous -->") {
 		t.Errorf("Missing section break in imported body:\n%s", draft.Body)
+	}
+	if !strings.Contains(draft.Body, document.ColumnBreakMarkup) {
+		t.Errorf("Missing column break in imported body:\n%s", draft.Body)
 	}
 
 	// Verify imported images

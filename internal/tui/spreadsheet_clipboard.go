@@ -103,14 +103,21 @@ func (m *spreadsheetModel) spreadsheetClipboardRead(msg spreadsheetClipboardRead
 		m.setError("Clipboard read failed", msg.err)
 		return m.syncAutosave()
 	}
-	cells, err := decodeSpreadsheetClipboard(msg.text)
+	return m.pasteClipboardText(msg.text, msg.sheet, msg.row, msg.column)
+}
+
+func (m *spreadsheetModel) pasteClipboardText(text, sheet string, row, column int) tea.Cmd {
+	if text == "" {
+		return m.syncAutosave()
+	}
+	cells, err := decodeSpreadsheetClipboard(text)
 	if err != nil {
 		m.setError("Clipboard paste failed", err)
 		return m.syncAutosave()
 	}
-	copy := spreadsheet.CellClipboard{Row: msg.row, Column: msg.column, Cells: cells}
+	copy := spreadsheet.CellClipboard{Row: row, Column: column, Cells: cells}
 	if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
-		return spreadsheet.PasteRange(book, msg.sheet, msg.row, msg.column, copy)
+		return spreadsheet.PasteRange(book, sheet, row, column, copy)
 	}) {
 		m.selecting = false
 		m.status = "Pasted clipboard text"

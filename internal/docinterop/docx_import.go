@@ -344,6 +344,28 @@ func (b *docxBodyBuilder) parseRun(dec *xml.Decoder, start xml.StartElement, buf
 	strike := false
 	code := false
 	var textBuf strings.Builder
+	flushText := func() {
+		raw := textBuf.String()
+		if raw == "" {
+			return
+		}
+		textBuf.Reset()
+		formatted := raw
+		if code {
+			formatted = fmt.Sprintf("`%s`", formatted)
+		}
+		if strike {
+			formatted = fmt.Sprintf("~~%s~~", formatted)
+		}
+		if bold && italic {
+			formatted = fmt.Sprintf("***%s***", formatted)
+		} else if bold {
+			formatted = fmt.Sprintf("**%s**", formatted)
+		} else if italic {
+			formatted = fmt.Sprintf("*%s*", formatted)
+		}
+		buf.WriteString(formatted)
+	}
 
 	for {
 		tok, err := dec.Token()
@@ -379,11 +401,16 @@ func (b *docxBodyBuilder) parseRun(dec *xml.Decoder, start xml.StartElement, buf
 				}
 			case "br":
 				brType := getAttr(t, "type")
-				if brType == "page" {
+				if brType == "page" || brType == "column" {
+					flushText()
 					if buf.Len() > 0 {
 						buf.WriteString("\n\n")
 					}
-					buf.WriteString("<!-- parchment:page-break -->\n\n")
+					if brType == "column" {
+						buf.WriteString(document.ColumnBreakMarkup + "\n\n")
+					} else {
+						buf.WriteString(document.PageBreakMarkup + "\n\n")
+					}
 				} else {
 					textBuf.WriteByte('\n')
 				}
@@ -392,26 +419,7 @@ func (b *docxBodyBuilder) parseRun(dec *xml.Decoder, start xml.StartElement, buf
 			}
 		case xml.EndElement:
 			if t.Name.Local == start.Name.Local {
-				raw := textBuf.String()
-				if raw == "" {
-					return
-				}
-				// Format inline text
-				formatted := raw
-				if code {
-					formatted = fmt.Sprintf("`%s`", formatted)
-				}
-				if strike {
-					formatted = fmt.Sprintf("~~%s~~", formatted)
-				}
-				if bold && italic {
-					formatted = fmt.Sprintf("***%s***", formatted)
-				} else if bold {
-					formatted = fmt.Sprintf("**%s**", formatted)
-				} else if italic {
-					formatted = fmt.Sprintf("*%s*", formatted)
-				}
-				buf.WriteString(formatted)
+				flushText()
 				return
 			}
 		}
