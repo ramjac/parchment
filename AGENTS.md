@@ -214,3 +214,7 @@ For current commands and user workflows, see the [User Guide](docs/User_Guide.md
   directories; CLI tests point `HOME` at a temporary directory and use
   `t.Chdir`. Keep tests independent of a real home directory,
   network, timezone, terminal, and machine-specific configuration.
+
+## Working scratchpad
+
+Active task notes and todo state for the current work session live in `scratchpad.md` at the repository root. Check it first when resuming work; it records progress and remaining steps.
