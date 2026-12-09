@@ -13,6 +13,9 @@ func (m *Model) allowInsertion(text string) bool {
 		m.inputErr = err
 		return false
 	}
+	if m.artifactEndings {
+		return true
+	}
 	removed := m.SelectedText()
 	if len(m.Value())-len(removed)+len(text) > notetext.MaxText ||
 		len(m.Lines)-strings.Count(removed, "\n")+strings.Count(text, "\n") > notetext.MaxLines {
@@ -33,6 +36,23 @@ func (m *Model) SetDocument(doc notetext.Document) error {
 	return nil
 }
 
+// SetArtifactDocument preserves line endings without applying note-specific
+// per-insertion size checks to the document editor.
+func (m *Model) SetArtifactDocument(doc notetext.Document) error {
+	if err := m.SetDocument(doc); err != nil {
+		return err
+	}
+	m.artifactEndings = true
+	return nil
+}
+
+func (m Model) Source() (string, error) {
+	if !m.preserveEndings {
+		return m.Value(), nil
+	}
+	return m.Document().Source()
+}
+
 func (m Model) Document() notetext.Document {
 	return notetext.Document{Text: m.Value(), Endings: slices.Clone(m.endings)}
 }
@@ -45,6 +65,13 @@ func (m *Model) normalizeEndings() {
 		if m.endings[i-1] == notetext.CR && m.endings[i] == notetext.LF && len(m.Lines[i]) == 0 {
 			m.endings[i] = notetext.CRLF
 		}
+	}
+}
+
+func (m *Model) normalizeEndingAt(line int) {
+	if m.preserveEndings && line > 0 && line < len(m.endings) &&
+		m.endings[line-1] == notetext.CR && m.endings[line] == notetext.LF && len(m.Lines[line]) == 0 {
+		m.endings[line] = notetext.CRLF
 	}
 }
 

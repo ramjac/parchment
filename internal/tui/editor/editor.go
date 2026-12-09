@@ -118,6 +118,7 @@ type Model struct {
 	activeMatch     int
 	contentRevision uint64
 	preserveEndings bool
+	artifactEndings bool
 	endings         []notetext.Ending
 	inputErr        error
 
@@ -474,7 +475,7 @@ func (m *Model) Redo() bool {
 
 // SetValue loads text into the editor lines.
 func (m *Model) SetValue(text string) {
-	m.preserveEndings, m.endings, m.inputErr = false, nil, nil
+	m.preserveEndings, m.artifactEndings, m.endings, m.inputErr = false, false, nil, nil
 	lines := strings.Split(text, "\n")
 	m.Lines = make([][]rune, len(lines))
 	for i, l := range lines {
@@ -699,7 +700,7 @@ func (m *Model) DeleteSelection() bool {
 			m.endings = slices.Delete(m.endings, start.Line, end.Line)
 		}
 	}
-	m.normalizeEndings()
+	m.normalizeEndingAt(start.Line)
 	m.Cursor = start
 	m.updateStickyCol()
 	m.Selection = Selection{Anchor: start, Active: false}
@@ -737,18 +738,23 @@ func (m *Model) InsertRune(r rune) {
 	m.Cursor.Col++
 	m.updateStickyCol()
 	m.Selection = Selection{Anchor: m.Cursor, Active: false}
-	m.normalizeEndings()
+	m.normalizeEndingAt(m.Cursor.Line)
 	m.ensureCursorVisible()
 	m.contentRevision++
 }
 
 // InsertString inserts multiple lines/characters at cursor position.
 func (m *Model) InsertString(s string) {
-	if m.preserveEndings {
+	if strings.ContainsRune(s, '\r') {
 		s = notetext.Split(s).Text
+	}
+	if m.preserveEndings {
 		if !m.allowInsertion(s) {
 			return
 		}
+	} else if err := notetext.ValidateText(s); err != nil {
+		m.inputErr = err
+		return
 	}
 	if m.Selection.Active && m.Selection.Anchor != m.Cursor {
 		m.DeleteSelection()
@@ -765,7 +771,7 @@ func (m *Model) InsertString(s string) {
 			m.insertRuneWithoutSnapshot(r)
 		}
 	}
-	m.normalizeEndings()
+	m.normalizeEndingAt(m.Cursor.Line)
 }
 
 func (m *Model) insertRuneWithoutSnapshot(r rune) {
@@ -799,7 +805,7 @@ func (m *Model) insertNewlineWithoutSnapshot(ending notetext.Ending) {
 	m.Cursor.Col = 0
 	m.StickyCol = 0
 	m.Selection = Selection{Anchor: m.Cursor, Active: false}
-	m.normalizeEndings()
+	m.normalizeEndingAt(m.Cursor.Line)
 	m.ensureCursorVisible()
 	m.contentRevision++
 }
@@ -1324,8 +1330,15 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 		m.InsertString("  ")
 
 	default:
-		if m.preserveEndings && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && msg.Text != "" && !m.allowInsertion(msg.Text) {
-			return
+		if msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && msg.Text != "" {
+			if m.preserveEndings {
+				if !m.allowInsertion(msg.Text) {
+					return
+				}
+			} else if err := notetext.ValidateText(msg.Text); err != nil {
+				m.inputErr = err
+				return
+			}
 		}
 		if msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && msg.Text != "" && !unicode.IsControl([]rune(msg.Text)[0]) {
 			for _, r := range msg.Text {
@@ -1334,7 +1347,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 		}
 	}
 
-	m.normalizeEndings()
+	m.normalizeEndingAt(m.Cursor.Line)
 	m.ensureCursorVisible()
 }
 

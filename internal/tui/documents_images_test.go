@@ -64,6 +64,37 @@ func TestDocumentRendererStopsDuringTreeWalk(t *testing.T) {
 	}
 }
 
+func TestDocumentHorizontalRulesInPreviewAndReader(t *testing.T) {
+	body := "Before\n\n---\n\n***\n\n___\n\n```text\n---\n```\n\nAfter"
+	doc := document.Document{Body: body, Layout: document.DefaultLayout()}
+	for _, mode := range []string{"light", "dark"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newDocumentsScreen(nil, "", nil, resolveTheme(config.Theme{Mode: mode}), 10)
+			pages, _, err := s.paginateDocumentWithLinks(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var preview []string
+			for _, page := range pages {
+				preview = append(preview, page.Lines...)
+			}
+			reader, _, _, _, err := s.renderReaderDocument(doc, 80)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, lines := range map[string][]string{"preview": preview, "reader": reader} {
+				text := ansi.Strip(strings.Join(lines, "\n"))
+				if strings.Count(text, "────────") != 3 || !strings.Contains(text, "---") {
+					t.Errorf("%s did not render rules and preserve fenced code: %q", name, text)
+				}
+			}
+			if doc.Body != body {
+				t.Fatal("rendering changed Markdown source")
+			}
+		})
+	}
+}
+
 func TestLargeReaderStreamingFormatterMatchesWholeDocument(t *testing.T) {
 	previous := terminalColorProfile
 	terminalColorProfile = colorprofile.TrueColor

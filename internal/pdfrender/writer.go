@@ -41,21 +41,22 @@ type Rectangle struct {
 	LineWidthMM             float64
 }
 
-// Element is either positioned text or an embedded image. FontSize is in
-// points; image dimensions and coordinates are in millimeters.
+// Element is positioned text, an embedded image, or a horizontal rule.
+// FontSize is in points; dimensions and coordinates are in millimeters.
 type Element struct {
-	Text          string
-	FontStyle     string
-	FontFamily    string
-	FontSize      float64
-	ImageName     string
-	X             float64
-	Y             float64
-	WidthMM       float64
-	HeightMM      float64
-	Color         [3]uint8
-	HasColor      bool
-	Strikethrough bool
+	Text           string
+	FontStyle      string
+	FontFamily     string
+	FontSize       float64
+	ImageName      string
+	X              float64
+	Y              float64
+	WidthMM        float64
+	HeightMM       float64
+	Color          [3]uint8
+	HasColor       bool
+	Strikethrough  bool
+	HorizontalRule bool
 }
 
 // PDFImage holds a supported PDF image stream.
@@ -124,6 +125,9 @@ func WriteContext(ctx context.Context, w io.Writer, file File) error {
 			if element.ImageName != "" && (!validDimension(element.WidthMM) || !validDimension(element.HeightMM)) {
 				return fmt.Errorf("PDF image dimensions must be positive and finite")
 			}
+			if element.HorizontalRule && !validDimension(element.WidthMM) {
+				return fmt.Errorf("PDF horizontal rule width must be positive and finite")
+			}
 		}
 	}
 	font := pdfFont(file.Font)
@@ -184,7 +188,11 @@ func WriteContext(ctx context.Context, w io.Writer, file File) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if element.ImageName != "" {
+			if element.HorizontalRule {
+				pdf.SetDrawColor(0, 0, 0)
+				pdf.SetLineWidth(0.2)
+				pdf.Line(element.X, element.Y, element.X+element.WidthMM, element.Y)
+			} else if element.ImageName != "" {
 				img, ok := file.Images[element.ImageName]
 				if !ok {
 					return fmt.Errorf("PDF image %q is not registered", element.ImageName)

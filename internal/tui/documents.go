@@ -16,11 +16,11 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/mattn/go-runewidth"
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/tui/editor"
 	"github.com/ramjac/parchment/internal/tui/termimg"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/recovery"
@@ -573,6 +573,9 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		}
 		var cmd tea.Cmd
 		s.body, cmd = s.body.Update(msg)
+		if err := s.body.TakeInputError(); err != nil {
+			s.errMessage = err.Error()
+		}
 		s.layoutEditor()
 		return cmd
 	case tea.KeyPressMsg:
@@ -656,7 +659,10 @@ func (s *documentsScreen) documentReloaded(msg documentReloadedMsg) tea.Cmd {
 		if s.reading {
 			s.loadReaderDocument(msg.document)
 		} else {
-			s.loadDocument(msg.document)
+			if !s.loadDocument(msg.document) {
+				s.errMessage = "This document exceeds editor limits or contains text the editor cannot preserve"
+				return s.resumeAutosave()
+			}
 		}
 	} else {
 		s.snapshot = msg.document
@@ -736,7 +742,7 @@ func (s *documentsScreen) exportPDF(path string, overwrite bool) tea.Cmd {
 	d := s.snapshot
 	tracked := len(s.snapshot.TrackedChanges) > 0 ||
 		(!s.reading && s.snapshot.Tracking &&
-			(s.body.Value() != s.snapshot.Body || !s.workbook.Equal(s.snapshot.Workbook)))
+			(s.body.Value() != s.original.body || !s.workbook.Equal(s.snapshot.Workbook)))
 	if !s.reading {
 		d = s.editorDocument()
 	}

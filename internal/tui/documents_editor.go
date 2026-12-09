@@ -15,6 +15,7 @@ import (
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/document"
+	"github.com/ramjac/parchment/internal/notetext"
 	"github.com/ramjac/parchment/internal/recovery"
 	"github.com/ramjac/parchment/internal/tui/editor"
 )
@@ -170,7 +171,7 @@ func (s *documentsScreen) toolbarView() string {
 // would truncate or alter; saving after any edit would otherwise overwrite the
 // full stored text.
 func (s *documentsScreen) startEdit(d document.Document) (tea.Cmd, bool) {
-	if isUnpreservableText(d.Body) {
+	if !s.loadDocument(d) {
 		s.body.SetValue("")
 		s.errMessage = "This document exceeds editor limits or contains text the editor cannot preserve; edit it with a text editor"
 		s.status = ""
@@ -178,8 +179,6 @@ func (s *documentsScreen) startEdit(d document.Document) (tea.Cmd, bool) {
 	}
 	s.cancelReaderRender()
 	s.cancelReaderSearch()
-	s.body.SetValue(d.Body)
-	s.loadDocument(d)
 	s.prompt, s.previewing, s.showChanges, s.reviewing = promptNone, false, false, false
 	s.toolbarIndex = 0
 	s.editorOutlineOffset = 0
@@ -192,9 +191,26 @@ func (s *documentsScreen) startEdit(d document.Document) (tea.Cmd, bool) {
 }
 
 // loadDocument makes d the saved state of the editor.
-func (s *documentsScreen) loadDocument(d document.Document) {
-	s.body.SetValue(d.Body)
+func (s *documentsScreen) setDocumentBody(body string) bool {
+	if len(body) > notetext.MaxText {
+		return false
+	}
+	if strings.ContainsRune(body, '\r') {
+		return s.body.SetArtifactDocument(notetext.Split(body)) == nil
+	}
+	if notetext.ValidateText(body) != nil {
+		return false
+	}
+	s.body.SetValue(body)
+	return true
+}
+
+func (s *documentsScreen) loadDocument(d document.Document) bool {
+	if !s.setDocumentBody(d.Body) {
+		return false
+	}
 	s.markSaved(d)
+	return true
 }
 
 func (s *documentsScreen) loadReaderDocument(d document.Document) {
@@ -257,7 +273,10 @@ func (s *documentsScreen) restoreRecovery(data documentRecoveryData) (tea.Cmd, b
 	if !ok {
 		return nil, false
 	}
-	s.body.SetValue(draft.Body)
+	if !s.setDocumentBody(draft.Body) {
+		s.errMessage = "Autosaved document contains text the editor cannot preserve"
+		return nil, false
+	}
 	s.draftStored = true
 	s.layout, s.images, s.workbook = draft.Layout, draft.Images, draft.Workbook.Clone()
 	if s.layout == (document.Layout{}) {
@@ -306,10 +325,33 @@ func (s *documentsScreen) saveDocumentRecovery(session uint64) tea.Cmd {
 		}
 	}
 	current := s.currentDraft()
+	body, err := s.body.Source()
+	if err != nil {
+		s.errMessage = "Autosave document: " + err.Error()
+		return s.scheduleDocumentAutosave(session)
+	}
+	if s.embeddedEditor != nil && s.embeddedRef != "" {
+		if strings.ContainsRune(body, '\r') {
+			model := editor.NewWithUndoLimit(1)
+			if err := model.SetArtifactDocument(notetext.Split(body)); err != nil {
+				s.errMessage = "Autosave document: " + err.Error()
+				return s.scheduleDocumentAutosave(session)
+			}
+			model.SetCursorAtRow(s.body.Cursor, 0)
+			insertEmbeddedReference(&model, s.embeddedRef, "")
+			body, err = model.Source()
+			if err != nil {
+				s.errMessage = "Autosave document: " + err.Error()
+				return s.scheduleDocumentAutosave(session)
+			}
+		} else {
+			body = current.body
+		}
+	}
 	state := documentAutosaveState{
 		snapshot: s.snapshot,
 		draft: document.Draft{
-			Body: current.body, Layout: current.layout, Images: s.images, Workbook: current.workbook,
+			Body: body, Layout: current.layout, Images: s.images, Workbook: current.workbook,
 		},
 	}
 	if s.lastAutosave != nil && s.lastAutosave.equal(state) {
@@ -573,6 +615,9 @@ func (s *documentsScreen) updateEditorKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	var cmd tea.Cmd
 	s.body, cmd = s.body.Update(msg)
+	if err := s.body.TakeInputError(); err != nil {
+		s.errMessage = err.Error()
+	}
 	return cmd
 }
 
@@ -689,7 +734,12 @@ func (s *documentsScreen) save() tea.Cmd {
 		return nil
 	}
 	s.stopDocumentAutosave()
-	draft := document.Draft{Body: s.body.Value(), Layout: s.layout, Images: s.images, Workbook: s.workbook.Clone()}
+	body, err := s.body.Source()
+	if err != nil {
+		s.errMessage = "Save document: " + err.Error()
+		return s.resumeAutosave()
+	}
+	draft := document.Draft{Body: body, Layout: s.layout, Images: s.images, Workbook: s.workbook.Clone()}
 	s.pending = true
 	s.errMessage = ""
 	ctx := s.startOperation()

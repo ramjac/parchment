@@ -1035,6 +1035,59 @@ func TestEditorRefusesDocumentItCannotPreserve(t *testing.T) {
 	}
 }
 
+func TestDocumentReopensMixedLineEndingsWithoutChangingSource(t *testing.T) {
+	body := "# Feedback\n\n[link](https://example.com)\n\n> quote\n\n\r---\r\n\n# Section\r\n" +
+		document.SectionBreakMarkup(2, true) + "\n## Keep\n\nText\n"
+	h := newDocumentHarness(t, document.Draft{Body: body})
+	s := h.m.documents
+	if s.dirty() || strings.ContainsRune(s.body.Value(), '\r') {
+		t.Fatal("opening mixed line endings changed the draft or exposed carriage returns")
+	}
+	h.key("ctrl+s")
+	stored, err := h.docs.Get(context.Background(), h.path)
+	if err != nil || stored.Body != body {
+		t.Fatalf("saving without changes altered line endings: %q, %v", stored.Body, err)
+	}
+	s.body.Cursor = editor.Point{Line: 0, Col: 0}
+	h.typeText("Edited ")
+	h.run(s.saveDocumentRecovery(s.autosaveSession))
+	h.open(artifact.DocumentKind)
+	if h.m.stage != stageRecovery {
+		t.Fatalf("stage = %v, want recovery", h.m.stage)
+	}
+	h.key("r")
+	h.key("ctrl+s")
+	want := "Edited " + body
+	stored, err = h.docs.Get(context.Background(), h.path)
+	if err != nil || stored.Body != want {
+		t.Fatalf("saved recovered body = %q, %v; want %q", stored.Body, err, want)
+	}
+	h.open(artifact.DocumentKind)
+	h.key("e")
+	if h.m.documents.reading || h.m.documents.errMessage != "" {
+		t.Fatalf("saved document could not be reopened: %q", h.m.documents.errMessage)
+	}
+}
+
+func TestDocumentPasteNormalizesLineEndingsAndRejectsControls(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	h.send(tea.PasteMsg{Content: "first\r\nsecond\rthird"})
+	s := h.m.documents
+	if got := s.body.Value(); got != "first\nsecond\nthird" {
+		t.Fatalf("pasted body = %q", got)
+	}
+	h.send(tea.PasteMsg{Content: "unsafe\x1btext"})
+	if s.body.Value() != "first\nsecond\nthird" || s.errMessage == "" {
+		t.Fatal("unsafe paste was not rejected without modifying the document")
+	}
+	h.key("ctrl+s")
+	h.open(artifact.DocumentKind)
+	h.key("e")
+	if h.m.documents.reading || h.m.documents.body.Value() != "first\nsecond\nthird" {
+		t.Fatalf("pasted document could not be reopened: %q", h.m.documents.errMessage)
+	}
+}
+
 func TestDocumentReaderRefusesOversizedEditorAtScrolledLocation(t *testing.T) {
 	body := strings.Repeat("Uneditable paragraph.\n\n", 50000)
 	for _, click := range []bool{false, true} {

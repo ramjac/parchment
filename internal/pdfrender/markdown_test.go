@@ -21,6 +21,78 @@ func TestMarkdownPrinterRendersTightListsAndTables(t *testing.T) {
 	}
 }
 
+func TestMarkdownHorizontalRulesDrawLines(t *testing.T) {
+	body := "Before\n\n---\n\n***\n\n___\n\nHeading\n---\n\n```text\n---\n```\n\nAfter"
+	for _, columns := range []int{1, 2} {
+		t.Run(fmt.Sprint(columns), func(t *testing.T) {
+			layout := document.DefaultLayout()
+			layout.Columns = columns
+			d := document.Document{Body: body, Layout: layout}
+			width, height, err := pageSizeMM(layout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			measure := newMeasurePDF(width, height, pdfFont(layout.Font))
+			textWidth := width - float64(layout.Margins.Left+layout.Margins.Right)
+			measure.SetFont(pdfFont(layout.Font), "", printerFontSize)
+			cellWidth := (textWidth - float64(columns-1)*measure.GetStringWidth(strings.Repeat(" ", document.ColumnGutter))) / float64(columns)
+			var refs []imageRef
+			pages, err := document.PaginateWithFormatter(d, markdownFormatter(nil, &refs, measure, layout.Font, textWidth))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules, code := 0, false
+			for _, page := range pages {
+				for _, cells := range page.Cells {
+					for _, cell := range cells {
+						elements, err := renderRichLine(measure, cell, 25, 50, cellWidth, layout.Font, refs, nil, height, 25)
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, element := range elements {
+							if element.HorizontalRule {
+								rules++
+								if element.X != 25 || element.WidthMM != cellWidth {
+									t.Fatalf("rule outside column: %+v", element)
+								}
+							}
+							code = code || element.Text == "---"
+						}
+					}
+				}
+			}
+			if rules != 3 || !code {
+				t.Fatalf("got %d rules, fenced code present = %v", rules, code)
+			}
+			var out bytes.Buffer
+			if err := Render(&out, d); err != nil {
+				t.Fatal(err)
+			}
+			if !pdfStreamContains(out.Bytes(), []byte(" l S")) || !pdfStreamContains(out.Bytes(), []byte("(---)")) {
+				t.Fatal("PDF is missing a stroked line or fenced code")
+			}
+			if d.Body != body {
+				t.Fatal("rendering changed Markdown source")
+			}
+		})
+	}
+}
+
+func TestMarkdownHorizontalRuleRespectsBlockquoteIndent(t *testing.T) {
+	measure := newMeasurePDF(210, 297, "Courier")
+	var refs []imageRef
+	body := "> ---"
+	lines := markdownFormatter(nil, &refs, measure, "courier", 100)([]string{body}, 40, 1, body)
+	elements, err := renderRichLine(measure, lines[0], 10, 20, 100, "courier", refs, nil, 297, 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(elements) != 2 || !elements[1].HorizontalRule || elements[1].X <= 10 ||
+		elements[1].X+elements[1].WidthMM != 110 {
+		t.Fatalf("unexpected blockquote rule geometry: %+v", elements)
+	}
+}
+
 func TestMarkdownPrinterPreservesCodeWhitespace(t *testing.T) {
 	lines := formattedTextLines(t, "```python\nif ready:\n    nested = 1\n\treturn\n```\n\nUse `x  =  1` inline.")
 	text := strings.Join(lines, "\n")

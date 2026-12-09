@@ -85,7 +85,7 @@ func TestReaderStreamingRendererMatchesGlamour(t *testing.T) {
 	bodies := []string{
 		strings.Repeat("# Heading\n\nParagraph **bold** and [link](https://example.com).\n\n"+
 			"Text before <a id=\"target\"></a> anchor.\n\n"+
-			"> quoted\n> lines\n\n- one\n- two\n\n```go\nfunc main() {}\n```\n\n"+
+			"> quoted\n> lines\n\n---\n\n- one\n- two\n\n```go\nfunc main() {}\n```\n\n"+
 			"| heading | title |\n| --- | --- |\n| a | b |\n\n<x>html</x>\n\n"+
 			"A [reference][later] and Unicode 世界.\n\n", 12) + "[later]: https://example.com\n",
 	}
