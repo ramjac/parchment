@@ -301,6 +301,13 @@ func (b *odtBodyBuilder) parse(dec *xml.Decoder, warnings *[]error) error {
 						} else {
 							b.body.WriteString(document.PageBreakMarkup)
 						}
+						// The break paragraph itself can carry the next column's
+						// or page's text, so parse it after emitting the break.
+						pText := b.parseParagraphOrHeading(dec, "p", warnings)
+						if pText != "" {
+							b.body.WriteString("\n\n")
+							b.body.WriteString(pText)
+						}
 					} else {
 						pText := b.parseParagraphOrHeading(dec, "p", warnings)
 						if pText != "" {

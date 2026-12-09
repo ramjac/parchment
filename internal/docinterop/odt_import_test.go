@@ -39,6 +39,44 @@ func TestOdtImportPageColumnsBecomeSection(t *testing.T) {
 	}
 }
 
+func TestOdtImportBreakParagraphKeepsContent(t *testing.T) {
+	var data bytes.Buffer
+	zw := zip.NewWriter(&data)
+	files := map[string]string{
+		"mimetype": "application/vnd.oasis.opendocument.text",
+		"content.xml": `<root>` +
+			`<style name="ColumnBreak" family="paragraph"><paragraph-properties break-before="column"/></style>` +
+			`<style name="PageBreak" family="paragraph"><paragraph-properties break-before="page"/></style>` +
+			`<style name="Bold" family="text"><text-properties font-weight="bold"/></style>` +
+			`<body>` +
+			`<p style-name="ColumnBreak">Second column <span style-name="Bold">bold</span> text.</p>` +
+			`<p style-name="PageBreak"/>` +
+			`<p>After page break.</p>` +
+			`</body></root>`,
+	}
+	for name, content := range files {
+		entry, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	draft, _, err := NewOdtImporter().Import(bytes.NewReader(data.Bytes()), int64(data.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := document.ColumnBreakMarkup + "\n\nSecond column **bold** text.\n\n" +
+		document.PageBreakMarkup + "\n\nAfter page break."
+	if draft.Body != want {
+		t.Fatalf("body = %q, want %q", draft.Body, want)
+	}
+}
+
 func TestOdtSectionColumnRoundTrip(t *testing.T) {
 	body := "One\n\n<!-- parchment:section-break continuous columns=2 -->\n\nTwo\n\n" +
 		"<!-- parchment:section-break continuous -->\n\nThree"
