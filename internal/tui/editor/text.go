@@ -13,9 +13,6 @@ func (m *Model) allowInsertion(text string) bool {
 		m.inputErr = err
 		return false
 	}
-	if m.artifactEndings {
-		return true
-	}
 	removed := m.SelectedText()
 	if len(m.Value())-len(removed)+len(text) > notetext.MaxText ||
 		len(m.Lines)-strings.Count(removed, "\n")+strings.Count(text, "\n") > notetext.MaxLines {
@@ -33,16 +30,6 @@ func (m *Model) SetDocument(doc notetext.Document) error {
 	m.preserveEndings = true
 	m.endings = slices.Clone(doc.Endings)
 	m.normalizeEndings()
-	return nil
-}
-
-// SetArtifactDocument preserves line endings without applying note-specific
-// per-insertion size checks to the document editor.
-func (m *Model) SetArtifactDocument(doc notetext.Document) error {
-	if err := m.SetDocument(doc); err != nil {
-		return err
-	}
-	m.artifactEndings = true
 	return nil
 }
 

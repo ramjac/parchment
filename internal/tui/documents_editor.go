@@ -194,7 +194,7 @@ func (s *documentsScreen) setDocumentBody(body string) bool {
 		return false
 	}
 	if strings.ContainsRune(body, '\r') {
-		return s.body.SetArtifactDocument(notetext.Split(body)) == nil
+		return s.body.SetDocument(notetext.Split(body)) == nil
 	}
 	if notetext.ValidateText(body) != nil {
 		return false
@@ -331,7 +331,7 @@ func (s *documentsScreen) saveDocumentRecovery(session uint64) tea.Cmd {
 	if s.embeddedEditor != nil && s.embeddedRef != "" {
 		if strings.ContainsRune(body, '\r') {
 			model := editor.NewWithUndoLimit(1)
-			if err := model.SetArtifactDocument(notetext.Split(body)); err != nil {
+			if err := model.SetDocument(notetext.Split(body)); err != nil {
 				s.errMessage = "Autosave document: " + err.Error()
 				return s.scheduleDocumentAutosave(session)
 			}

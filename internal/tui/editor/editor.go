@@ -118,7 +118,6 @@ type Model struct {
 	activeMatch     int
 	contentRevision uint64
 	preserveEndings bool
-	artifactEndings bool
 	endings         []notetext.Ending
 	inputErr        error
 
@@ -475,7 +474,7 @@ func (m *Model) Redo() bool {
 
 // SetValue loads text into the editor lines.
 func (m *Model) SetValue(text string) {
-	m.preserveEndings, m.artifactEndings, m.endings, m.inputErr = false, false, nil, nil
+	m.preserveEndings, m.endings, m.inputErr = false, nil, nil
 	lines := strings.Split(text, "\n")
 	m.Lines = make([][]rune, len(lines))
 	for i, l := range lines {

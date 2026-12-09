@@ -25,6 +25,7 @@ import (
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/config"
 	"github.com/ramjac/parchment/internal/document"
+	"github.com/ramjac/parchment/internal/notetext"
 	"github.com/ramjac/parchment/internal/pdfrender"
 	"github.com/ramjac/parchment/internal/recovery"
 	"github.com/ramjac/parchment/internal/spreadsheet"
@@ -1219,6 +1220,22 @@ func TestDocumentReopensMixedLineEndingsWithoutChangingSource(t *testing.T) {
 	h.key("e")
 	if h.m.documents.reading || h.m.documents.errMessage != "" {
 		t.Fatalf("saved document could not be reopened: %q", h.m.documents.errMessage)
+	}
+}
+
+func TestDocumentEditorRefusesInsertionPastLimits(t *testing.T) {
+	body := strings.Repeat("line\r\n", notetext.MaxLines-1) + "last"
+	h := newDocumentHarness(t, document.Draft{Body: body})
+	s := h.m.documents
+	h.key("enter")
+	if !strings.Contains(s.errMessage, "exceeds editor limits") {
+		t.Fatalf("oversized insertion was accepted: errMessage = %q", s.errMessage)
+	}
+	if got := strings.Count(s.body.Value(), "\n") + 1; got != notetext.MaxLines {
+		t.Fatalf("buffer has %d lines, want %d", got, notetext.MaxLines)
+	}
+	if _, err := s.body.Source(); err != nil {
+		t.Fatalf("buffer became unsavable after a refused edit: %v", err)
 	}
 }
 
