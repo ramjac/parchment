@@ -25,6 +25,7 @@ import (
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/config"
 	"github.com/ramjac/parchment/internal/document"
+	"github.com/ramjac/parchment/internal/notetext"
 	"github.com/ramjac/parchment/internal/pdfrender"
 	"github.com/ramjac/parchment/internal/recovery"
 	"github.com/ramjac/parchment/internal/spreadsheet"
@@ -233,6 +234,36 @@ func TestDocumentEditorPastesClipboardText(t *testing.T) {
 	if got := h.m.documents.body.Value(); got != "before after" {
 		t.Fatalf("pasted document body = %q", got)
 	}
+	h.key("esc")
+	h.send(tea.PasteMsg{Content: " more"})
+	h.key("esc")
+	if h.m.documents.reading || !h.m.documents.discardWarning {
+		t.Fatal("paste did not reset the discard confirmation")
+	}
+}
+
+func TestDocumentLinkPromptAcceptsTerminalPaste(t *testing.T) {
+	for _, pasted := range []string{"example.com/path", "https://example.com/path", "http://example.com/path"} {
+		t.Run(pasted, func(t *testing.T) {
+			h := newDocumentHarness(t, document.Draft{})
+			h.send(tea.KeyPressMsg{Code: 'k', Mod: tea.ModAlt})
+			if h.m.documents.prompt != promptLink {
+				t.Fatal("link prompt did not open")
+			}
+			h.send(tea.PasteMsg{Content: pasted})
+			want := "https://example.com/path"
+			if strings.HasPrefix(pasted, "http://") {
+				want = pasted
+			}
+			if got := h.m.documents.promptInput.Value(); got != want {
+				t.Fatalf("link prompt = %q, want %q", got, want)
+			}
+			h.key("enter")
+			if got := h.m.documents.body.Value(); got != "[]("+want+")" {
+				t.Fatalf("inserted link = %q", got)
+			}
+		})
+	}
 }
 
 func TestDocumentReaderDoubleClickOpensEditorAtClickedWord(t *testing.T) {
@@ -350,7 +381,7 @@ func TestDocumentEditorFindBarUsesSharedMatchHighlighting(t *testing.T) {
 func TestDocumentEditorHasToolbarAndSavesLayout(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	view := h.m.View().Content
-	for _, label := range []string{"Save", "PDF", "Tracking", "Changes", "Preview", "B", "H1", "Page break", "Section", "Cols: 1", "Margins: Normal", "Header", "Footer", "Image"} {
+	for _, label := range []string{"Save", "PDF", "Tracking", "Changes", "Preview", "B", "H1", "Break", "Margins: Normal", "Header", "Footer", "Image"} {
 		if !strings.Contains(view, label) {
 			t.Fatalf("editor toolbar is missing %q:\n%s", label, view)
 		}
@@ -360,20 +391,41 @@ func TestDocumentEditorHasToolbarAndSavesLayout(t *testing.T) {
 	h.send(tea.KeyPressMsg{Code: []rune(string("b"))[0], Mod: tea.ModAlt})
 	h.typeText("bold")
 	s.act("pagebreak")
-	s.act("columns")
+	s.act("orientation")
 	h.key("ctrl+s")
 	got, err := h.docs.Get(context.Background(), h.path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Title != "report" || got.Layout.Columns != 2 {
-		t.Fatalf("saved document = %q columns %d", got.Title, got.Layout.Columns)
+	if got.Title != "report" || got.Layout.Orientation != document.Landscape {
+		t.Fatalf("saved document = %q orientation %s", got.Title, got.Layout.Orientation)
 	}
 	if !strings.Contains(got.Body, "Intro**bold") || !strings.Contains(got.Body, document.PageBreakMarkup) {
 		t.Fatalf("saved body = %q", got.Body)
 	}
 	if h.m.stage != stageDocument || s.dirty() || h.quit {
 		t.Fatalf("after save: stage=%d dirty=%t quit=%t", h.m.stage, s.dirty(), h.quit)
+	}
+}
+
+func TestDocumentEditorColumnBreak(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: document.SectionBreakMarkup(2, true) + "\n\nFirst\n\n" + document.ColumnBreakMarkup + "\n\nSecond"})
+	s := h.m.documents
+	s.body.Cursor = editor.Point{Line: 2, Col: 0}
+	before := s.body.Value()
+	s.act("columnbreak")
+	if s.errMessage == "" || s.body.Value() != before {
+		t.Fatalf("excess break accepted: error=%q body=%q", s.errMessage, s.body.Value())
+	}
+	s.body.SetValue(document.SectionBreakMarkup(2, true) + "\n\nFirst")
+	s.body.Cursor = editor.Point{Line: 2, Col: 5}
+	s.act("columnbreak")
+	if s.errMessage != "" || !strings.Contains(s.body.Value(), document.ColumnBreakMarkup) {
+		t.Fatalf("column break not inserted: error=%q body=%q", s.errMessage, s.body.Value())
+	}
+	s.act("columnbreak")
+	if s.errMessage == "" {
+		t.Fatal("second break was accepted")
 	}
 }
 
@@ -908,12 +960,12 @@ func TestToolbarMouseClickAndUnsavedEscape(t *testing.T) {
 	placed, _ := s.buttonLayout(s.width)
 	buttons := s.toolbarButtons()
 	for _, p := range placed {
-		if buttons[p.index].action == "columns" {
+		if buttons[p.index].action == "orientation" {
 			h.send(mouseEvent{X: p.x + 1, Y: toolbarTop + p.row, Action: mousePress, Button: mouseLeft})
 		}
 	}
-	if s.layout.Columns != 2 {
-		t.Fatalf("clicking the columns button left %d columns", s.layout.Columns)
+	if s.layout.Orientation != document.Landscape {
+		t.Fatalf("clicking orientation left %s", s.layout.Orientation)
 	}
 	h.key("esc")
 	if h.quit || !strings.Contains(s.status, "Unsaved changes") {
@@ -927,9 +979,22 @@ func TestToolbarMouseClickAndUnsavedEscape(t *testing.T) {
 	if !h.quit {
 		t.Fatal("q did not quit the reader")
 	}
-	if d, _ := h.docs.Get(context.Background(), h.path); d.Layout.Columns != 1 {
-		t.Fatalf("discarded layout was saved: %d columns", d.Layout.Columns)
+	if d, _ := h.docs.Get(context.Background(), h.path); d.Layout.Orientation != document.Portrait {
+		t.Fatalf("discarded layout was saved: %s", d.Layout.Orientation)
 	}
+}
+
+func TestFontSelectionIsInTextToolbarSection(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	for _, button := range h.m.documents.toolbarButtons() {
+		if button.action == "font" {
+			if button.group != "Text" {
+				t.Fatalf("font toolbar group = %q, want Text", button.group)
+			}
+			return
+		}
+	}
+	t.Fatal("font selection is missing from the toolbar")
 }
 
 func TestAltFormattingFromToolbarFocusesBody(t *testing.T) {
@@ -963,18 +1028,107 @@ func TestToolbarFormattingOnSelectedText(t *testing.T) {
 	}
 }
 
-func TestSectionPromptRequiresWholeValue(t *testing.T) {
+func TestBreakPromptRequiresWholeValue(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
-	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0"} {
-		s.finishPrompt(promptSection, value)
+	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0", "cp", "page", "1", "2"} {
+		s.finishPrompt(promptBreak, value)
 		if s.body.Value() != "" || s.errMessage == "" {
-			t.Fatalf("section value %q accepted: body %q", value, s.body.Value())
+			t.Fatalf("break value %q accepted: body %q", value, s.body.Value())
 		}
 	}
-	s.finishPrompt(promptSection, "2c")
-	if !strings.Contains(s.body.Value(), document.SectionBreakMarkup(2, true)) {
-		t.Fatalf("valid section value rejected: %q", s.body.Value())
+}
+
+func TestBreakPromptExplainsPageAndColumnChoices(t *testing.T) {
+	label := breakPromptLabel(90)
+	for _, want := range []string{"p=page break", "cb=next column", "1c-4c=continuous break", "1-4 columns"} {
+		if !strings.Contains(label, want) {
+			t.Errorf("break prompt %q does not explain %q", label, want)
+		}
+	}
+}
+
+func TestBreakToolbarPrompt(t *testing.T) {
+	for _, tt := range []struct {
+		input, want string
+	}{
+		{"p", document.PageBreakMarkup},
+		{"cb", document.ColumnBreakMarkup},
+		{"1c", document.SectionBreakMarkup(1, true)},
+		{"2c", document.SectionBreakMarkup(2, true)},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			h := newDocumentHarness(t, document.Draft{})
+			s := h.m.documents
+			if tt.input == "cb" {
+				s.body.SetValue(document.SectionBreakMarkup(2, true) + "\n\n")
+				s.body.Cursor = editor.Point{Line: 2, Col: 0}
+			}
+			count := 0
+			for _, button := range s.toolbarButtons() {
+				if button.action == "break" {
+					count++
+				}
+				if button.action == "pagebreak" || button.action == "columnbreak" || button.action == "section" {
+					t.Fatalf("separate break button remains: %+v", button)
+				}
+			}
+			if count != 1 {
+				t.Fatalf("break buttons = %d", count)
+			}
+			placed, _ := s.buttonLayout(s.width)
+			for _, button := range placed {
+				if s.toolbarButtons()[button.index].action == "break" {
+					h.send(mouseEvent{X: button.x + 1, Y: toolbarTop + button.row, Action: mousePress, Button: mouseLeft})
+					break
+				}
+			}
+			if s.prompt != promptBreak || s.promptInput.Value() != "" {
+				t.Fatalf("break prompt not opened empty: kind=%v value=%q", s.prompt, s.promptInput.Value())
+			}
+			h.typeText(tt.input)
+			h.key("enter")
+			if s.errMessage != "" || !strings.Contains(s.body.Value(), tt.want) || !s.body.Focused {
+				t.Fatalf("break insertion: error=%q body=%q focused=%v", s.errMessage, s.body.Value(), s.body.Focused)
+			}
+		})
+	}
+}
+
+func TestBreakPromptRejectsUnavailableColumn(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.act("break")
+	h.typeText("cb")
+	h.key("enter")
+	if s.errMessage == "" || s.body.Value() != "" {
+		t.Fatalf("column break unexpectedly accepted: error=%q body=%q", s.errMessage, s.body.Value())
+	}
+}
+
+func TestBreakShortcuts(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	h.send(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
+	if s.prompt != promptBreak {
+		t.Fatal("Alt+S did not open the break prompt")
+	}
+	h.key("esc")
+	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModAlt})
+	if !strings.Contains(s.body.Value(), document.PageBreakMarkup) {
+		t.Fatal("Alt+P did not insert a page break")
+	}
+}
+
+func TestBreakPromptFitsAfterResize(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	h.send(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 20})
+	h.typeText("cb")
+	s := h.m.documents
+	view := ansi.Strip(h.m.View().Content)
+	if !strings.Contains(view, s.promptInput.Prompt+"cb") {
+		t.Fatalf("break prompt or input was clipped after resize:\n%s", view)
 	}
 }
 
@@ -1035,6 +1189,75 @@ func TestEditorRefusesDocumentItCannotPreserve(t *testing.T) {
 	}
 }
 
+func TestDocumentReopensMixedLineEndingsWithoutChangingSource(t *testing.T) {
+	body := "# Feedback\n\n[link](https://example.com)\n\n> quote\n\n\r---\r\n\n# Section\r\n" +
+		document.SectionBreakMarkup(2, true) + "\n## Keep\n\nText\n"
+	h := newDocumentHarness(t, document.Draft{Body: body})
+	s := h.m.documents
+	if s.dirty() || strings.ContainsRune(s.body.Value(), '\r') {
+		t.Fatal("opening mixed line endings changed the draft or exposed carriage returns")
+	}
+	h.key("ctrl+s")
+	stored, err := h.docs.Get(context.Background(), h.path)
+	if err != nil || stored.Body != body {
+		t.Fatalf("saving without changes altered line endings: %q, %v", stored.Body, err)
+	}
+	s.body.Cursor = editor.Point{Line: 0, Col: 0}
+	h.typeText("Edited ")
+	h.run(s.saveDocumentRecovery(s.autosaveSession))
+	h.open(artifact.DocumentKind)
+	if h.m.stage != stageRecovery {
+		t.Fatalf("stage = %v, want recovery", h.m.stage)
+	}
+	h.key("r")
+	h.key("ctrl+s")
+	want := "Edited " + body
+	stored, err = h.docs.Get(context.Background(), h.path)
+	if err != nil || stored.Body != want {
+		t.Fatalf("saved recovered body = %q, %v; want %q", stored.Body, err, want)
+	}
+	h.open(artifact.DocumentKind)
+	h.key("e")
+	if h.m.documents.reading || h.m.documents.errMessage != "" {
+		t.Fatalf("saved document could not be reopened: %q", h.m.documents.errMessage)
+	}
+}
+
+func TestDocumentEditorRefusesInsertionPastLimits(t *testing.T) {
+	body := strings.Repeat("line\r\n", notetext.MaxLines-1) + "last"
+	h := newDocumentHarness(t, document.Draft{Body: body})
+	s := h.m.documents
+	h.key("enter")
+	if !strings.Contains(s.errMessage, "exceeds editor limits") {
+		t.Fatalf("oversized insertion was accepted: errMessage = %q", s.errMessage)
+	}
+	if got := strings.Count(s.body.Value(), "\n") + 1; got != notetext.MaxLines {
+		t.Fatalf("buffer has %d lines, want %d", got, notetext.MaxLines)
+	}
+	if _, err := s.body.Source(); err != nil {
+		t.Fatalf("buffer became unsavable after a refused edit: %v", err)
+	}
+}
+
+func TestDocumentPasteNormalizesLineEndingsAndRejectsControls(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	h.send(tea.PasteMsg{Content: "first\r\nsecond\rthird"})
+	s := h.m.documents
+	if got := s.body.Value(); got != "first\nsecond\nthird" {
+		t.Fatalf("pasted body = %q", got)
+	}
+	h.send(tea.PasteMsg{Content: "unsafe\x1btext"})
+	if s.body.Value() != "first\nsecond\nthird" || s.errMessage == "" {
+		t.Fatal("unsafe paste was not rejected without modifying the document")
+	}
+	h.key("ctrl+s")
+	h.open(artifact.DocumentKind)
+	h.key("e")
+	if h.m.documents.reading || h.m.documents.body.Value() != "first\nsecond\nthird" {
+		t.Fatalf("pasted document could not be reopened: %q", h.m.documents.errMessage)
+	}
+}
+
 func TestDocumentReaderRefusesOversizedEditorAtScrolledLocation(t *testing.T) {
 	body := strings.Repeat("Uneditable paragraph.\n\n", 50000)
 	for _, click := range []bool{false, true} {
@@ -1063,7 +1286,7 @@ func TestDocumentAutosaveIsOfferedOnReopen(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{Body: "# Before\n\nOriginal"})
 	s := h.m.documents
 	s.body.SetValue("# After\n\nRecovered")
-	s.layout.Columns = 2
+	s.layout.Orientation = document.Landscape
 	h.run(s.saveDocumentRecovery(s.autosaveSession))
 	if !h.hasDraft() {
 		t.Fatal("autosave wrote no draft")
@@ -1075,14 +1298,14 @@ func TestDocumentAutosaveIsOfferedOnReopen(t *testing.T) {
 	}
 	h.key("r")
 	s = h.m.documents
-	if h.m.stage != stageDocument || s.body.Value() != "# After\n\nRecovered" || s.layout.Columns != 2 {
-		t.Fatalf("recovered editor: stage=%d body=%q columns=%d", h.m.stage, s.body.Value(), s.layout.Columns)
+	if h.m.stage != stageDocument || s.body.Value() != "# After\n\nRecovered" || s.layout.Orientation != document.Landscape {
+		t.Fatalf("recovered editor: stage=%d body=%q orientation=%s", h.m.stage, s.body.Value(), s.layout.Orientation)
 	}
 	if s.snapshot.Body != "# Before\n\nOriginal" {
 		t.Fatalf("recovered snapshot body = %q", s.snapshot.Body)
 	}
 	h.key("ctrl+s")
-	if d, err := h.docs.Get(context.Background(), h.path); err != nil || d.Body != "# After\n\nRecovered" || d.Layout.Columns != 2 {
+	if d, err := h.docs.Get(context.Background(), h.path); err != nil || d.Body != "# After\n\nRecovered" || d.Layout.Orientation != document.Landscape {
 		t.Fatalf("saved recovered document = %+v, %v", d, err)
 	}
 	if h.hasDraft() {
@@ -1479,7 +1702,7 @@ func TestDocumentReaderContinuousRenderingAndNavigation(t *testing.T) {
 	layout := document.DefaultLayout()
 	layout.Header, layout.Footer = "PRINT HEADER", "PRINT FOOTER"
 	body := "# Repeated\n\nFirst.\n\n" + document.PageBreakMarkup + "\n\nSecond.\n\n" +
-		document.SectionBreakMarkup(2, false) + "\n\nThird.\n\n" +
+		document.SectionBreakMarkup(2, true) + "\n\nThird.\n\n" +
 		"```text\n" + document.PageBreakMarkup + "\n```\n\n" +
 		"```parchment-private\nhidden payload\n```\n\n" +
 		strings.Repeat("Long paragraph for scrolling.\n\n", 25) +

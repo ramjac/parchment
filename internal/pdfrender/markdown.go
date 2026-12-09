@@ -25,6 +25,7 @@ import (
 const (
 	markByte    = byte(1)
 	imageMarker = byte(2)
+	ruleMarker  = byte(4)
 
 	styleBold    = 1 << 0
 	styleItalic  = 1 << 1
@@ -134,7 +135,9 @@ func (p *markdownPrinter) block(node ast.Node, firstPrefix, restPrefix string) {
 	case *ast.CodeBlock:
 		p.codeBlock(n.Text(p.source), firstPrefix, restPrefix)
 	case *ast.ThematicBreak:
-		p.writeText(strings.Repeat("-", min(p.width, 40)), firstPrefix, restPrefix, 0)
+		p.blank()
+		p.lines = append(p.lines, encodeRuns(appendMarkdownRun(nil, firstPrefix, 0))+string([]byte{markByte, ruleMarker}))
+		p.blank()
 	case *ast.HTMLBlock:
 		raw := html.UnescapeString(htmlTagRE.ReplaceAllString(string(n.Text(p.source)), ""))
 		if text := strings.TrimSpace(raw); text != "" {
@@ -609,6 +612,13 @@ func renderRichLine(pdf *fpdf.Fpdf, line string, left, baseline, maxWidthMM floa
 	style := 0
 	for i := 0; i < len(line); {
 		if line[i] == markByte && i+1 < len(line) {
+			if line[i+1] == ruleMarker {
+				if width := maxWidthMM - (x - left); width > 0 {
+					elements = append(elements, Element{X: x, Y: baseline - lineHeightMM/2, WidthMM: width, HorizontalRule: true})
+				}
+				i += 2
+				continue
+			}
 			if line[i+1] == imageMarker {
 				j := i + 2
 				index := 0

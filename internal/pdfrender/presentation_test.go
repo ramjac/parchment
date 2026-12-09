@@ -60,6 +60,32 @@ func TestPresentationPDFPagesNotesAndImages(t *testing.T) {
 	}
 }
 
+func TestPresentationHorizontalRuleScalesWithSlide(t *testing.T) {
+	measure := newMeasurePDF(210, 297, "Courier")
+	var refs []imageRef
+	elements, _, err := presentationSection(context.Background(), "Before\n\n***\n\nAfter", 100, "courier", measure, nil, &refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scaled := positionPresentationElements(elements, 10, 20, 0.5)
+	for _, element := range scaled {
+		if element.HorizontalRule {
+			if element.X != 10 || element.WidthMM != 50 {
+				t.Fatalf("scaled rule geometry = %+v", element)
+			}
+			var out bytes.Buffer
+			if err := Write(&out, File{Pages: []PDFPage{{WidthMM: 210, HeightMM: 297, Elements: scaled}}}); err != nil {
+				t.Fatal(err)
+			}
+			if !pdfStreamContains(out.Bytes(), []byte(" l S")) {
+				t.Fatal("presentation PDF is missing the stroked rule")
+			}
+			return
+		}
+	}
+	t.Fatal("presentation is missing the horizontal rule")
+}
+
 func TestPresentationPDFRejectsOversizedNotes(t *testing.T) {
 	item := presentation.Presentation{Source: "# Deck\n\n## Slide\n\nBody\n\n" + strings.Repeat(": An unusually long speaker note line.\n", 500)}
 	var out bytes.Buffer

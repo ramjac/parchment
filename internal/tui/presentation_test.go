@@ -226,6 +226,33 @@ func newPresentationTestModel(t *testing.T) (*presentationModel, *presentation.S
 	return m, service, path
 }
 
+func TestPresentationEditorTerminalPaste(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	m.beginEdit()
+	before := m.editor.Value()
+	drivePresentation(t, m, tea.PasteMsg{Content: "pasted"})
+	if !strings.Contains(m.editor.Value(), "pasted") {
+		t.Fatal("paste did not reach the presentation editor")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
+	drivePresentation(t, m, tea.PasteMsg{Content: " more"})
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
+	if !m.editing || !m.discardWarning {
+		t.Fatal("paste did not reset the discard confirmation")
+	}
+	after := m.editor.Value()
+	m.pending = true
+	drivePresentation(t, m, tea.PasteMsg{Content: "ignored"})
+	m.pending = false
+	if m.editor.Value() != after || after == before {
+		t.Fatal("paste changed the editor during a pending operation")
+	}
+	drivePresentation(t, m, tea.PasteMsg{Content: "unsafe\x1btext"})
+	if m.editor.Value() != after || m.errMessage == "" {
+		t.Fatal("unsafe paste was not reported and rejected")
+	}
+}
+
 func TestPresentationSourceFindBarSearchAndClose(t *testing.T) {
 	m, _, _ := newPresentationTestModel(t)
 	m.editing = true

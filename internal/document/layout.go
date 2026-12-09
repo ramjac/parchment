@@ -65,7 +65,6 @@ type Layout struct {
 	PageSize    string  `json:"page_size"`
 	Orientation string  `json:"orientation"`
 	Margins     Margins `json:"margins_mm"`
-	Columns     int     `json:"columns"`
 	Header      string  `json:"header"`
 	Footer      string  `json:"footer"`
 	PageNumbers string  `json:"page_numbers"`
@@ -76,8 +75,8 @@ type Layout struct {
 func DefaultLayout() Layout {
 	return Layout{
 		Version: LayoutVersion, PageSize: PageLetter, Orientation: Portrait,
-		Margins: Margins{Top: 25, Right: 25, Bottom: 25, Left: 25},
-		Columns: 1, PageNumbers: NumbersCenter, Font: "courier",
+		Margins:     Margins{Top: 25, Right: 25, Bottom: 25, Left: 25},
+		PageNumbers: NumbersCenter, Font: "courier",
 	}
 }
 
@@ -174,9 +173,6 @@ func (l Layout) Validate() error {
 			return fmt.Errorf("%s margin must be between 0 and %d mm", name, MaxMarginMM)
 		}
 	}
-	if l.Columns < 1 || l.Columns > MaxColumns {
-		return fmt.Errorf("columns must be between 1 and %d", MaxColumns)
-	}
 	switch l.PageNumbers {
 	case NumbersNone, NumbersLeft, NumbersCenter, NumbersRight:
 	default:
@@ -198,9 +194,6 @@ func (l Layout) Validate() error {
 	}
 	if g.TextCols < minTextCols || g.BodyRows() < minBodyRows {
 		return errors.New("margins leave too little room for page content")
-	}
-	if ColumnWidth(g.TextCols, l.Columns) < MinColumnWidth {
-		return errors.New("columns are too narrow for the page width")
 	}
 	switch l.Font {
 	case "", "courier", "helvetica", "times":

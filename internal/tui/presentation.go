@@ -366,6 +366,31 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		cmd := m.load()
 		m.loadedStatus = msg.description
 		return m, cmd
+	case tea.PasteMsg:
+		if m.pending {
+			return m, nil
+		}
+		if m.pdfPrompt == promptPDF {
+			var cmd tea.Cmd
+			m.pdfInput, cmd = m.pdfInput.Update(msg)
+			return m, cmd
+		}
+		if m.pdfPrompt != promptNone {
+			return m, nil
+		}
+		if m.find.active {
+			return m, m.updateFindKey(msg)
+		}
+		if m.editing {
+			m.discardWarning = false
+			var cmd tea.Cmd
+			m.editor, cmd = m.editor.Update(msg)
+			if err := m.editor.TakeInputError(); err != nil {
+				m.errMessage = err.Error()
+			}
+			return m, cmd
+		}
+		return m, nil
 	case tea.KeyPressMsg:
 		m.browseClicks.reset()
 		var cmd tea.Cmd

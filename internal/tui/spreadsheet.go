@@ -422,6 +422,28 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.syncAutosave()
 	case shiftEnterMsg:
 		return m, m.updateEditKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+	case tea.PasteMsg:
+		if m.pending || !m.loaded || m.charts.mode != chartClosed {
+			return m, nil
+		}
+		if m.pdfPrompt == promptPDF {
+			var cmd tea.Cmd
+			m.pdfInput, cmd = m.pdfInput.Update(msg)
+			return m, cmd
+		}
+		if m.pdfPrompt != promptNone {
+			return m, nil
+		}
+		if m.find.active {
+			return m, m.updateFindKey(msg)
+		}
+		m.closeWarning = false
+		if m.editing {
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			return m, tea.Batch(cmd, m.syncAutosave())
+		}
+		return m, m.pasteClipboardText(msg.Content, m.book.Sheets[m.sheet].Name, m.row+1, m.column+1)
 	case tea.KeyPressMsg:
 		m.gridClicks.reset()
 		if m.charts.mode != chartClosed {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/document"
+	"github.com/ramjac/parchment/internal/notetext"
 	"github.com/ramjac/parchment/internal/recovery"
 	"github.com/ramjac/parchment/internal/tui/editor"
 )
@@ -61,6 +62,10 @@ func (s *documentsScreen) marginName() string {
 // toolbarButtons lists the controls shown above the editor. Labels for page
 // settings show the current value.
 func (s *documentsScreen) toolbarButtons() []toolbarButton {
+	font := s.layout.Font
+	if font == "" {
+		font = "courier"
+	}
 	buttons := []toolbarButton{
 		{"File", "Save", "save", "Ctrl+S"},
 		{"File", "PDF", "pdf", "Ctrl+P"},
@@ -82,9 +87,8 @@ func (s *documentsScreen) toolbarButtons() []toolbarButton {
 		{"Text", "Link", "link", "Alt+K"},
 		{"Text", "Rule", "rule", ""},
 		{"Text", "Image", "image", "Alt+M"},
-		{"Page", "Page break", "pagebreak", "Alt+P"},
-		{"Page", "Section", "section", "Alt+S"},
-		{"Page", fmt.Sprintf("Cols: %d", s.layout.Columns), "columns", ""},
+		{"Text", "Font: " + font, "font", ""},
+		{"Page", "Break", "break", "Alt+S"},
 		{"Page", "Margins: " + s.marginName(), "margins", ""},
 		{"Page", "Size: " + s.layout.PageSize, "size", ""},
 		{"Page", "Orient: " + s.layout.Orientation, "orientation", ""},
@@ -92,11 +96,6 @@ func (s *documentsScreen) toolbarButtons() []toolbarButton {
 		{"Page", "Footer", "footer", ""},
 		{"Page", "Page #: " + s.layout.PageNumbers, "numbers-pos", ""},
 	}
-	font := s.layout.Font
-	if font == "" {
-		font = "courier"
-	}
-	buttons = append(buttons, toolbarButton{"Page", "Font: " + font, "font", ""})
 	return buttons
 }
 
@@ -170,7 +169,7 @@ func (s *documentsScreen) toolbarView() string {
 // would truncate or alter; saving after any edit would otherwise overwrite the
 // full stored text.
 func (s *documentsScreen) startEdit(d document.Document) (tea.Cmd, bool) {
-	if isUnpreservableText(d.Body) {
+	if !s.loadDocument(d) {
 		s.body.SetValue("")
 		s.errMessage = "This document exceeds editor limits or contains text the editor cannot preserve; edit it with a text editor"
 		s.status = ""
@@ -178,8 +177,6 @@ func (s *documentsScreen) startEdit(d document.Document) (tea.Cmd, bool) {
 	}
 	s.cancelReaderRender()
 	s.cancelReaderSearch()
-	s.body.SetValue(d.Body)
-	s.loadDocument(d)
 	s.prompt, s.previewing, s.showChanges, s.reviewing = promptNone, false, false, false
 	s.toolbarIndex = 0
 	s.editorOutlineOffset = 0
@@ -192,9 +189,26 @@ func (s *documentsScreen) startEdit(d document.Document) (tea.Cmd, bool) {
 }
 
 // loadDocument makes d the saved state of the editor.
-func (s *documentsScreen) loadDocument(d document.Document) {
-	s.body.SetValue(d.Body)
+func (s *documentsScreen) setDocumentBody(body string) bool {
+	if len(body) > notetext.MaxText {
+		return false
+	}
+	if strings.ContainsRune(body, '\r') {
+		return s.body.SetDocument(notetext.Split(body)) == nil
+	}
+	if notetext.ValidateText(body) != nil {
+		return false
+	}
+	s.body.SetValue(body)
+	return true
+}
+
+func (s *documentsScreen) loadDocument(d document.Document) bool {
+	if !s.setDocumentBody(d.Body) {
+		return false
+	}
 	s.markSaved(d)
+	return true
 }
 
 func (s *documentsScreen) loadReaderDocument(d document.Document) {
@@ -257,7 +271,10 @@ func (s *documentsScreen) restoreRecovery(data documentRecoveryData) (tea.Cmd, b
 	if !ok {
 		return nil, false
 	}
-	s.body.SetValue(draft.Body)
+	if !s.setDocumentBody(draft.Body) {
+		s.errMessage = "Autosaved document contains text the editor cannot preserve"
+		return nil, false
+	}
 	s.draftStored = true
 	s.layout, s.images, s.workbook = draft.Layout, draft.Images, draft.Workbook.Clone()
 	if s.layout == (document.Layout{}) {
@@ -306,10 +323,33 @@ func (s *documentsScreen) saveDocumentRecovery(session uint64) tea.Cmd {
 		}
 	}
 	current := s.currentDraft()
+	body, err := s.body.Source()
+	if err != nil {
+		s.errMessage = "Autosave document: " + err.Error()
+		return s.scheduleDocumentAutosave(session)
+	}
+	if s.embeddedEditor != nil && s.embeddedRef != "" {
+		if strings.ContainsRune(body, '\r') {
+			model := editor.NewWithUndoLimit(1)
+			if err := model.SetDocument(notetext.Split(body)); err != nil {
+				s.errMessage = "Autosave document: " + err.Error()
+				return s.scheduleDocumentAutosave(session)
+			}
+			model.SetCursorAtRow(s.body.Cursor, 0)
+			insertEmbeddedReference(&model, s.embeddedRef, "")
+			body, err = model.Source()
+			if err != nil {
+				s.errMessage = "Autosave document: " + err.Error()
+				return s.scheduleDocumentAutosave(session)
+			}
+		} else {
+			body = current.body
+		}
+	}
 	state := documentAutosaveState{
 		snapshot: s.snapshot,
 		draft: document.Draft{
-			Body: current.body, Layout: current.layout, Images: s.images, Workbook: current.workbook,
+			Body: body, Layout: current.layout, Images: s.images, Workbook: current.workbook,
 		},
 	}
 	if s.lastAutosave != nil && s.lastAutosave.equal(state) {
@@ -368,6 +408,9 @@ func (s *documentsScreen) layoutEditor() {
 		width -= outlineWidth
 	}
 	s.body.SetWidth(max(width, 1))
+	if s.prompt == promptBreak {
+		s.promptInput.Prompt = breakPromptLabel(s.body.Width)
+	}
 	height := s.height - s.toolbarRows() - 5
 	if s.prompt != promptNone {
 		height--
@@ -573,6 +616,9 @@ func (s *documentsScreen) updateEditorKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	var cmd tea.Cmd
 	s.body, cmd = s.body.Update(msg)
+	if err := s.body.TakeInputError(); err != nil {
+		s.errMessage = err.Error()
+	}
 	return cmd
 }
 
@@ -595,7 +641,7 @@ func (s *documentsScreen) updateFindKey(msg tea.Msg) tea.Cmd {
 var altActions = map[string]string{
 	"alt+b": "bold", "alt+i": "italic", "alt+c": "code", "alt+1": "h1", "alt+2": "h2", "alt+3": "h3",
 	"alt+l": "bullets", "alt+n": "numbers", "alt+q": "quote", "alt+k": "link", "alt+m": "image",
-	"alt+p": "pagebreak", "alt+s": "section",
+	"alt+p": "pagebreak", "alt+s": "break",
 }
 
 func (s *documentsScreen) updateToolbarKey(key string) tea.Cmd {
@@ -689,7 +735,12 @@ func (s *documentsScreen) save() tea.Cmd {
 		return nil
 	}
 	s.stopDocumentAutosave()
-	draft := document.Draft{Body: s.body.Value(), Layout: s.layout, Images: s.images, Workbook: s.workbook.Clone()}
+	body, err := s.body.Source()
+	if err != nil {
+		s.errMessage = "Save document: " + err.Error()
+		return s.resumeAutosave()
+	}
+	draft := document.Draft{Body: body, Layout: s.layout, Images: s.images, Workbook: s.workbook.Clone()}
 	s.pending = true
 	s.errMessage = ""
 	ctx := s.startOperation()
@@ -810,8 +861,6 @@ func (s *documentsScreen) act(action string) tea.Cmd {
 		return cmd
 	}
 	switch action {
-	case "columns":
-		s.layout.Columns = s.layout.Columns%document.MaxColumns + 1
 	case "margins":
 		next := marginPresets[0].mm
 		for i, p := range marginPresets {
@@ -838,10 +887,29 @@ func (s *documentsScreen) act(action string) tea.Cmd {
 		return s.openPrompt(promptFooter, "Footer (left|center|right; {title} {page} {pages}): ", s.layout.Footer)
 	case "link":
 		return s.openPrompt(promptLink, "Link URL: ", "https://")
-	case "section":
-		return s.openPrompt(promptSection, "Section columns 1-4 (add c for continuous, e.g. 2c): ", fmt.Sprint(s.layout.Columns))
+	case "break":
+		return s.openPrompt(promptBreak, breakPromptLabel(s.body.Width), "")
 	case "pagebreak":
 		s.insertBlock(document.PageBreakMarkup)
+	case "columnbreak":
+		start, end, selected := s.body.SelectedSpan()
+		if !selected {
+			start, end = s.body.Cursor, s.body.Cursor
+		}
+		before := make([]string, 0, start.Line+1)
+		for _, line := range s.body.Lines[:start.Line] {
+			before = append(before, string(line))
+		}
+		before = append(before, string(s.body.Lines[start.Line][:start.Col]))
+		after := []string{string(s.body.Lines[end.Line][end.Col:])}
+		for _, line := range s.body.Lines[end.Line+1:] {
+			after = append(after, string(line))
+		}
+		if err := document.ValidateColumnBreakInsertion(strings.Join(before, "\n"), strings.Join(after, "\n")); err != nil {
+			s.errMessage = err.Error()
+			return s.focusBody()
+		}
+		s.insertText("\n\n" + document.ColumnBreakMarkup + "\n\n")
 	case "rule":
 		s.insertBlock("---")
 	default:
@@ -930,10 +998,21 @@ func (s *documentsScreen) openPDFPrompt() tea.Cmd {
 
 func textAction(action string) bool {
 	switch action {
-	case "bold", "italic", "strike", "code", "h1", "h2", "h3", "bullets", "numbers", "quote", "rule", "pagebreak":
+	case "bold", "italic", "strike", "code", "h1", "h2", "h3", "bullets", "numbers", "quote", "rule", "pagebreak", "columnbreak":
 		return true
 	}
 	return false
+}
+
+func breakPromptLabel(width int) string {
+	switch {
+	case width >= 84:
+		return "Break: p=page break, cb=next column, 1c-4c=continuous break with 1-4 columns: "
+	case width >= 64:
+		return "p=page cb=next col 1c-4c=continuous (1-4 columns): "
+	default:
+		return "p=page cb=col 1c-4c=cont cols"
+	}
 }
 
 func (s *documentsScreen) openPrompt(kind promptKind, label, value string) tea.Cmd {
@@ -1016,12 +1095,23 @@ func (s *documentsScreen) finishPrompt(kind promptKind, value string) tea.Cmd {
 		return readImageCommand(s.startOperation(), value)
 	case promptPDF:
 		return s.exportPDF(value, false)
-	case promptSection:
+	case promptBreak:
+		value = strings.ToLower(value)
+		switch value {
+		case "p":
+			return s.act("pagebreak")
+		case "cb":
+			return s.act("columnbreak")
+		}
 		trimmed := strings.TrimSuffix(value, "c")
 		continuous := trimmed != value
 		columns, err := strconv.Atoi(trimmed)
 		if err != nil || columns < 1 || columns > document.MaxColumns {
-			s.errMessage = "Enter a column count from 1 to 4, optionally followed by c"
+			s.errMessage = "Enter p for a page break, cb for a column break, or 1c-4c for a continuous break with 1-4 columns"
+			return nil
+		}
+		if !continuous {
+			s.errMessage = "Continuous breaks use 1c, 2c, 3c, or 4c"
 			return nil
 		}
 		s.insertBlock(document.SectionBreakMarkup(columns, continuous))

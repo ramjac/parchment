@@ -145,6 +145,30 @@ func TestSpreadsheetRangeClipboard(t *testing.T) {
 	}
 }
 
+func TestSpreadsheetTerminalPaste(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "old"}}})
+	driveSheet(t, m, tea.PasteMsg{Content: "=literal\tsecond\nthird\tfourth"})
+	if got := m.book.Sheets[0].Rows; got[0][0].Value != "=literal" || got[0][0].Formula != "" ||
+		got[0][1].Value != "second" || got[1][0].Value != "third" || got[1][1].Value != "fourth" {
+		t.Fatalf("grid paste = %#v", got)
+	}
+	driveSheet(t, m, sheetKey("u"))
+	if got := m.cell(0, 0).Value; got != "old" {
+		t.Fatalf("undo paste = %q", got)
+	}
+	driveSheet(t, m, sheetKey("enter"))
+	driveSheet(t, m, tea.PasteMsg{Content: " text"})
+	if got := m.input.Value(); got != "old text" {
+		t.Fatalf("cell paste = %q", got)
+	}
+	m.pending = true
+	driveSheet(t, m, tea.PasteMsg{Content: "ignored"})
+	m.pending = false
+	if got := m.input.Value(); got != "old text" {
+		t.Fatalf("paste during pending operation = %q", got)
+	}
+}
+
 func TestSpreadsheetClipboardRoundTripsEmptyRows(t *testing.T) {
 	copied := spreadsheet.CellClipboard{Cells: [][]spreadsheet.Cell{{{Value: "first"}}, {{}}, {{Value: "last"}}}}
 	text, err := encodeSpreadsheetClipboard(copied)

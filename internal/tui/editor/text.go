@@ -33,6 +33,13 @@ func (m *Model) SetDocument(doc notetext.Document) error {
 	return nil
 }
 
+func (m Model) Source() (string, error) {
+	if !m.preserveEndings {
+		return m.Value(), nil
+	}
+	return m.Document().Source()
+}
+
 func (m Model) Document() notetext.Document {
 	return notetext.Document{Text: m.Value(), Endings: slices.Clone(m.endings)}
 }
@@ -45,6 +52,13 @@ func (m *Model) normalizeEndings() {
 		if m.endings[i-1] == notetext.CR && m.endings[i] == notetext.LF && len(m.Lines[i]) == 0 {
 			m.endings[i] = notetext.CRLF
 		}
+	}
+}
+
+func (m *Model) normalizeEndingAt(line int) {
+	if m.preserveEndings && line > 0 && line < len(m.endings) &&
+		m.endings[line-1] == notetext.CR && m.endings[line] == notetext.LF && len(m.Lines[line]) == 0 {
+		m.endings[line] = notetext.CRLF
 	}
 }
 

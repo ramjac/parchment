@@ -184,6 +184,7 @@ func markdownStyles(dark bool, colors markdownPalette) ansi.StyleConfig {
 		config.CodeBlock.Theme = "monokai"
 	}
 	setColor(&config.HorizontalRule, colors.border)
+	config.HorizontalRule.Format = "\n────────\n"
 	return config
 }
 

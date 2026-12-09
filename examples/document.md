@@ -85,8 +85,8 @@ Common Markdown stays legible in any editor: **bold**, *emphasis*,
 This document also uses an explicit anchor and a heading-generated link target.
 
 - Page breaks and section breaks control document pagination.
-- Headers, footers, page numbers, margins, columns, and a document-wide print
-  font are stored in the document layout.
+- Headers, footers, page numbers, margins, and a document-wide print font are
+  stored in the document layout. Columns are set by continuous section breaks.
 - Reserved `parchment-*` data blocks are hidden by Parchment renderers; ordinary
   code fences and the source body are preserved.
 
@@ -146,7 +146,6 @@ unchanged.
       "bottom": 25,
       "left": 25
     },
-    "columns": 1,
     "header": "Parchment|{title}|{page}",
     "footer": "Local-first files||Page {page}/{pages}",
     "page_numbers": "right",

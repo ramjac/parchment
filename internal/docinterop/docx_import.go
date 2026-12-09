@@ -128,8 +128,10 @@ func (imp *DocxImporter) Import(r io.ReaderAt, size int64) (document.Draft, []er
 		}
 	}
 
+	builder.finishSection(builder.columns, builder.continuous)
+	body := builder.markdown(&warnings)
 	draft := document.Draft{
-		Body:   strings.TrimSpace(builder.body.String()),
+		Body:   body,
 		Layout: layout,
 		Images: builder.images,
 	}
@@ -138,11 +140,47 @@ func (imp *DocxImporter) Import(r io.ReaderAt, size int64) (document.Draft, []er
 }
 
 type docxBodyBuilder struct {
-	zipFiles map[string]*zip.File
-	rels     map[string]string
-	relTypes map[string]string
-	body     strings.Builder
-	images   []artifact.Image
+	zipFiles          map[string]*zip.File
+	rels              map[string]string
+	relTypes          map[string]string
+	body              strings.Builder
+	images            []artifact.Image
+	columns           int
+	continuous        bool
+	pendingSection    bool
+	pendingColumns    int
+	pendingContinuous bool
+	sections          []docxSection
+}
+
+type docxSection struct {
+	body       string
+	columns    int
+	continuous bool
+}
+
+func (b *docxBodyBuilder) finishSection(columns int, continuous bool) {
+	b.sections = append(b.sections, docxSection{
+		body: strings.TrimSpace(b.body.String()), columns: max(columns, 1), continuous: continuous,
+	})
+	b.body.Reset()
+}
+
+func (b *docxBodyBuilder) markdown(warnings *[]error) string {
+	var parts []string
+	for i, section := range b.sections {
+		if section.columns > 1 && !section.continuous && i > 0 {
+			parts = append(parts, document.PageBreakMarkup)
+			*warnings = append(*warnings, &Warning{Message: "non-continuous multicolumn DOCX section mapped to a page break and continuous section"})
+		}
+		if i > 0 || section.columns > 1 {
+			parts = append(parts, document.SectionBreakMarkup(section.columns, section.continuous || section.columns > 1))
+		}
+		if section.body != "" {
+			parts = append(parts, section.body)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (b *docxBodyBuilder) parse(dec *xml.Decoder, layout *document.Layout, warnings *[]error) error {
@@ -171,6 +209,10 @@ func (b *docxBodyBuilder) parse(dec *xml.Decoder, layout *document.Layout, warni
 							b.body.WriteString("\n\n")
 						}
 						b.body.WriteString(pText)
+					}
+					if b.pendingSection {
+						b.finishSection(b.pendingColumns, b.pendingContinuous)
+						b.pendingSection = false
 					}
 				case "tbl":
 					tblText := b.parseTable(dec, warnings)
@@ -304,8 +346,8 @@ func (b *docxBodyBuilder) parsePPr(dec *xml.Decoder, start xml.StartElement, lay
 					}
 				}
 			case "sectPr":
-				// Inline section break
 				cols := 1
+				continuous := false
 				for {
 					stok, _ := dec.Token()
 					if stok == nil {
@@ -316,6 +358,8 @@ func (b *docxBodyBuilder) parsePPr(dec *xml.Decoder, start xml.StartElement, lay
 						if n, err := strconv.Atoi(numStr); err == nil {
 							cols = n
 						}
+					} else if se, ok := stok.(xml.StartElement); ok && se.Name.Local == "type" {
+						continuous = getAttr(se, "val") == "continuous"
 					} else if ee, ok := stok.(xml.EndElement); ok && ee.Name.Local == "sectPr" {
 						break
 					}
@@ -324,10 +368,7 @@ func (b *docxBodyBuilder) parsePPr(dec *xml.Decoder, start xml.StartElement, lay
 				if w != nil {
 					*warnings = append(*warnings, w)
 				}
-				if b.body.Len() > 0 {
-					b.body.WriteString("\n\n")
-				}
-				b.body.WriteString(fmt.Sprintf("<!-- parchment:section-break columns=%d continuous -->", clampedCols))
+				b.pendingSection, b.pendingColumns, b.pendingContinuous = true, clampedCols, continuous
 			}
 		case xml.EndElement:
 			if t.Name.Local == start.Name.Local {
@@ -344,6 +385,28 @@ func (b *docxBodyBuilder) parseRun(dec *xml.Decoder, start xml.StartElement, buf
 	strike := false
 	code := false
 	var textBuf strings.Builder
+	flushText := func() {
+		raw := textBuf.String()
+		if raw == "" {
+			return
+		}
+		textBuf.Reset()
+		formatted := raw
+		if code {
+			formatted = fmt.Sprintf("`%s`", formatted)
+		}
+		if strike {
+			formatted = fmt.Sprintf("~~%s~~", formatted)
+		}
+		if bold && italic {
+			formatted = fmt.Sprintf("***%s***", formatted)
+		} else if bold {
+			formatted = fmt.Sprintf("**%s**", formatted)
+		} else if italic {
+			formatted = fmt.Sprintf("*%s*", formatted)
+		}
+		buf.WriteString(formatted)
+	}
 
 	for {
 		tok, err := dec.Token()
@@ -379,11 +442,16 @@ func (b *docxBodyBuilder) parseRun(dec *xml.Decoder, start xml.StartElement, buf
 				}
 			case "br":
 				brType := getAttr(t, "type")
-				if brType == "page" {
+				if brType == "page" || brType == "column" {
+					flushText()
 					if buf.Len() > 0 {
 						buf.WriteString("\n\n")
 					}
-					buf.WriteString("<!-- parchment:page-break -->\n\n")
+					if brType == "column" {
+						buf.WriteString(document.ColumnBreakMarkup + "\n\n")
+					} else {
+						buf.WriteString(document.PageBreakMarkup + "\n\n")
+					}
 				} else {
 					textBuf.WriteByte('\n')
 				}
@@ -392,26 +460,7 @@ func (b *docxBodyBuilder) parseRun(dec *xml.Decoder, start xml.StartElement, buf
 			}
 		case xml.EndElement:
 			if t.Name.Local == start.Name.Local {
-				raw := textBuf.String()
-				if raw == "" {
-					return
-				}
-				// Format inline text
-				formatted := raw
-				if code {
-					formatted = fmt.Sprintf("`%s`", formatted)
-				}
-				if strike {
-					formatted = fmt.Sprintf("~~%s~~", formatted)
-				}
-				if bold && italic {
-					formatted = fmt.Sprintf("***%s***", formatted)
-				} else if bold {
-					formatted = fmt.Sprintf("**%s**", formatted)
-				} else if italic {
-					formatted = fmt.Sprintf("*%s*", formatted)
-				}
-				buf.WriteString(formatted)
+				flushText()
 				return
 			}
 		}
@@ -733,8 +782,10 @@ func (b *docxBodyBuilder) parseSectPr(dec *xml.Decoder, start xml.StartElement, 
 					if w != nil {
 						*warnings = append(*warnings, w)
 					}
-					layout.Columns = cols
+					b.columns = cols
 				}
+			case "type":
+				b.continuous = getAttr(t, "val") == "continuous"
 			}
 		case xml.EndElement:
 			if t.Name.Local == start.Name.Local {

@@ -3,12 +3,46 @@ package docinterop
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/xml"
 	"strings"
 	"testing"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/document"
 )
+
+func TestDocxImportInlineColumnBreak(t *testing.T) {
+	dec := xml.NewDecoder(strings.NewReader(`<r><t>before</t><br type="column"/><t>after</t></r>`))
+	tok, err := dec.Token()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	var warnings []error
+	new(docxBodyBuilder).parseRun(dec, tok.(xml.StartElement), &body, &warnings)
+	if got, want := body.String(), "before\n\n"+document.ColumnBreakMarkup+"\n\nafter"; got != want {
+		t.Fatalf("body = %q, want %q", got, want)
+	}
+}
+
+func TestDocxSectionColumnRoundTrip(t *testing.T) {
+	body := "One\n\n<!-- parchment:section-break continuous columns=2 -->\n\nTwo\n\n" +
+		"<!-- parchment:section-break continuous -->\n\nThree"
+	want := "One\n\n" + document.SectionBreakMarkup(2, true) + "\n\nTwo\n\n" +
+		document.SectionBreakMarkup(1, true) + "\n\nThree"
+	d := document.Document{Body: body, Layout: document.DefaultLayout()}
+	var out bytes.Buffer
+	if _, err := NewDocxExporter().Export(&out, d); err != nil {
+		t.Fatal(err)
+	}
+	draft, warnings, err := NewDocxImporter().Import(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("import: %v, warnings: %v", err, warnings)
+	}
+	if draft.Body != want {
+		t.Fatalf("section layout changed during round trip:\ngot:  %q\nwant: %q", draft.Body, want)
+	}
+}
 
 func TestDocxImportRoundTrip(t *testing.T) {
 	pngData := createTestPNG(t)
@@ -43,7 +77,11 @@ Page 2 text.
 
 <!-- parchment:section-break columns=2 continuous -->
 
-Section text.`
+Section text.
+
+<!-- parchment:column-break -->
+
+Second column.`
 
 	doc := document.Document{
 		Artifact: artifact.Artifact{
@@ -55,7 +93,6 @@ Section text.`
 			PageSize:    document.PageLetter,
 			Orientation: document.Portrait,
 			Margins:     document.Margins{Top: 20, Right: 20, Bottom: 20, Left: 20},
-			Columns:     1,
 			Header:      "Left Header | Center Header | Right Header",
 			Footer:      "Left Footer | | Page {page} of {pages}",
 			PageNumbers: document.NumbersRight,
@@ -119,6 +156,9 @@ Section text.`
 	}
 	if !strings.Contains(draft.Body, "<!-- parchment:section-break columns=2 continuous -->") {
 		t.Errorf("Missing section break in imported body:\n%s", draft.Body)
+	}
+	if !strings.Contains(draft.Body, document.ColumnBreakMarkup) {
+		t.Errorf("Missing column break in imported body:\n%s", draft.Body)
 	}
 
 	// Verify imported images

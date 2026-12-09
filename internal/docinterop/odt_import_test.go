@@ -10,6 +10,92 @@ import (
 	"github.com/ramjac/parchment/internal/document"
 )
 
+func TestOdtImportPageColumnsBecomeSection(t *testing.T) {
+	var data bytes.Buffer
+	zw := zip.NewWriter(&data)
+	files := map[string]string{
+		"mimetype":    "application/vnd.oasis.opendocument.text",
+		"styles.xml":  `<root><page-layout-properties><columns column-count="2"/></page-layout-properties><section-properties><columns column-count="3"/></section-properties></root>`,
+		"content.xml": `<root><body><p>Text</p></body></root>`,
+	}
+	for name, content := range files {
+		entry, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	draft, _, err := NewOdtImporter().Import(bytes.NewReader(data.Bytes()), int64(data.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := document.SectionBreakMarkup(2, true) + "\n\nText"; draft.Body != want {
+		t.Fatalf("body = %q, want %q", draft.Body, want)
+	}
+}
+
+func TestOdtImportBreakParagraphKeepsContent(t *testing.T) {
+	var data bytes.Buffer
+	zw := zip.NewWriter(&data)
+	files := map[string]string{
+		"mimetype": "application/vnd.oasis.opendocument.text",
+		"content.xml": `<root>` +
+			`<style name="ColumnBreak" family="paragraph"><paragraph-properties break-before="column"/></style>` +
+			`<style name="PageBreak" family="paragraph"><paragraph-properties break-before="page"/></style>` +
+			`<style name="Bold" family="text"><text-properties font-weight="bold"/></style>` +
+			`<body>` +
+			`<p style-name="ColumnBreak">Second column <span style-name="Bold">bold</span> text.</p>` +
+			`<p style-name="PageBreak"/>` +
+			`<p>After page break.</p>` +
+			`</body></root>`,
+	}
+	for name, content := range files {
+		entry, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	draft, _, err := NewOdtImporter().Import(bytes.NewReader(data.Bytes()), int64(data.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := document.ColumnBreakMarkup + "\n\nSecond column **bold** text.\n\n" +
+		document.PageBreakMarkup + "\n\nAfter page break."
+	if draft.Body != want {
+		t.Fatalf("body = %q, want %q", draft.Body, want)
+	}
+}
+
+func TestOdtSectionColumnRoundTrip(t *testing.T) {
+	body := "One\n\n<!-- parchment:section-break continuous columns=2 -->\n\nTwo\n\n" +
+		"<!-- parchment:section-break continuous -->\n\nThree"
+	want := "One\n\n" + document.SectionBreakMarkup(2, true) + "\n\nTwo\n\n" +
+		document.SectionBreakMarkup(1, true) + "\n\nThree"
+	d := document.Document{Body: body, Layout: document.DefaultLayout()}
+	var out bytes.Buffer
+	if _, err := NewOdtExporter().Export(&out, d); err != nil {
+		t.Fatal(err)
+	}
+	draft, warnings, err := NewOdtImporter().Import(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("import: %v, warnings: %v", err, warnings)
+	}
+	if draft.Body != want {
+		t.Fatalf("section layout changed during round trip:\ngot:  %q\nwant: %q", draft.Body, want)
+	}
+}
+
 func TestOdtImportRoundTrip(t *testing.T) {
 	pngData := createTestPNG(t)
 	testImg, err := artifact.NewImage(pngData)
@@ -43,7 +129,11 @@ Page 2 text.
 
 <!-- parchment:section-break columns=2 continuous -->
 
-Section text.`
+Section text.
+
+<!-- parchment:column-break -->
+
+Second column.`
 
 	doc := document.Document{
 		Artifact: artifact.Artifact{
@@ -55,7 +145,6 @@ Section text.`
 			PageSize:    document.PageLetter,
 			Orientation: document.Portrait,
 			Margins:     document.Margins{Top: 20, Right: 20, Bottom: 20, Left: 20},
-			Columns:     1,
 			Header:      "Left Header | Center Header | Right Header",
 			Footer:      "Left Footer | | Page {page} of {pages}",
 			PageNumbers: document.NumbersRight,
@@ -116,6 +205,9 @@ Section text.`
 	}
 	if !strings.Contains(draft.Body, "<!-- parchment:section-break columns=2 continuous -->") {
 		t.Errorf("Missing section break in imported body:\n%s", draft.Body)
+	}
+	if !strings.Contains(draft.Body, document.ColumnBreakMarkup) {
+		t.Errorf("Missing column break in imported body:\n%s", draft.Body)
 	}
 
 	// Verify imported images

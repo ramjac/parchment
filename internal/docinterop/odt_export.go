@@ -10,7 +10,6 @@ import (
 	_ "image/png"
 	"io"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/ramjac/parchment/internal/document"
@@ -37,6 +36,9 @@ type odtImageRef struct {
 // Export writes the document as a valid OpenDocument Text (.odt) archive.
 func (e *OdtExporter) Export(w io.Writer, doc document.Document) ([]error, error) {
 	var warnings []error
+	if err := document.ValidateBreaks(doc.Body); err != nil {
+		return nil, err
+	}
 
 	zw := zip.NewWriter(w)
 	defer zw.Close()
@@ -163,14 +165,6 @@ func (e *OdtExporter) writeStylesXML(zw *zip.Writer, doc document.Document, warn
 	}
 
 	pgW, pgH, orient := pageSizeDimensions(doc.Layout.PageSize, doc.Layout.Orientation)
-	cols := doc.Layout.Columns
-	if cols < 1 {
-		cols = 1
-	} else if cols > document.MaxColumns {
-		cols = document.MaxColumns
-		*warnings = append(*warnings, &Warning{Message: "columns clamped to max"})
-	}
-
 	hasHeader := doc.Layout.Header != ""
 	hasFooter := doc.Layout.Footer != "" || (doc.Layout.PageNumbers != "" && doc.Layout.PageNumbers != document.NumbersNone)
 
@@ -200,9 +194,6 @@ func (e *OdtExporter) writeStylesXML(zw *zip.Writer, doc document.Document, warn
 `)
 	b.WriteString(fmt.Sprintf("      <style:page-layout-properties fo:page-width=\"%.1fmm\" fo:page-height=\"%.1fmm\" style:print-orientation=\"%s\" fo:margin-top=\"%dmm\" fo:margin-bottom=\"%dmm\" fo:margin-left=\"%dmm\" fo:margin-right=\"%dmm\">\n",
 		pgW, pgH, orient, doc.Layout.Margins.Top, doc.Layout.Margins.Bottom, doc.Layout.Margins.Left, doc.Layout.Margins.Right))
-	if cols > 1 {
-		b.WriteString(fmt.Sprintf("        <style:columns fo:column-count=\"%d\" fo:column-gap=\"5mm\"/>\n", cols))
-	}
 	if hasHeader {
 		b.WriteString("        <style:header-style><style:header-footer-properties fo:min-height=\"5mm\" fo:margin-bottom=\"3mm\"/></style:header-style>\n")
 	}
@@ -434,8 +425,9 @@ func (e *OdtExporter) writeContentXML(zw *zip.Writer, doc document.Document, ima
 			raw := rawBuf.String()
 			if pageBreakRE.MatchString(raw) {
 				bodyXML.WriteString("<text:p text:style-name=\"PageBreak\"/>")
-			} else if match := sectionBreakRE.FindStringSubmatch(raw); len(match) > 1 {
-				cols, _ := strconv.Atoi(match[1])
+			} else if columnBreakRE.MatchString(raw) {
+				bodyXML.WriteString("<text:p text:style-name=\"ColumnBreak\"/>")
+			} else if cols, continuous, ok := sectionBreakAttributes(raw); ok {
 				if cols < 1 {
 					cols = 1
 				} else if cols > document.MaxColumns {
@@ -444,6 +436,9 @@ func (e *OdtExporter) writeContentXML(zw *zip.Writer, doc document.Document, ima
 				}
 				if inSection {
 					bodyXML.WriteString("</text:section>")
+				}
+				if !continuous {
+					bodyXML.WriteString("<text:p text:style-name=\"PageBreak\"/>")
 				}
 				sectionCounter++
 				inSection = true
@@ -497,6 +492,12 @@ func (e *OdtExporter) writeContentXML(zw *zip.Writer, doc document.Document, ima
     </style:style>
     <style:style style:name="PageBreak" style:family="paragraph">
       <style:paragraph-properties fo:break-before="page"/>
+    </style:style>
+    <style:style style:name="ColumnBreak" style:family="paragraph">
+      <style:paragraph-properties fo:break-before="column"/>
+    </style:style>
+    <style:style style:name="SectionCols1" style:family="section">
+      <style:section-properties><style:columns fo:column-count="1"/></style:section-properties>
     </style:style>
     <style:style style:name="SectionCols2" style:family="section">
       <style:section-properties><style:columns fo:column-count="2" fo:column-gap="5mm"/></style:section-properties>

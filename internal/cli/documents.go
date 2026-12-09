@@ -30,7 +30,7 @@ import (
 func addDocumentCommands(root *cobra.Command, streams output) {
 	docs := &cobra.Command{
 		Use: "document", Aliases: []string{"doc"}, Short: "Create and manage multi-page documents",
-		Long: "Documents are Markdown with page layout: multiple pages, columns, section and page\n" +
+		Long: "Documents are Markdown with page layout: multiple pages, columns, section, column and page\n" +
 			"breaks, embedded images, headers, footers, page numbers, and margins. Use\n" +
 			"`document print` for printer-ready text.",
 	}
@@ -47,6 +47,7 @@ func addDocumentCommands(root *cobra.Command, streams output) {
 		newDocumentRejectCmd(),
 		newDocumentLayoutCmd(streams),
 		newDocumentPageBreakCmd(),
+		newDocumentColumnBreakCmd(),
 		newDocumentSectionBreakCmd(),
 		newDocumentImageCmd(streams),
 		newDocumentImagesCmd(streams),
@@ -338,9 +339,9 @@ func newDocumentLayoutCmd(streams output) *cobra.Command {
 				drainWarnings(repo, output{err: cmd.ErrOrStderr()})
 			}
 			l := d.Layout
-			_, err = fmt.Fprintf(streams.out, "page-size: %s\norientation: %s\nmargins: top=%d right=%d bottom=%d left=%d (mm)\ncolumns: %d\nheader: %q\nfooter: %q\npage-numbers: %s\nfont: %s\n",
+			_, err = fmt.Fprintf(streams.out, "page-size: %s\norientation: %s\nmargins: top=%d right=%d bottom=%d left=%d (mm)\nheader: %q\nfooter: %q\npage-numbers: %s\nfont: %s\n",
 				l.PageSize, l.Orientation, l.Margins.Top, l.Margins.Right, l.Margins.Bottom, l.Margins.Left,
-				l.Columns, l.Header, l.Footer, l.PageNumbers, l.Font)
+				l.Header, l.Footer, l.PageNumbers, l.Font)
 			return err
 		},
 	}
@@ -359,6 +360,17 @@ func newDocumentPageBreakCmd() *cobra.Command {
 	return cmd
 }
 
+func newDocumentColumnBreakCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use: "column-break <file>", Short: "Append a column break", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return appendMarkup(cmd, args[0], "Insert column break", document.ColumnBreakMarkup)
+		},
+	}
+	cmd.Flags().Bool("track", false, "record this edit for review")
+	return cmd
+}
+
 func newDocumentSectionBreakCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "section-break <file>", Short: "Append a section break with a column count", Args: cobra.ExactArgs(1),
@@ -368,6 +380,9 @@ func newDocumentSectionBreakCmd() *cobra.Command {
 				return fmt.Errorf("columns must be between 1 and %d", document.MaxColumns)
 			}
 			continuous, _ := cmd.Flags().GetBool("continuous")
+			if columns > 1 && !continuous {
+				return fmt.Errorf("multicolumn sections require --continuous")
+			}
 			return appendMarkup(cmd, args[0], "Insert section break", document.SectionBreakMarkup(columns, continuous))
 		},
 	}
@@ -737,7 +752,6 @@ func addLayoutFlags(cmd *cobra.Command) {
 	flags.Int("margin-right", 0, "right margin in millimeters")
 	flags.Int("margin-bottom", 0, "bottom margin in millimeters")
 	flags.Int("margin-left", 0, "left margin in millimeters")
-	flags.Int("columns", 0, "default number of text columns (1-4)")
 	flags.String("header", "", "header text")
 	flags.String("footer", "", "footer text")
 	flags.String("page-numbers", "", "page number placement: none, left, center, or right")
@@ -767,7 +781,6 @@ func applyLayoutFlags(cmd *cobra.Command, layout *document.Layout) error {
 	setInt("margin-right", &layout.Margins.Right)
 	setInt("margin-bottom", &layout.Margins.Bottom)
 	setInt("margin-left", &layout.Margins.Left)
-	setInt("columns", &layout.Columns)
 	setString("header", &layout.Header)
 	setString("footer", &layout.Footer)
 	setString("page-numbers", &layout.PageNumbers)
@@ -786,6 +799,11 @@ func appendMarkup(cmd *cobra.Command, id, description, markup string) error {
 		return err
 	}
 	_, err = service.ModifyWithTrackingChoice(cmd.Context(), id, description, track, func(d *document.Document) error {
+		if markup == document.ColumnBreakMarkup {
+			if err := document.ValidateColumnBreakInsertion(d.Body, ""); err != nil {
+				return err
+			}
+		}
 		d.Body = trimTrailingNewlines(d.Body) + "\n\n" + markup + "\n\n"
 		return nil
 	})

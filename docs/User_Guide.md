@@ -89,6 +89,8 @@ refused.
 
 The note, document, and presentation source editors color Markdown using the
 viewer palette while keeping its syntax visible and unchanged.
+Paste copied text using your terminal's paste shortcut (often `Ctrl+Shift+V`
+or `Cmd+V`); the shortcut is handled by the terminal and may differ.
 
 ## Notes
 
@@ -208,22 +210,34 @@ text are stored per document.
 
 ### Layout, images, and interchange
 
-Page and section break comments control pagination. Layout settings include
-page size, orientation, margins, columns, headers, footers, page numbering, and
+Page, column, and section break comments control pagination. Layout settings include
+page size, orientation, margins, headers, footers, page numbering, and
 one document-wide print font (`courier`, `helvetica`, or `times`). Font choice
 affects printer-oriented output, not the terminal display. Embedded images are
 stored in the document file and referenced by ordinary Markdown links.
 
-Use `<!-- parchment:page-break -->` for a page break and
-`<!-- parchment:section-break columns=2 -->` for a two-column section; add
-`continuous` to a section break to continue on the same page. Header and footer
+Documents start in one column. Use `<!-- parchment:page-break -->` for a page
+break and `<!-- parchment:section-break columns=2 continuous -->` to start a
+two-column section. Another section break without a column count, or with
+`columns=1`, returns to one column. Multicolumn sections must be continuous.
+In the editor,
+choose **Break** on the Page toolbar (or press `Alt+S`), then enter `p` for a
+page break, `cb` for a column break, `1` for a new single-column section on
+the next page, or `1c` through `4c` for a continuous section.
+`Alt+P` inserts a page break directly. The column break option or
+`parchment document column-break report.md` inserts
+`<!-- parchment:column-break -->`, starting subsequent content at the top of
+the next column. Column breaks require multiple columns and are limited to one
+fewer than the section's column count, even if the section spans pages.
+These limits also apply when saving manually edited break comments. Header and footer
 text accepts `left|center|right` fields and the `{title}`, `{page}`, and
 `{pages}` tokens.
 
 ```sh
 parchment document print report.md
 parchment document print report.md --format pdf -o report.pdf
-parchment document layout report.md --page-size letter --orientation portrait --columns 2
+parchment document layout report.md --page-size letter --orientation portrait
+parchment document section-break report.md --columns 2 --continuous
 parchment document export report.md -o report.docx
 parchment document import draft.docx report.md
 ```
@@ -236,7 +250,7 @@ refuses to overwrite an existing destination unless `--force` is passed.
 
 Conversion is intentionally lossy, not a full-fidelity office document
 round-trip. The supported subset includes common Markdown text and formatting,
-lists, blockquotes, code blocks, tables, links, page/section breaks, basic page
+lists, blockquotes, code blocks, tables, links, page/column/section breaks, basic page
 layout, headers/footers, and embedded PNG, JPEG, or GIF images. Unsupported or
 approximated features generate warnings; geometry is rounded or mapped to
 supported page sizes, and per-section fonts collapse to one document font.
@@ -358,6 +372,8 @@ destination and press `p` to paste the internal copy with relative references
 adjusted. Copy also writes tab-separated text to the system clipboard when
 available. Press `P` to paste system clipboard text as literal cells, including
 text beginning with `=`; it never becomes a formula. `Esc` cancels a selection.
+The terminal's paste shortcut also pastes tab-separated text into the grid as
+literal cells, or inserts text into the cell currently being edited.
 
 To make one cell span a rectangular area, select the range with `v` and press
 `m`, or press `Enter` to span it and edit the top-left cell immediately.

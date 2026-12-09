@@ -16,11 +16,11 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/mattn/go-runewidth"
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/tui/editor"
 	"github.com/ramjac/parchment/internal/tui/termimg"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/mattn/go-runewidth"
 
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/recovery"
@@ -248,7 +248,7 @@ const (
 	promptImage
 	promptHeader
 	promptFooter
-	promptSection
+	promptBreak
 	promptPDF
 	promptPDFOverwrite
 )
@@ -568,11 +568,24 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		if s.find.active {
 			break
 		}
+		if !s.pending && s.prompt != promptNone && s.prompt != promptPDFOverwrite {
+			if s.prompt == promptLink && s.promptInput.Value() == "https://" &&
+				(strings.HasPrefix(msg.Content, "https://") || strings.HasPrefix(msg.Content, "http://")) {
+				s.promptInput.SetValue("")
+			}
+			var cmd tea.Cmd
+			s.promptInput, cmd = s.promptInput.Update(msg)
+			return cmd
+		}
 		if s.prompt != promptNone || s.pending || s.reading || s.previewing || s.showChanges {
 			return nil
 		}
+		s.discardWarning = false
 		var cmd tea.Cmd
 		s.body, cmd = s.body.Update(msg)
+		if err := s.body.TakeInputError(); err != nil {
+			s.errMessage = err.Error()
+		}
 		s.layoutEditor()
 		return cmd
 	case tea.KeyPressMsg:
@@ -656,7 +669,10 @@ func (s *documentsScreen) documentReloaded(msg documentReloadedMsg) tea.Cmd {
 		if s.reading {
 			s.loadReaderDocument(msg.document)
 		} else {
-			s.loadDocument(msg.document)
+			if !s.loadDocument(msg.document) {
+				s.errMessage = "This document exceeds editor limits or contains text the editor cannot preserve"
+				return s.resumeAutosave()
+			}
 		}
 	} else {
 		s.snapshot = msg.document
@@ -736,7 +752,7 @@ func (s *documentsScreen) exportPDF(path string, overwrite bool) tea.Cmd {
 	d := s.snapshot
 	tracked := len(s.snapshot.TrackedChanges) > 0 ||
 		(!s.reading && s.snapshot.Tracking &&
-			(s.body.Value() != s.snapshot.Body || !s.workbook.Equal(s.snapshot.Workbook)))
+			(s.body.Value() != s.original.body || !s.workbook.Equal(s.snapshot.Workbook)))
 	if !s.reading {
 		d = s.editorDocument()
 	}
