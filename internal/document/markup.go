@@ -77,7 +77,7 @@ func ValidateColumnBreakInsertion(before, after string) error {
 	fence, found, inTarget := "", false, false
 	for i, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		if fence != "" {
-			if strings.HasPrefix(strings.TrimSpace(line), fence) {
+			if fenceCloser(line, fence) {
 				fence = ""
 			}
 			continue
@@ -133,7 +133,7 @@ func ValidateBreaks(body string) error {
 		line, rest, more := strings.Cut(body, "\n")
 		line = strings.TrimSuffix(line, "\r")
 		if fence != "" {
-			if strings.HasPrefix(strings.TrimSpace(line), fence) {
+			if fenceCloser(line, fence) {
 				fence = ""
 			}
 		} else if marker, ok := fenceOpener(line); ok {
@@ -166,15 +166,32 @@ func ValidateBreaks(body string) error {
 	return nil
 }
 
-// fenceOpener returns the code fence marker that a line opens, if any.
+// fenceOpener returns the code fence marker that a line opens, if any. The
+// marker is the full run of fence characters so closers can be matched by
+// character and length.
 func fenceOpener(line string) (string, bool) {
 	trimmed := strings.TrimSpace(line)
-	for _, marker := range []string{"```", "~~~"} {
-		if strings.HasPrefix(trimmed, marker) {
-			return marker, true
+	for _, fenceChar := range []byte{'`', '~'} {
+		run := 0
+		for run < len(trimmed) && trimmed[run] == fenceChar {
+			run++
+		}
+		if run >= 3 {
+			return trimmed[:run], true
 		}
 	}
 	return "", false
+}
+
+// fenceCloser reports whether a line closes the fence opened by marker. A
+// closing fence uses the same character, is at least as long as the opening
+// fence, and carries no info string.
+func fenceCloser(line, marker string) bool {
+	trimmed := strings.TrimSpace(line)
+	if len(trimmed) < len(marker) || trimmed[0] != marker[0] {
+		return false
+	}
+	return strings.Trim(trimmed, string(marker[0])) == ""
 }
 
 // run is consecutive text laid out with one column count, followed by the
@@ -198,7 +215,7 @@ func splitRuns(body string) []run {
 	fence := ""
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		if fence != "" {
-			if strings.HasPrefix(strings.TrimSpace(line), fence) {
+			if fenceCloser(line, fence) {
 				fence = ""
 			}
 			current.lines = append(current.lines, line)

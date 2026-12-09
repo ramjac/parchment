@@ -216,6 +216,7 @@ func TestValidateColumnBreakInsertion(t *testing.T) {
 		{"new section resets count", SectionBreakMarkup(2, true) + "\n" + ColumnBreakMarkup + "\n" + SectionBreakMarkup(2, true), "", false},
 		{"fenced break ignored", SectionBreakMarkup(2, true) + "\n```\n" + ColumnBreakMarkup + "\n```\n", "", false},
 		{"inside fence", SectionBreakMarkup(2, true) + "\n```\ntext", "\n```", true},
+		{"directive inside long fence", SectionBreakMarkup(2, true) + "\n\n````\n```\n" + ColumnBreakMarkup + "\n```\n````", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -245,6 +246,13 @@ func TestSectionColumnRules(t *testing.T) {
 	}
 	if err := ValidateBreaks("```\n" + SectionBreakMarkup(2, false) + "\n```"); err != nil {
 		t.Fatalf("rejected a fenced example: %v", err)
+	}
+	fencedExample := "````markdown\n```\n" + ColumnBreakMarkup + "\n```\n````"
+	if err := ValidateBreaks(fencedExample); err != nil {
+		t.Fatalf("rejected a directive example inside a longer fence: %v", err)
+	}
+	if runs := splitRuns(fencedExample); len(runs) != 1 {
+		t.Fatalf("splitRuns broke a longer fence into %d runs", len(runs))
 	}
 }
 
@@ -280,6 +288,18 @@ func TestFenceOpener(t *testing.T) {
 			wantOk:     true,
 		},
 		{
+			name:       "four backticks",
+			line:       "````go",
+			wantMarker: "````",
+			wantOk:     true,
+		},
+		{
+			name:       "five tildes",
+			line:       "~~~~~",
+			wantMarker: "~~~~~",
+			wantOk:     true,
+		},
+		{
 			name:   "not a fence (fewer backticks)",
 			line:   "``go",
 			wantOk: false,
@@ -304,6 +324,31 @@ func TestFenceOpener(t *testing.T) {
 			}
 			if got != tt.wantMarker {
 				t.Errorf("fenceOpener(%q) = %q; want %q", tt.line, got, tt.wantMarker)
+			}
+		})
+	}
+}
+
+func TestFenceCloser(t *testing.T) {
+	tests := []struct {
+		name   string
+		line   string
+		marker string
+		want   bool
+	}{
+		{name: "exact close", line: "```", marker: "```", want: true},
+		{name: "longer close", line: "````", marker: "```", want: true},
+		{name: "shorter close", line: "```", marker: "````", want: false},
+		{name: "info string close", line: "```go", marker: "```", want: false},
+		{name: "other character", line: "~~~", marker: "```", want: false},
+		{name: "surrounding spaces", line: "  ~~~  ", marker: "~~~", want: true},
+		{name: "empty line", line: "", marker: "```", want: false},
+		{name: "mixed characters", line: "```~~~", marker: "```", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fenceCloser(tt.line, tt.marker); got != tt.want {
+				t.Fatalf("fenceCloser(%q, %q) = %v; want %v", tt.line, tt.marker, got, tt.want)
 			}
 		})
 	}

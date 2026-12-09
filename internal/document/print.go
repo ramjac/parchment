@@ -151,7 +151,7 @@ func ReaderOutlineContext(ctx context.Context, d Document) ([]Section, error) {
 		}
 		line, rest, more := strings.Cut(body, "\n")
 		if fence != "" {
-			if strings.HasPrefix(strings.TrimSpace(line), fence) {
+			if fenceCloser(line, fence) {
 				fence = ""
 			}
 			f.processLine(line)
@@ -867,7 +867,7 @@ func (f *blockFormatter) heading(level int, raw string) {
 func (f *blockFormatter) processLine(raw string) {
 	line := strings.TrimRight(strings.ReplaceAll(raw, "\t", "    "), " \r")
 	if f.fence != "" {
-		if strings.HasPrefix(strings.TrimSpace(line), f.fence) {
+		if fenceCloser(line, f.fence) {
 			f.fence = ""
 			f.blank()
 			return
