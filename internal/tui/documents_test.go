@@ -983,6 +983,19 @@ func TestToolbarMouseClickAndUnsavedEscape(t *testing.T) {
 	}
 }
 
+func TestFontSelectionIsInTextToolbarSection(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	for _, button := range h.m.documents.toolbarButtons() {
+		if button.action == "font" {
+			if button.group != "Text" {
+				t.Fatalf("font toolbar group = %q, want Text", button.group)
+			}
+			return
+		}
+	}
+	t.Fatal("font selection is missing from the toolbar")
+}
+
 func TestAltFormattingFromToolbarFocusesBody(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
@@ -1017,10 +1030,19 @@ func TestToolbarFormattingOnSelectedText(t *testing.T) {
 func TestBreakPromptRequiresWholeValue(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
-	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0", "cp", "page", "2"} {
+	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0", "cp", "page", "1", "2"} {
 		s.finishPrompt(promptBreak, value)
 		if s.body.Value() != "" || s.errMessage == "" {
 			t.Fatalf("break value %q accepted: body %q", value, s.body.Value())
+		}
+	}
+}
+
+func TestBreakPromptExplainsPageAndColumnChoices(t *testing.T) {
+	label := breakPromptLabel(90)
+	for _, want := range []string{"p=page break", "cb=next column", "1c-4c=continuous break", "1-4 columns"} {
+		if !strings.Contains(label, want) {
+			t.Errorf("break prompt %q does not explain %q", label, want)
 		}
 	}
 }
@@ -1031,7 +1053,7 @@ func TestBreakToolbarPrompt(t *testing.T) {
 	}{
 		{"p", document.PageBreakMarkup},
 		{"cb", document.ColumnBreakMarkup},
-		{"1", document.SectionBreakMarkup(1, false)},
+		{"1c", document.SectionBreakMarkup(1, true)},
 		{"2c", document.SectionBreakMarkup(2, true)},
 	} {
 		t.Run(tt.input, func(t *testing.T) {

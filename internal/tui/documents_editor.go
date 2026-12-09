@@ -62,6 +62,10 @@ func (s *documentsScreen) marginName() string {
 // toolbarButtons lists the controls shown above the editor. Labels for page
 // settings show the current value.
 func (s *documentsScreen) toolbarButtons() []toolbarButton {
+	font := s.layout.Font
+	if font == "" {
+		font = "courier"
+	}
 	buttons := []toolbarButton{
 		{"File", "Save", "save", "Ctrl+S"},
 		{"File", "PDF", "pdf", "Ctrl+P"},
@@ -83,6 +87,7 @@ func (s *documentsScreen) toolbarButtons() []toolbarButton {
 		{"Text", "Link", "link", "Alt+K"},
 		{"Text", "Rule", "rule", ""},
 		{"Text", "Image", "image", "Alt+M"},
+		{"Text", "Font: " + font, "font", ""},
 		{"Page", "Break", "break", "Alt+S"},
 		{"Page", "Margins: " + s.marginName(), "margins", ""},
 		{"Page", "Size: " + s.layout.PageSize, "size", ""},
@@ -91,11 +96,6 @@ func (s *documentsScreen) toolbarButtons() []toolbarButton {
 		{"Page", "Footer", "footer", ""},
 		{"Page", "Page #: " + s.layout.PageNumbers, "numbers-pos", ""},
 	}
-	font := s.layout.Font
-	if font == "" {
-		font = "courier"
-	}
-	buttons = append(buttons, toolbarButton{"Page", "Font: " + font, "font", ""})
 	return buttons
 }
 
@@ -1006,12 +1006,12 @@ func textAction(action string) bool {
 
 func breakPromptLabel(width int) string {
 	switch {
-	case width >= 60:
-		return "Break: p page, cb column, 1 section, 1c-4c continuous: "
-	case width >= 36:
-		return "p=page cb=col 1=sec 1c-4c=cont: "
+	case width >= 84:
+		return "Break: p=page break, cb=next column, 1c-4c=continuous break with 1-4 columns: "
+	case width >= 64:
+		return "p=page cb=next col 1c-4c=continuous (1-4 columns): "
 	default:
-		return "p/cb/1/1c-4c: "
+		return "p=page cb=col 1c-4c=cont cols"
 	}
 }
 
@@ -1107,11 +1107,11 @@ func (s *documentsScreen) finishPrompt(kind promptKind, value string) tea.Cmd {
 		continuous := trimmed != value
 		columns, err := strconv.Atoi(trimmed)
 		if err != nil || columns < 1 || columns > document.MaxColumns {
-			s.errMessage = "Enter p, cb, 1, or 1c-4c for a continuous section"
+			s.errMessage = "Enter p for a page break, cb for a column break, or 1c-4c for a continuous break with 1-4 columns"
 			return nil
 		}
-		if columns > 1 && !continuous {
-			s.errMessage = "Multicolumn sections require a continuous section break (for example 2c)"
+		if !continuous {
+			s.errMessage = "Continuous breaks use 1c, 2c, 3c, or 4c"
 			return nil
 		}
 		s.insertBlock(document.SectionBreakMarkup(columns, continuous))
