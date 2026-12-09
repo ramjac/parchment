@@ -10,6 +10,54 @@ import (
 	"github.com/ramjac/parchment/internal/document"
 )
 
+func TestOdtImportPageColumnsBecomeSection(t *testing.T) {
+	var data bytes.Buffer
+	zw := zip.NewWriter(&data)
+	files := map[string]string{
+		"mimetype":    "application/vnd.oasis.opendocument.text",
+		"styles.xml":  `<root><page-layout-properties><columns column-count="2"/></page-layout-properties><section-properties><columns column-count="3"/></section-properties></root>`,
+		"content.xml": `<root><body><p>Text</p></body></root>`,
+	}
+	for name, content := range files {
+		entry, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	draft, _, err := NewOdtImporter().Import(bytes.NewReader(data.Bytes()), int64(data.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := document.SectionBreakMarkup(2, true) + "\n\nText"; draft.Body != want {
+		t.Fatalf("body = %q, want %q", draft.Body, want)
+	}
+}
+
+func TestOdtSectionColumnRoundTrip(t *testing.T) {
+	body := "One\n\n<!-- parchment:section-break continuous columns=2 -->\n\nTwo\n\n" +
+		"<!-- parchment:section-break continuous -->\n\nThree"
+	want := "One\n\n" + document.SectionBreakMarkup(2, true) + "\n\nTwo\n\n" +
+		document.SectionBreakMarkup(1, true) + "\n\nThree"
+	d := document.Document{Body: body, Layout: document.DefaultLayout()}
+	var out bytes.Buffer
+	if _, err := NewOdtExporter().Export(&out, d); err != nil {
+		t.Fatal(err)
+	}
+	draft, warnings, err := NewOdtImporter().Import(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("import: %v, warnings: %v", err, warnings)
+	}
+	if draft.Body != want {
+		t.Fatalf("section layout changed during round trip:\ngot:  %q\nwant: %q", draft.Body, want)
+	}
+}
+
 func TestOdtImportRoundTrip(t *testing.T) {
 	pngData := createTestPNG(t)
 	testImg, err := artifact.NewImage(pngData)
@@ -59,7 +107,6 @@ Second column.`
 			PageSize:    document.PageLetter,
 			Orientation: document.Portrait,
 			Margins:     document.Margins{Top: 20, Right: 20, Bottom: 20, Left: 20},
-			Columns:     1,
 			Header:      "Left Header | Center Header | Right Header",
 			Footer:      "Left Footer | | Page {page} of {pages}",
 			PageNumbers: document.NumbersRight,

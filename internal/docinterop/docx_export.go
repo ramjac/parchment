@@ -22,9 +22,29 @@ import (
 var (
 	pageBreakRE    = regexp.MustCompile(`<!--\s*parchment:page-break\s*-->`)
 	columnBreakRE  = regexp.MustCompile(`<!--\s*parchment:column-break\s*-->`)
-	sectionBreakRE = regexp.MustCompile(`<!--\s*parchment:section-break\s+columns=(\d+)(?:\s+(continuous))?\s*-->`)
+	sectionBreakRE = regexp.MustCompile(`(?m)^\s*<!--\s*parchment:section-break((?:\s+[a-z]+(?:=[0-9]+)?)*)\s*-->\s*$`)
 	anchorTagRE    = regexp.MustCompile(`<a\s+(?:id|name)="([^"]+)"(?:\s*>|\s*/>)`)
 )
+
+func sectionBreakAttributes(raw string) (int, bool, bool) {
+	match := sectionBreakRE.FindStringSubmatch(raw)
+	if match == nil {
+		return 0, false, false
+	}
+	columns, continuous := 1, false
+	for _, attribute := range strings.Fields(match[1]) {
+		name, value, _ := strings.Cut(attribute, "=")
+		switch name {
+		case "columns":
+			if n, err := strconv.Atoi(value); err == nil {
+				columns = n
+			}
+		case "continuous":
+			continuous = true
+		}
+	}
+	return columns, continuous, true
+}
 
 // DocxExporter exports a Parchment Document to a DOCX archive.
 type DocxExporter struct{}
@@ -50,6 +70,9 @@ type linkRef struct {
 // Export writes the document as a valid OpenXML .docx archive.
 func (e *DocxExporter) Export(w io.Writer, doc document.Document) ([]error, error) {
 	var warnings []error
+	if err := document.ValidateBreaks(doc.Body); err != nil {
+		return nil, err
+	}
 
 	zw := zip.NewWriter(w)
 	defer zw.Close()
@@ -121,6 +144,7 @@ func (e *DocxExporter) Export(w io.Writer, doc document.Document) ([]error, erro
 	var externalLinks []linkRef
 	nextBookmarkID := 1
 	var bodyXML strings.Builder
+	sectionColumns, sectionContinuous := 1, false
 
 	// Helper to add external link relationship
 	addLink := func(url string) string {
@@ -346,15 +370,19 @@ func (e *DocxExporter) Export(w io.Writer, doc document.Document) ([]error, erro
 				bodyXML.WriteString("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
 			} else if columnBreakRE.MatchString(raw) {
 				bodyXML.WriteString("<w:p><w:r><w:br w:type=\"column\"/></w:r></w:p>")
-			} else if match := sectionBreakRE.FindStringSubmatch(raw); len(match) > 1 {
-				cols, _ := strconv.Atoi(match[1])
+			} else if cols, continuous, ok := sectionBreakAttributes(raw); ok {
 				if cols < 1 {
 					cols = 1
 				} else if cols > document.MaxColumns {
 					cols = document.MaxColumns
 					warnings = append(warnings, &Warning{Message: "columns clamped to max"})
 				}
-				bodyXML.WriteString(fmt.Sprintf("<w:p><w:pPr><w:sectPr><w:cols w:num=\"%d\" w:space=\"720\"/><w:type w:val=\"continuous\"/></w:sectPr></w:pPr></w:p>", cols))
+				sectionType := "nextPage"
+				if sectionContinuous {
+					sectionType = "continuous"
+				}
+				bodyXML.WriteString(fmt.Sprintf("<w:p><w:pPr><w:sectPr><w:type w:val=\"%s\"/><w:cols w:num=\"%d\" w:space=\"720\"/></w:sectPr></w:pPr></w:p>", sectionType, sectionColumns))
+				sectionColumns, sectionContinuous = cols, continuous
 			} else if match := anchorTagRE.FindStringSubmatch(raw); len(match) > 1 {
 				bmID := nextBookmarkID
 				nextBookmarkID++
@@ -391,14 +419,6 @@ func (e *DocxExporter) Export(w io.Writer, doc document.Document) ([]error, erro
 	rightTwips := MMToTwip(float64(doc.Layout.Margins.Right))
 	bottomTwips := MMToTwip(float64(doc.Layout.Margins.Bottom))
 	leftTwips := MMToTwip(float64(doc.Layout.Margins.Left))
-	cols := doc.Layout.Columns
-	if cols < 1 {
-		cols = 1
-	} else if cols > document.MaxColumns {
-		cols = document.MaxColumns
-		warnings = append(warnings, &Warning{Message: "columns clamped to max"})
-	}
-
 	bodyXML.WriteString("<w:sectPr>")
 	if hasHeader {
 		bodyXML.WriteString(fmt.Sprintf("<w:headerReference w:type=\"default\" r:id=\"%s\"/>", headerRelID))
@@ -408,7 +428,10 @@ func (e *DocxExporter) Export(w io.Writer, doc document.Document) ([]error, erro
 	}
 	bodyXML.WriteString(fmt.Sprintf("<w:pgSz w:w=\"%d\" w:h=\"%d\" w:orient=\"%s\"/>", pgWTwips, pgHTwips, orient))
 	bodyXML.WriteString(fmt.Sprintf("<w:pgMar w:top=\"%d\" w:right=\"%d\" w:bottom=\"%d\" w:left=\"%d\" w:header=\"720\" w:footer=\"720\"/>", topTwips, rightTwips, bottomTwips, leftTwips))
-	bodyXML.WriteString(fmt.Sprintf("<w:cols w:num=\"%d\" w:space=\"720\"/>", cols))
+	if sectionContinuous {
+		bodyXML.WriteString("<w:type w:val=\"continuous\"/>")
+	}
+	bodyXML.WriteString(fmt.Sprintf("<w:cols w:num=\"%d\" w:space=\"720\"/>", sectionColumns))
 	bodyXML.WriteString("</w:sectPr>")
 
 	// Write word/document.xml

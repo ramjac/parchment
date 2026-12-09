@@ -38,7 +38,7 @@ const (
 
 type directive struct {
 	kind       directiveKind
-	columns    int // zero means the layout default
+	columns    int // zero means one column
 	continuous bool
 }
 
@@ -69,11 +69,11 @@ func parseDirective(line string) (directive, bool) {
 
 // ValidateColumnBreakInsertion checks the section surrounding an insertion.
 // before and after are the Markdown on either side of the replaced selection.
-func ValidateColumnBreakInsertion(before, after string, defaultColumns int) error {
+func ValidateColumnBreakInsertion(before, after string) error {
 	before = strings.ReplaceAll(before, "\r\n", "\n")
 	body := before + "\n\n" + ColumnBreakMarkup + "\n\n" + after
 	insertedLine := strings.Count(before, "\n") + 2
-	columns, count, targetColumns, targetCount := defaultColumns, 0, 0, 0
+	columns, count, targetColumns, targetCount := 1, 0, 0, 0
 	fence, found, inTarget := "", false, false
 	for i, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		if fence != "" {
@@ -96,8 +96,8 @@ func ValidateColumnBreakInsertion(before, after string, defaultColumns int) erro
 				targetCount = count
 				inTarget = false
 			}
-			columns, count = defaultColumns, 0
-			if d.columns > 0 {
+			columns, count = 1, 0
+			if d.continuous && d.columns > 0 {
 				columns = d.columns
 			}
 		case columnBreak:
@@ -122,12 +122,12 @@ func ValidateColumnBreakInsertion(before, after string, defaultColumns int) erro
 	return nil
 }
 
-// ValidateColumnBreaks checks manually edited and imported directives too.
-func ValidateColumnBreaks(body string, defaultColumns int) error {
-	if !strings.Contains(body, "parchment:column-break") {
+// ValidateBreaks checks manually edited and imported layout directives.
+func ValidateBreaks(body string) error {
+	if !strings.Contains(body, "parchment:column-break") && !strings.Contains(body, "parchment:section-break") {
 		return nil
 	}
-	columns, count := defaultColumns, 0
+	columns, count := 1, 0
 	fence := ""
 	for {
 		line, rest, more := strings.Cut(body, "\n")
@@ -141,7 +141,10 @@ func ValidateColumnBreaks(body string, defaultColumns int) error {
 		} else if d, ok := parseDirective(line); ok {
 			switch d.kind {
 			case sectionBreak:
-				columns, count = defaultColumns, 0
+				columns, count = 1, 0
+				if d.columns > 1 && !d.continuous {
+					return fmt.Errorf("multicolumn sections require a continuous section break")
+				}
 				if d.columns > 0 {
 					columns = d.columns
 				}
@@ -187,9 +190,9 @@ type run struct {
 
 // splitRuns divides a Markdown body at layout directives. Directives inside
 // fenced code blocks are ordinary text.
-func splitRuns(body string, defaultColumns int) []run {
+func splitRuns(body string) []run {
 	body = artifactfile.StripPrivateBlocks(body)
-	columns := defaultColumns
+	columns := 1
 	current := run{columns: columns}
 	var runs []run
 	fence := ""
@@ -214,8 +217,8 @@ func splitRuns(body string, defaultColumns int) []run {
 		current.end, current.continuous = d.kind, d.kind == sectionBreak && d.continuous
 		runs = append(runs, current)
 		if d.kind == sectionBreak {
-			columns = defaultColumns
-			if d.columns > 0 {
+			columns = 1
+			if d.continuous && d.columns > 0 {
 				columns = d.columns
 			}
 		}

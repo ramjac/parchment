@@ -25,6 +25,25 @@ func TestDocxImportInlineColumnBreak(t *testing.T) {
 	}
 }
 
+func TestDocxSectionColumnRoundTrip(t *testing.T) {
+	body := "One\n\n<!-- parchment:section-break continuous columns=2 -->\n\nTwo\n\n" +
+		"<!-- parchment:section-break continuous -->\n\nThree"
+	want := "One\n\n" + document.SectionBreakMarkup(2, true) + "\n\nTwo\n\n" +
+		document.SectionBreakMarkup(1, true) + "\n\nThree"
+	d := document.Document{Body: body, Layout: document.DefaultLayout()}
+	var out bytes.Buffer
+	if _, err := NewDocxExporter().Export(&out, d); err != nil {
+		t.Fatal(err)
+	}
+	draft, warnings, err := NewDocxImporter().Import(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("import: %v, warnings: %v", err, warnings)
+	}
+	if draft.Body != want {
+		t.Fatalf("section layout changed during round trip:\ngot:  %q\nwant: %q", draft.Body, want)
+	}
+}
+
 func TestDocxImportRoundTrip(t *testing.T) {
 	pngData := createTestPNG(t)
 	testImg, err := artifact.NewImage(pngData)
@@ -74,7 +93,6 @@ Second column.`
 			PageSize:    document.PageLetter,
 			Orientation: document.Portrait,
 			Margins:     document.Margins{Top: 20, Right: 20, Bottom: 20, Left: 20},
-			Columns:     1,
 			Header:      "Left Header | Center Header | Right Header",
 			Footer:      "Left Footer | | Page {page} of {pages}",
 			PageNumbers: document.NumbersRight,

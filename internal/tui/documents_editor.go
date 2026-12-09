@@ -84,7 +84,6 @@ func (s *documentsScreen) toolbarButtons() []toolbarButton {
 		{"Text", "Rule", "rule", ""},
 		{"Text", "Image", "image", "Alt+M"},
 		{"Page", "Break", "break", "Alt+S"},
-		{"Page", fmt.Sprintf("Cols: %d", s.layout.Columns), "columns", ""},
 		{"Page", "Margins: " + s.marginName(), "margins", ""},
 		{"Page", "Size: " + s.layout.PageSize, "size", ""},
 		{"Page", "Orient: " + s.layout.Orientation, "orientation", ""},
@@ -862,8 +861,6 @@ func (s *documentsScreen) act(action string) tea.Cmd {
 		return cmd
 	}
 	switch action {
-	case "columns":
-		s.layout.Columns = s.layout.Columns%document.MaxColumns + 1
 	case "margins":
 		next := marginPresets[0].mm
 		for i, p := range marginPresets {
@@ -908,7 +905,7 @@ func (s *documentsScreen) act(action string) tea.Cmd {
 		for _, line := range s.body.Lines[end.Line+1:] {
 			after = append(after, string(line))
 		}
-		if err := document.ValidateColumnBreakInsertion(strings.Join(before, "\n"), strings.Join(after, "\n"), s.layout.Columns); err != nil {
+		if err := document.ValidateColumnBreakInsertion(strings.Join(before, "\n"), strings.Join(after, "\n")); err != nil {
 			s.errMessage = err.Error()
 			return s.focusBody()
 		}
@@ -1010,11 +1007,11 @@ func textAction(action string) bool {
 func breakPromptLabel(width int) string {
 	switch {
 	case width >= 60:
-		return "Break: p page, cb column, 1-4 section (+c continuous): "
+		return "Break: p page, cb column, 1 section, 1c-4c continuous: "
 	case width >= 36:
-		return "p=page cb=col 1-4=sec +c=cont: "
+		return "p=page cb=col 1=sec 1c-4c=cont: "
 	default:
-		return "p/cb/1-4[c]: "
+		return "p/cb/1/1c-4c: "
 	}
 }
 
@@ -1110,7 +1107,11 @@ func (s *documentsScreen) finishPrompt(kind promptKind, value string) tea.Cmd {
 		continuous := trimmed != value
 		columns, err := strconv.Atoi(trimmed)
 		if err != nil || columns < 1 || columns > document.MaxColumns {
-			s.errMessage = "Enter p, cb, or a section column count from 1 to 4, optionally followed by c"
+			s.errMessage = "Enter p, cb, 1, or 1c-4c for a continuous section"
+			return nil
+		}
+		if columns > 1 && !continuous {
+			s.errMessage = "Multicolumn sections require a continuous section break (for example 2c)"
 			return nil
 		}
 		s.insertBlock(document.SectionBreakMarkup(columns, continuous))

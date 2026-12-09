@@ -53,7 +53,12 @@ func PaginateWithFormatterContext(ctx context.Context, d Document, formatter For
 	}
 	var bodyCells [][][]string
 	directives := d.Kind != artifact.NoteKind && d.Kind != artifact.PresentationKind
-	bodies, err := paginateBodyContext(ctx, d.Body, d.Layout.Columns, g.TextCols, g.BodyRows(), nil, formatter, &bodyCells, directives)
+	if directives {
+		if err := ValidateBreaks(d.Body); err != nil {
+			return nil, err
+		}
+	}
+	bodies, err := paginateBodyContext(ctx, d.Body, g.TextCols, g.BodyRows(), nil, formatter, &bodyCells, directives)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +98,10 @@ func Outline(d Document) ([]Section, error) {
 		return nil, err
 	}
 	var sections []Section
-	paginateBody(d.Body, d.Layout.Columns, g.TextCols, g.BodyRows(), &sections, nil, nil, true)
+	if err := ValidateBreaks(d.Body); err != nil {
+		return nil, err
+	}
+	paginateBody(d.Body, g.TextCols, g.BodyRows(), &sections, nil, nil, true)
 	return sections, nil
 }
 
@@ -215,12 +223,12 @@ type bodyPaginator struct {
 	sourceBody    string
 }
 
-func paginateBody(body string, defaultColumns, textCols, bodyRows int, sections *[]Section, formatter Formatter, cells *[][][]string, directives bool) [][]string {
-	pages, _ := paginateBodyContext(context.Background(), body, defaultColumns, textCols, bodyRows, sections, formatter, cells, directives)
+func paginateBody(body string, textCols, bodyRows int, sections *[]Section, formatter Formatter, cells *[][][]string, directives bool) [][]string {
+	pages, _ := paginateBodyContext(context.Background(), body, textCols, bodyRows, sections, formatter, cells, directives)
 	return pages
 }
 
-func paginateBodyContext(ctx context.Context, body string, defaultColumns, textCols, bodyRows int, sections *[]Section, formatter Formatter, cells *[][][]string, directives bool) ([][]string, error) {
+func paginateBodyContext(ctx context.Context, body string, textCols, bodyRows int, sections *[]Section, formatter Formatter, cells *[][][]string, directives bool) ([][]string, error) {
 	p := bodyPaginator{
 		textCols:   textCols,
 		bodyRows:   bodyRows,
@@ -230,18 +238,18 @@ func paginateBodyContext(ctx context.Context, body string, defaultColumns, textC
 		formatter:  formatter,
 		sourceBody: strings.ReplaceAll(artifactfile.StripPrivateBlocks(body), "\r\n", "\n"),
 	}
-	pages := p.paginate(body, defaultColumns, directives)
+	pages := p.paginate(body, directives)
 	if cells != nil {
 		*cells = p.pageCells
 	}
 	return pages, p.err
 }
 
-func (p *bodyPaginator) paginate(body string, defaultColumns int, directives bool) [][]string {
+func (p *bodyPaginator) paginate(body string, directives bool) [][]string {
 	wasSectionBreak := false
-	runs := []run{{columns: defaultColumns, lines: strings.Split(p.sourceBody, "\n")}}
+	runs := []run{{columns: 1, lines: strings.Split(p.sourceBody, "\n")}}
 	if directives {
-		runs = splitRuns(body, defaultColumns)
+		runs = splitRuns(body)
 	}
 	for i := 0; i < len(runs); i++ {
 		r := runs[i]

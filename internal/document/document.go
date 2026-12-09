@@ -460,7 +460,7 @@ func normalize(d *Document) error {
 	if err := d.Layout.Validate(); err != nil {
 		return err
 	}
-	if err := ValidateColumnBreaks(d.Body, d.Layout.Columns); err != nil {
+	if err := ValidateBreaks(d.Body); err != nil {
 		return err
 	}
 	if err := ValidateTracking(*d); err != nil {

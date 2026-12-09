@@ -188,7 +188,7 @@ func TestColumnsFlowTopToBottomThenAcross(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := Paginate(testDocument(body, func(l *Layout) { l.Columns = 2 }))
+	two, err := Paginate(testDocument(SectionBreakMarkup(2, true)+"\n\n"+body, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,9 +207,9 @@ func TestColumnsFlowTopToBottomThenAcross(t *testing.T) {
 }
 
 func TestColumnBreakPagination(t *testing.T) {
-	body := "First\n\n" + ColumnBreakMarkup + "\n\nSecond\n\n" + ColumnBreakMarkup + "\n\nThird"
+	body := SectionBreakMarkup(3, true) + "\n\nFirst\n\n" + ColumnBreakMarkup + "\n\nSecond\n\n" + ColumnBreakMarkup + "\n\nThird"
 	var cells [][][]string
-	pages := paginateBody(body, 3, 60, 5, nil, func(lines []string, _, _ int, _ string) []string {
+	pages := paginateBody(body, 60, 5, nil, func(lines []string, _, _ int, _ string) []string {
 		return lines
 	}, &cells, true)
 	if len(pages) != 1 || len(cells[0]) != 1 {
@@ -223,7 +223,7 @@ func TestColumnBreakPagination(t *testing.T) {
 func TestColumnBreakContinuousSectionAndOverflow(t *testing.T) {
 	body := "Intro\n\n" + SectionBreakMarkup(2, true) + "\n\nFirst\n\n" +
 		ColumnBreakMarkup + "\n\nSecond\n\n" + SectionBreakMarkup(1, true) + "\n\nClosing"
-	pages := paginateBody(body, 1, 50, 8, nil, nil, nil, true)
+	pages := paginateBody(body, 50, 8, nil, nil, nil, true)
 	if len(pages) != 1 || len(pages[0]) >= 8 {
 		t.Fatalf("continuous sections did not share the page: %#v", pages)
 	}
@@ -235,8 +235,8 @@ func TestColumnBreakContinuousSectionAndOverflow(t *testing.T) {
 		t.Fatalf("column or closing content misplaced: %#v", pages)
 	}
 
-	body = "a\nb\nc\nd\ne\nf\n\n" + ColumnBreakMarkup + "\n\nnext"
-	pages = paginateBody(body, 2, 50, 3, nil, func(lines []string, _, _ int, _ string) []string {
+	body = SectionBreakMarkup(2, true) + "\n\na\nb\nc\nd\ne\nf\n\n" + ColumnBreakMarkup + "\n\nnext"
+	pages = paginateBody(body, 50, 3, nil, func(lines []string, _, _ int, _ string) []string {
 		return lines
 	}, nil, true)
 	if len(pages) != 2 || !strings.Contains(pages[1][0], "next") {
@@ -245,10 +245,10 @@ func TestColumnBreakContinuousSectionAndOverflow(t *testing.T) {
 }
 
 func TestColumnBreakOutlineTracksPage(t *testing.T) {
-	body := strings.Repeat("paragraph\n\n", 12) + ColumnBreakMarkup + "\n\n# Later"
+	body := SectionBreakMarkup(2, true) + "\n\n" + strings.Repeat("paragraph\n\n", 12) + ColumnBreakMarkup + "\n\n# Later"
 	var outline []Section
-	pages := paginateBody(body, 2, 50, 3, &outline, nil, nil, true)
-	if len(pages) < 2 || len(outline) != 1 || outline[0].Title != "Later" || outline[0].Page != len(pages) {
+	pages := paginateBody(body, 50, 3, &outline, nil, nil, true)
+	if len(pages) < 2 || len(outline) != 2 || outline[1].Title != "Later" || outline[1].Page != len(pages) {
 		t.Fatalf("outline = %+v, pages = %d", outline, len(pages))
 	}
 }
@@ -319,7 +319,6 @@ func TestLayoutValidationAndGeometry(t *testing.T) {
 	cases := map[string]func(*Layout){
 		"size":        func(l *Layout) { l.PageSize = "tabloid" },
 		"orientation": func(l *Layout) { l.Orientation = "sideways" },
-		"columns":     func(l *Layout) { l.Columns = 9 },
 		"margin":      func(l *Layout) { l.Margins.Left = -1 },
 		"huge margin": func(l *Layout) { l.Margins = Margins{Top: 100, Right: 100, Bottom: 100, Left: 100} },
 		"numbers":     func(l *Layout) { l.PageNumbers = "top" },
@@ -372,7 +371,7 @@ func TestNewImageValidatesAndNamesByContent(t *testing.T) {
 }
 
 func TestDeeplyIndentedListStaysWithinPageWidth(t *testing.T) {
-	d := testDocument(strings.Repeat(" ", 200)+"- deeply nested item text", func(l *Layout) { l.Columns = 4 })
+	d := testDocument(SectionBreakMarkup(4, true)+"\n\n"+strings.Repeat(" ", 200)+"- deeply nested item text", nil)
 	pages, err := Paginate(d)
 	if err != nil {
 		t.Fatal(err)

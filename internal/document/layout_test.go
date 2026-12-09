@@ -19,9 +19,6 @@ func TestDefaultLayout(t *testing.T) {
 	if l.Orientation != Portrait {
 		t.Errorf("DefaultLayout Orientation = %v, want %v", l.Orientation, Portrait)
 	}
-	if l.Columns != 1 {
-		t.Errorf("DefaultLayout Columns = %v, want 1", l.Columns)
-	}
 }
 
 func TestColumnWidth(t *testing.T) {
@@ -184,26 +181,6 @@ func TestLayoutValidate(t *testing.T) {
 			errText: "margin must be between",
 		},
 		{
-			name: "zero columns",
-			layout: func() Layout {
-				l := DefaultLayout()
-				l.Columns = 0
-				return l
-			}(),
-			wantErr: true,
-			errText: "columns must be between 1 and",
-		},
-		{
-			name: "too many columns",
-			layout: func() Layout {
-				l := DefaultLayout()
-				l.Columns = MaxColumns + 1
-				return l
-			}(),
-			wantErr: true,
-			errText: "columns must be between 1 and",
-		},
-		{
 			name: "unsupported page numbers",
 			layout: func() Layout {
 				l := DefaultLayout()
@@ -255,18 +232,6 @@ func TestLayoutValidate(t *testing.T) {
 			}(),
 			wantErr: true,
 			errText: "margins leave too little room",
-		},
-		{
-			name: "columns too narrow",
-			layout: func() Layout {
-				l := DefaultLayout()
-				l.Columns = MaxColumns // 4
-				l.Margins.Left = 60
-				l.Margins.Right = 60
-				return l
-			}(),
-			wantErr: true,
-			errText: "columns are too narrow",
 		},
 		{
 			name: "invalid geometry config",

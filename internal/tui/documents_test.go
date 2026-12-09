@@ -380,7 +380,7 @@ func TestDocumentEditorFindBarUsesSharedMatchHighlighting(t *testing.T) {
 func TestDocumentEditorHasToolbarAndSavesLayout(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	view := h.m.View().Content
-	for _, label := range []string{"Save", "PDF", "Tracking", "Changes", "Preview", "B", "H1", "Break", "Cols: 1", "Margins: Normal", "Header", "Footer", "Image"} {
+	for _, label := range []string{"Save", "PDF", "Tracking", "Changes", "Preview", "B", "H1", "Break", "Margins: Normal", "Header", "Footer", "Image"} {
 		if !strings.Contains(view, label) {
 			t.Fatalf("editor toolbar is missing %q:\n%s", label, view)
 		}
@@ -390,14 +390,14 @@ func TestDocumentEditorHasToolbarAndSavesLayout(t *testing.T) {
 	h.send(tea.KeyPressMsg{Code: []rune(string("b"))[0], Mod: tea.ModAlt})
 	h.typeText("bold")
 	s.act("pagebreak")
-	s.act("columns")
+	s.act("orientation")
 	h.key("ctrl+s")
 	got, err := h.docs.Get(context.Background(), h.path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Title != "report" || got.Layout.Columns != 2 {
-		t.Fatalf("saved document = %q columns %d", got.Title, got.Layout.Columns)
+	if got.Title != "report" || got.Layout.Orientation != document.Landscape {
+		t.Fatalf("saved document = %q orientation %s", got.Title, got.Layout.Orientation)
 	}
 	if !strings.Contains(got.Body, "Intro**bold") || !strings.Contains(got.Body, document.PageBreakMarkup) {
 		t.Fatalf("saved body = %q", got.Body)
@@ -408,19 +408,16 @@ func TestDocumentEditorHasToolbarAndSavesLayout(t *testing.T) {
 }
 
 func TestDocumentEditorColumnBreak(t *testing.T) {
-	layout := document.DefaultLayout()
-	layout.Columns = 2
-	h := newDocumentHarness(t, document.Draft{Body: "First\n\n" + document.ColumnBreakMarkup + "\n\nSecond", Layout: layout})
+	h := newDocumentHarness(t, document.Draft{Body: document.SectionBreakMarkup(2, true) + "\n\nFirst\n\n" + document.ColumnBreakMarkup + "\n\nSecond"})
 	s := h.m.documents
-	s.layout.Columns = 2
-	s.body.Cursor = editor.Point{Line: 0, Col: 0}
+	s.body.Cursor = editor.Point{Line: 2, Col: 0}
 	before := s.body.Value()
 	s.act("columnbreak")
 	if s.errMessage == "" || s.body.Value() != before {
 		t.Fatalf("excess break accepted: error=%q body=%q", s.errMessage, s.body.Value())
 	}
-	s.body.SetValue("First")
-	s.body.Cursor = editor.Point{Line: 0, Col: 5}
+	s.body.SetValue(document.SectionBreakMarkup(2, true) + "\n\nFirst")
+	s.body.Cursor = editor.Point{Line: 2, Col: 5}
 	s.act("columnbreak")
 	if s.errMessage != "" || !strings.Contains(s.body.Value(), document.ColumnBreakMarkup) {
 		t.Fatalf("column break not inserted: error=%q body=%q", s.errMessage, s.body.Value())
@@ -962,12 +959,12 @@ func TestToolbarMouseClickAndUnsavedEscape(t *testing.T) {
 	placed, _ := s.buttonLayout(s.width)
 	buttons := s.toolbarButtons()
 	for _, p := range placed {
-		if buttons[p.index].action == "columns" {
+		if buttons[p.index].action == "orientation" {
 			h.send(mouseEvent{X: p.x + 1, Y: toolbarTop + p.row, Action: mousePress, Button: mouseLeft})
 		}
 	}
-	if s.layout.Columns != 2 {
-		t.Fatalf("clicking the columns button left %d columns", s.layout.Columns)
+	if s.layout.Orientation != document.Landscape {
+		t.Fatalf("clicking orientation left %s", s.layout.Orientation)
 	}
 	h.key("esc")
 	if h.quit || !strings.Contains(s.status, "Unsaved changes") {
@@ -981,8 +978,8 @@ func TestToolbarMouseClickAndUnsavedEscape(t *testing.T) {
 	if !h.quit {
 		t.Fatal("q did not quit the reader")
 	}
-	if d, _ := h.docs.Get(context.Background(), h.path); d.Layout.Columns != 1 {
-		t.Fatalf("discarded layout was saved: %d columns", d.Layout.Columns)
+	if d, _ := h.docs.Get(context.Background(), h.path); d.Layout.Orientation != document.Portrait {
+		t.Fatalf("discarded layout was saved: %s", d.Layout.Orientation)
 	}
 }
 
@@ -1020,7 +1017,7 @@ func TestToolbarFormattingOnSelectedText(t *testing.T) {
 func TestBreakPromptRequiresWholeValue(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
-	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0", "cp", "page"} {
+	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0", "cp", "page", "2"} {
 		s.finishPrompt(promptBreak, value)
 		if s.body.Value() != "" || s.errMessage == "" {
 			t.Fatalf("break value %q accepted: body %q", value, s.body.Value())
@@ -1034,13 +1031,16 @@ func TestBreakToolbarPrompt(t *testing.T) {
 	}{
 		{"p", document.PageBreakMarkup},
 		{"cb", document.ColumnBreakMarkup},
-		{"2", document.SectionBreakMarkup(2, false)},
+		{"1", document.SectionBreakMarkup(1, false)},
 		{"2c", document.SectionBreakMarkup(2, true)},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
 			h := newDocumentHarness(t, document.Draft{})
 			s := h.m.documents
-			s.layout.Columns = 2
+			if tt.input == "cb" {
+				s.body.SetValue(document.SectionBreakMarkup(2, true) + "\n\n")
+				s.body.Cursor = editor.Point{Line: 2, Col: 0}
+			}
 			count := 0
 			for _, button := range s.toolbarButtons() {
 				if button.action == "break" {
@@ -1247,7 +1247,7 @@ func TestDocumentAutosaveIsOfferedOnReopen(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{Body: "# Before\n\nOriginal"})
 	s := h.m.documents
 	s.body.SetValue("# After\n\nRecovered")
-	s.layout.Columns = 2
+	s.layout.Orientation = document.Landscape
 	h.run(s.saveDocumentRecovery(s.autosaveSession))
 	if !h.hasDraft() {
 		t.Fatal("autosave wrote no draft")
@@ -1259,14 +1259,14 @@ func TestDocumentAutosaveIsOfferedOnReopen(t *testing.T) {
 	}
 	h.key("r")
 	s = h.m.documents
-	if h.m.stage != stageDocument || s.body.Value() != "# After\n\nRecovered" || s.layout.Columns != 2 {
-		t.Fatalf("recovered editor: stage=%d body=%q columns=%d", h.m.stage, s.body.Value(), s.layout.Columns)
+	if h.m.stage != stageDocument || s.body.Value() != "# After\n\nRecovered" || s.layout.Orientation != document.Landscape {
+		t.Fatalf("recovered editor: stage=%d body=%q orientation=%s", h.m.stage, s.body.Value(), s.layout.Orientation)
 	}
 	if s.snapshot.Body != "# Before\n\nOriginal" {
 		t.Fatalf("recovered snapshot body = %q", s.snapshot.Body)
 	}
 	h.key("ctrl+s")
-	if d, err := h.docs.Get(context.Background(), h.path); err != nil || d.Body != "# After\n\nRecovered" || d.Layout.Columns != 2 {
+	if d, err := h.docs.Get(context.Background(), h.path); err != nil || d.Body != "# After\n\nRecovered" || d.Layout.Orientation != document.Landscape {
 		t.Fatalf("saved recovered document = %+v, %v", d, err)
 	}
 	if h.hasDraft() {
@@ -1663,7 +1663,7 @@ func TestDocumentReaderContinuousRenderingAndNavigation(t *testing.T) {
 	layout := document.DefaultLayout()
 	layout.Header, layout.Footer = "PRINT HEADER", "PRINT FOOTER"
 	body := "# Repeated\n\nFirst.\n\n" + document.PageBreakMarkup + "\n\nSecond.\n\n" +
-		document.SectionBreakMarkup(2, false) + "\n\nThird.\n\n" +
+		document.SectionBreakMarkup(2, true) + "\n\nThird.\n\n" +
 		"```text\n" + document.PageBreakMarkup + "\n```\n\n" +
 		"```parchment-private\nhidden payload\n```\n\n" +
 		strings.Repeat("Long paragraph for scrolling.\n\n", 25) +

@@ -59,10 +59,11 @@ func (imp *OdtImporter) Import(r io.ReaderAt, size int64) (document.Draft, []err
 	}
 
 	layout := document.DefaultLayout()
+	columns := 1
 
 	// 1. Parse styles.xml
 	if stylesFile, ok := zipFiles["styles.xml"]; ok {
-		if err := parseOdtStyles(stylesFile, &layout, &warnings); err != nil {
+		if err := parseOdtStyles(stylesFile, &layout, &columns, &warnings); err != nil {
 			return document.Draft{}, warnings, fmt.Errorf("parse styles.xml: %w", err)
 		}
 	}
@@ -80,7 +81,8 @@ func (imp *OdtImporter) Import(r io.ReaderAt, size int64) (document.Draft, []err
 	defer contentRC.Close()
 
 	builder := &odtBodyBuilder{
-		zipFiles: zipFiles,
+		zipFiles:    zipFiles,
+		columnStack: []int{columns},
 	}
 
 	dec := NewXMLDecoder(contentRC)
@@ -88,8 +90,12 @@ func (imp *OdtImporter) Import(r io.ReaderAt, size int64) (document.Draft, []err
 		return document.Draft{}, warnings, fmt.Errorf("parse content.xml: %w", err)
 	}
 
+	body := strings.TrimSpace(builder.body.String())
+	if columns > 1 {
+		body = document.SectionBreakMarkup(columns, true) + "\n\n" + body
+	}
 	draft := document.Draft{
-		Body:   strings.TrimSpace(builder.body.String()),
+		Body:   body,
 		Layout: layout,
 		Images: builder.images,
 	}
@@ -97,7 +103,7 @@ func (imp *OdtImporter) Import(r io.ReaderAt, size int64) (document.Draft, []err
 	return draft, warnings, nil
 }
 
-func parseOdtStyles(f *zip.File, layout *document.Layout, warnings *[]error) error {
+func parseOdtStyles(f *zip.File, layout *document.Layout, columns *int, warnings *[]error) error {
 	rc, err := f.Open()
 	if err != nil {
 		return err
@@ -105,6 +111,7 @@ func parseOdtStyles(f *zip.File, layout *document.Layout, warnings *[]error) err
 	defer rc.Close()
 
 	dec := NewXMLDecoder(rc)
+	inPageLayout := false
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -123,6 +130,7 @@ func parseOdtStyles(f *zip.File, layout *document.Layout, warnings *[]error) err
 					layout.Font = MapFontFamily(name)
 				}
 			case "page-layout-properties":
+				inPageLayout = true
 				wMM := parseDimMM(getAttr(t, "page-width"))
 				hMM := parseDimMM(getAttr(t, "page-height"))
 				if wMM > 0 && hMM > 0 {
@@ -143,13 +151,16 @@ func parseOdtStyles(f *zip.File, layout *document.Layout, warnings *[]error) err
 				}
 				layout.Margins = margins
 			case "columns":
+				if !inPageLayout {
+					continue
+				}
 				cntStr := getAttr(t, "column-count")
 				if cnt, err := strconv.Atoi(cntStr); err == nil && cnt > 0 {
 					cols, w := MapColumns(cnt)
 					if w != nil {
 						*warnings = append(*warnings, w)
 					}
-					layout.Columns = cols
+					*columns = cols
 				}
 			case "header":
 				hdrText, isComplex := parseOdtRunningElem(dec, "header")
@@ -165,6 +176,10 @@ func parseOdtStyles(f *zip.File, layout *document.Layout, warnings *[]error) err
 					*warnings = append(*warnings, w)
 				}
 				layout.Footer = mapped
+			}
+		case xml.EndElement:
+			if t.Name.Local == "page-layout-properties" {
+				inPageLayout = false
 			}
 		}
 	}
@@ -225,14 +240,18 @@ func parseDimMM(dim string) float64 {
 }
 
 type odtBodyBuilder struct {
-	zipFiles map[string]*zip.File
-	body     strings.Builder
-	images   []artifact.Image
-	styles   map[string]string // styleName -> classification: "Bold", "Italic", "Code", "Blockquote", "PageBreak", "SectionColsN"
+	zipFiles    map[string]*zip.File
+	body        strings.Builder
+	images      []artifact.Image
+	styles      map[string]string // styleName -> classification: "Bold", "Italic", "Code", "Blockquote", "PageBreak", "SectionColsN"
+	columnStack []int
 }
 
 func (b *odtBodyBuilder) parse(dec *xml.Decoder, warnings *[]error) error {
 	b.styles = make(map[string]string)
+	if len(b.columnStack) == 0 {
+		b.columnStack = []int{1}
+	}
 	inBody := false
 
 	for {
@@ -318,22 +337,37 @@ func (b *odtBodyBuilder) parse(dec *xml.Decoder, warnings *[]error) error {
 			case "section":
 				if inBody {
 					styleName := getAttr(t, "style-name")
-					cols := 1
+					parent := b.columnStack[len(b.columnStack)-1]
+					cols := parent
 					if strings.HasPrefix(b.styles[styleName], "SectionCols") {
 						numStr := strings.TrimPrefix(b.styles[styleName], "SectionCols")
 						cols, _ = strconv.Atoi(numStr)
 					}
-					if cols > 1 {
-						if b.body.Len() > 0 {
-							b.body.WriteString("\n\n")
-						}
-						b.body.WriteString(fmt.Sprintf("<!-- parchment:section-break columns=%d continuous -->", cols))
+					b.columnStack = append(b.columnStack, cols)
+					if cols != parent {
+						b.writeSectionColumns(cols)
 					}
+				}
+			}
+		case xml.EndElement:
+			if inBody && t.Name.Local == "section" && len(b.columnStack) > 1 {
+				last := b.columnStack[len(b.columnStack)-1]
+				b.columnStack = b.columnStack[:len(b.columnStack)-1]
+				parent := b.columnStack[len(b.columnStack)-1]
+				if last != parent {
+					b.writeSectionColumns(parent)
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func (b *odtBodyBuilder) writeSectionColumns(columns int) {
+	if b.body.Len() > 0 {
+		b.body.WriteString("\n\n")
+	}
+	b.body.WriteString(document.SectionBreakMarkup(columns, true))
 }
 
 func (b *odtBodyBuilder) parseStyleDef(dec *xml.Decoder, name, family string) {
@@ -373,8 +407,8 @@ func (b *odtBodyBuilder) parseStyleDef(dec *xml.Decoder, name, family string) {
 				}
 			case "columns":
 				cntStr := getAttr(t, "column-count")
-				if cnt, err := strconv.Atoi(cntStr); err == nil && cnt > 1 {
-					b.styles[name] = fmt.Sprintf("SectionCols%d", cnt)
+				if cnt, err := strconv.Atoi(cntStr); err == nil && cnt >= 1 {
+					b.styles[name] = fmt.Sprintf("SectionCols%d", min(cnt, document.MaxColumns))
 				}
 			}
 		case xml.EndElement:

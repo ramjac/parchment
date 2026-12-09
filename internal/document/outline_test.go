@@ -27,7 +27,7 @@ func TestReaderOutlineMatchesPrintOutline(t *testing.T) {
 		"", "```", "```parchment-hidden", "~~~", "# code", "```", "<a id=\"target\"></a>",
 		"<!-- comment -->", "- list item", "> quote", "| table |", "paragraph <a id=\"inline\"></a>",
 		"<A ID=\"capital\"></A>",
-		"<!-- parchment:page-break -->", "<!-- parchment:section-break columns=2 -->",
+		"<!-- parchment:page-break -->", "<!-- parchment:section-break columns=2 continuous -->",
 	}
 	rng := rand.New(rand.NewSource(42))
 	for i := 0; i < 1000; i++ {
@@ -36,7 +36,6 @@ func TestReaderOutlineMatchesPrintOutline(t *testing.T) {
 			lines = append(lines, parts[rng.Intn(len(parts))])
 		}
 		layout := DefaultLayout()
-		layout.Columns = 1 + rng.Intn(3)
 		separator := "\n"
 		if i%2 != 0 {
 			separator = "\r\n"

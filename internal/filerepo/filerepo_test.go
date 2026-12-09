@@ -381,13 +381,15 @@ func TestTrackedDocumentRejectsInvalidLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Read the file and corrupt the layout field (e.g. columns = 0 which fails layout validation)
+	// Read the file and corrupt the layout.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Layout validation fails if columns is negative or margins are invalid; replace with invalid columns
-	corrupted := strings.Replace(string(data), `"columns": 1`, `"columns": -5`, 1)
+	corrupted := strings.Replace(string(data), `"orientation": "portrait"`, `"orientation": "sideways"`, 1)
+	if corrupted == string(data) {
+		t.Fatal("orientation not found in document payload")
+	}
 	if err := os.WriteFile(path, []byte(corrupted), 0o600); err != nil {
 		t.Fatal(err)
 	}

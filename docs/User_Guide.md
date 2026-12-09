@@ -211,17 +211,19 @@ text are stored per document.
 ### Layout, images, and interchange
 
 Page, column, and section break comments control pagination. Layout settings include
-page size, orientation, margins, columns, headers, footers, page numbering, and
+page size, orientation, margins, headers, footers, page numbering, and
 one document-wide print font (`courier`, `helvetica`, or `times`). Font choice
 affects printer-oriented output, not the terminal display. Embedded images are
 stored in the document file and referenced by ordinary Markdown links.
 
-Use `<!-- parchment:page-break -->` for a page break and
-`<!-- parchment:section-break columns=2 -->` for a two-column section; add
-`continuous` to a section break to continue on the same page. In the editor,
+Documents start in one column. Use `<!-- parchment:page-break -->` for a page
+break and `<!-- parchment:section-break columns=2 continuous -->` to start a
+two-column section. Another section break without a column count, or with
+`columns=1`, returns to one column. Multicolumn sections must be continuous.
+In the editor,
 choose **Break** on the Page toolbar (or press `Alt+S`), then enter `p` for a
-page break, `cb` for a column break, or a column count from `1` to `4` for a
-section break. Add `c` to the count for a continuous section, such as `2c`.
+page break, `cb` for a column break, `1` for a new single-column section on
+the next page, or `1c` through `4c` for a continuous section.
 `Alt+P` inserts a page break directly. The column break option or
 `parchment document column-break report.md` inserts
 `<!-- parchment:column-break -->`, starting subsequent content at the top of
@@ -234,7 +236,8 @@ text accepts `left|center|right` fields and the `{title}`, `{page}`, and
 ```sh
 parchment document print report.md
 parchment document print report.md --format pdf -o report.pdf
-parchment document layout report.md --page-size letter --orientation portrait --columns 2
+parchment document layout report.md --page-size letter --orientation portrait
+parchment document section-break report.md --columns 2 --continuous
 parchment document export report.md -o report.docx
 parchment document import draft.docx report.md
 ```

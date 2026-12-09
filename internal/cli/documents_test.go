@@ -18,7 +18,7 @@ func TestDocumentCLI(t *testing.T) {
 	c := newCLI(t)
 	must, run := c.must, c.run
 	id := "quarterly.md"
-	if out := strings.TrimSpace(must("document", "create", id, "--body", "first page", "--header", "{title}", "--columns", "2")); !strings.HasSuffix(out, id) {
+	if out := strings.TrimSpace(must("document", "create", id, "--body", "first page", "--header", "{title}")); !strings.HasSuffix(out, id) {
 		t.Fatalf("create printed %q", out)
 	}
 	must("document", "page-break", id)
@@ -31,14 +31,14 @@ func TestDocumentCLI(t *testing.T) {
 	if !strings.Contains(printed, "quarterly") || !strings.Contains(printed, "second page") {
 		t.Fatalf("print output = %q", printed)
 	}
-	if out := must("document", "layout", id); !strings.Contains(out, "columns: 2") {
+	if out := must("document", "layout", id); strings.Contains(out, "columns:") {
 		t.Fatalf("layout = %q", out)
 	}
 	if out := must("document", "layout", id, "--page-size", "a4", "--orientation", "landscape"); !strings.Contains(out, "page-size: a4") {
 		t.Fatalf("layout = %q", out)
 	}
-	if _, err := run("document", "layout", id, "--columns", "9"); err == nil {
-		t.Fatal("invalid column count was accepted")
+	if _, err := run("document", "layout", id, "--columns", "2"); err == nil {
+		t.Fatal("document-wide columns flag was accepted")
 	}
 	must("document", "tracking", id, "on")
 	if _, err := run("document", "edit", id, "--body", "tracked text"); err == nil {
@@ -67,10 +67,23 @@ func TestDocumentCLI(t *testing.T) {
 func TestDocumentColumnBreakCLI(t *testing.T) {
 	c := newCLI(t)
 	c.must("document", "create", "columns.md", "--body", "First")
+	data, err := os.ReadFile("columns.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"columns"`) {
+		t.Fatal("document layout still stores a default column count")
+	}
+	if _, err := c.run("document", "create", "bad.md", "--columns", "2"); err == nil {
+		t.Fatal("document creation accepted a default column count")
+	}
 	if _, err := c.run("document", "column-break", "columns.md"); err == nil {
 		t.Fatal("column break accepted in a single-column section")
 	}
-	c.must("document", "section-break", "columns.md", "--columns", "2")
+	if _, err := c.run("document", "section-break", "columns.md", "--columns", "2"); err == nil {
+		t.Fatal("non-continuous multicolumn section accepted")
+	}
+	c.must("document", "section-break", "columns.md", "--columns", "2", "--continuous")
 	c.must("document", "column-break", "columns.md")
 	before := c.must("document", "show", "columns.md")
 	if _, err := c.run("document", "column-break", "columns.md"); err == nil {
@@ -84,6 +97,9 @@ func TestDocumentColumnBreakCLI(t *testing.T) {
 	}
 	if after := c.must("document", "show", "columns.md"); before != after {
 		t.Fatal("failed edit modified the document")
+	}
+	if _, err := c.run("document", "edit", "columns.md", "--body", document.SectionBreakMarkup(2, false)); err == nil {
+		t.Fatal("manually entered non-continuous multicolumn section accepted")
 	}
 }
 

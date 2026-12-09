@@ -136,6 +136,10 @@ shows multiple sheets and formula cells in `parchment-spreadsheet`.
 notes, an image directive, embedded presentation image data, and a chart on a
 slide sourced from a sheet in the speaker notes.
 
+Documents begin in one column. Only a continuous section break with an
+explicit count can introduce multiple columns; a section break without a
+count returns to one column. Column counts are not document layout settings.
+
 Documents and presentations share one optional `parchment-workbook` payload.
 It contains the existing spreadsheet sheet and chart data model, with stable
 sheet IDs for Markdown references. References use the complete block-level

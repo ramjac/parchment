@@ -338,8 +338,10 @@ func TestDocumentImagesPaginationAndNavigation(t *testing.T) {
 			h := newDocumentHarness(t, document.Draft{})
 			s := h.m.documents
 			layout := document.DefaultLayout()
-			layout.Columns = columns
 			var body strings.Builder
+			if columns > 1 {
+				body.WriteString(document.SectionBreakMarkup(columns, true) + "\n\n")
+			}
 			body.WriteString("> ## Quoted heading\n\n")
 			for i := 0; i < 20; i++ {
 				fmt.Fprintf(&body, "![Diagram](%s)\n\n## Target%02d\n\n", img.Name, i)

@@ -26,8 +26,11 @@ func TestMarkdownHorizontalRulesDrawLines(t *testing.T) {
 	for _, columns := range []int{1, 2} {
 		t.Run(fmt.Sprint(columns), func(t *testing.T) {
 			layout := document.DefaultLayout()
-			layout.Columns = columns
-			d := document.Document{Body: body, Layout: layout}
+			sectionBody := body
+			if columns > 1 {
+				sectionBody = document.SectionBreakMarkup(columns, true) + "\n\n" + body
+			}
+			d := document.Document{Body: sectionBody, Layout: layout}
 			width, height, err := pageSizeMM(layout)
 			if err != nil {
 				t.Fatal(err)
@@ -71,7 +74,7 @@ func TestMarkdownHorizontalRulesDrawLines(t *testing.T) {
 			if !pdfStreamContains(out.Bytes(), []byte(" l S")) || !pdfStreamContains(out.Bytes(), []byte("(---)")) {
 				t.Fatal("PDF is missing a stroked line or fenced code")
 			}
-			if d.Body != body {
+			if d.Body != sectionBody {
 				t.Fatal("rendering changed Markdown source")
 			}
 		})
@@ -139,12 +142,11 @@ func TestMarkdownWrapUsesSelectedFontMetrics(t *testing.T) {
 
 func TestFormattedPaginationRetainsColumnCells(t *testing.T) {
 	layout := document.DefaultLayout()
-	layout.Columns = 2
 	var paragraphs []string
 	for i := 0; i < 120; i++ {
 		paragraphs = append(paragraphs, fmt.Sprintf("paragraph %03d", i))
 	}
-	d := document.Document{Body: strings.Join(paragraphs, "\n\n"), Layout: layout}
+	d := document.Document{Body: document.SectionBreakMarkup(2, true) + "\n\n" + strings.Join(paragraphs, "\n\n"), Layout: layout}
 	width, height, err := pageSizeMM(layout)
 	if err != nil {
 		t.Fatal(err)
@@ -175,8 +177,7 @@ func TestFormattedPaginationRetainsColumnCells(t *testing.T) {
 
 func TestFormattedPaginationColumnBreak(t *testing.T) {
 	layout := document.DefaultLayout()
-	layout.Columns = 2
-	d := document.Document{Body: "First\n\n" + document.ColumnBreakMarkup + "\n\nSecond", Layout: layout}
+	d := document.Document{Body: document.SectionBreakMarkup(2, true) + "\n\nFirst\n\n" + document.ColumnBreakMarkup + "\n\nSecond", Layout: layout}
 	width, height, err := pageSizeMM(layout)
 	if err != nil {
 		t.Fatal(err)

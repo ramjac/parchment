@@ -65,7 +65,6 @@ Section text.
 			PageSize:    document.PageLetter,
 			Orientation: document.Portrait,
 			Margins:     document.Margins{Top: 20, Right: 20, Bottom: 20, Left: 20},
-			Columns:     1,
 			Header:      "Left Header | Center Header | Right Header",
 			Footer:      "Left Footer | | Page {page} of {pages}",
 			PageNumbers: document.NumbersRight,
