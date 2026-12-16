@@ -41,7 +41,73 @@ and prepare native Linux, macOS, and Windows releases for 1.0.0.
   and document installation and any platform-specific requirements. Keep
   existing beta releases Linux-only until the additional packages are ready.
 
-## Long-document reader loading and rendering
+## TUI and usability improvements
+
+> **Priority: Before 1.0.** Improve everyday usability through a shared,
+> iterative review of each artifact type. The current experience is usable
+> but needs polish; identify specific friction before choosing changes.
+
+Work through notes, documents, spreadsheets, presentations, and images
+separately, then review consistency across them. For each artifact type:
+
+1. **User: use and observe.** Try representative tasks such as opening,
+   navigating, editing, saving, finding, recovering, and exiting, as applicable.
+   Share confusing or cumbersome moments, desired outcomes, and screenshots
+   or short recordings. Try other TUI apps if useful and share examples with
+   notes about what works and why; a static screenshot cannot capture every
+   interaction.
+2. **Assistant: investigate and propose.** Reproduce the reported workflows,
+   inspect relevant screens and controls, and identify concrete improvements
+   and tradeoffs. Review focus, modes, contextual shortcuts, feedback, and
+   confirmations; consider keyboard and mouse use, small terminals, and light,
+   dark, and limited-color displays. Adapt external ideas to Parchment's
+   file-first workflow and consider existing Bubbles components where
+   appropriate outside the native text editors.
+3. **Together: prioritize and decide.** Agree on a focused set of changes for
+   1.0 and defer lower-priority ideas. Resolve interaction and visual design
+   choices together rather than assuming a preferred design.
+4. **Assistant: implement and verify.** Make the agreed changes and provide
+   before/after screenshots or recordings and relevant regression tests,
+   following the [TUI Design Contract](docs/TUI_Design.md). Preserve existing
+   editing, recovery, and accessibility behavior.
+5. **User: try the result.** Repeat the workflows in a real terminal and
+   provide feedback. Iterate until the agreed 1.0 issues are resolved or
+   explicitly deferred; record remaining issues and decisions here.
+
+After all five artifact types have been reviewed, jointly check cross-screen
+consistency and confirm the agreed 1.0 usability work is complete.
+
+### Screen transitions
+
+Explore whether subtle transitions make switching between reader, editor, and
+preview views feel clearer and more polished. Most such switches currently
+redraw immediately. Parchment already uses
+[Harmonica](https://github.com/charmbracelet/harmonica) for presentation slide
+transitions; evaluate whether it is useful for other transitions rather than
+assuming every switch needs animation.
+
+- **Assistant:** Identify candidate transitions across artifact types and
+  prototype a focused example, preserving focus, cursor, selection, and view
+  state. Keep input responsive and handle resize, rapid navigation, graphics,
+  and small terminals safely; assess reduced-motion or immediate alternatives.
+- **Together:** Review recordings and real-terminal behavior for clarity,
+  speed, and distraction. Agree on where transitions improve the experience
+  and whether any animation controls are needed.
+- **Assistant:** Implement only agreed changes and add deterministic tests
+  for completion, cancellation, and preserved state. Keep immediate switching
+  where animation would interfere with usability.
+
+## Large artifacts: Parchment 2.0
+
+**Priority: Parchment 2.0.** The performance investigations and optimizations
+in this epic are deferred while the project focuses on its 1.0 release; they
+are not short-term goals. The common challenge is that initial implementations
+generally load or materialize entire files in memory. That is a sensible 1.0
+tradeoff. This epic groups the work to make large artifacts usable without
+relying on whole-file in-memory operations. The presentation image-cache
+resource-safety gate noted below is the exception that must be resolved for 1.0.
+
+### Long-document reader loading and rendering
 
 > **Status: Partially complete.** Provisional bounded preview, progressive
 > ~500-source-line verified batches, bounded viewport
@@ -56,8 +122,8 @@ and prepare native Linux, macOS, and Windows releases for 1.0.0.
 > documents retain it afterward), chart/sheet expansion runs before streaming,
 > parsing/expanded buffers/spreadsheet evaluation/temporary image decoding are
 > not yet fully bounded or cancellable, width changes repeat the full render
-> without reflow position restoration, and controlled multi-size/physical-terminal
-> comparisons remain open.
+> but successful reflows restore the reader position. Controlled multi-size
+> and physical-terminal comparisons remain open.
 
 Investigate reducing the work and memory needed to open long documents. The
 reader can show a bounded provisional full-screen preview before indexing,
@@ -68,8 +134,9 @@ wait for the entire document. Eligible documents, including those with images
 and charts, retain a checkpoint index and a rendered window after loading;
 distant navigation and rendered-text search run in the background. Loading
 still retains the complete render until it finishes; oversized indexes and
-other ineligible inputs retain it afterward. Width changes repeat the full
-render; position restoration remains to be designed.
+other ineligible inputs retain it afterward. Width changes still repeat the
+full render, but successful reflows restore the reader's prior position. The
+cost and behavior across terminal sizes remain to be measured.
 For eligible input, the document-root layout streams completed Markdown blocks,
 reducing peak memory during rendering.
 Rendered output, source block size, non-streaming fallback size, expanded
@@ -93,19 +160,19 @@ workloads and measurement limitations.
   bounded caching or prefetching, rather than assuming a particular design.
   Separate the cost of file I/O, indexing, layout, and rendering; consider
   responsiveness during initial display, later navigation, and resize.
-- Preserve canonical Markdown and existing reader behavior, including the
+- Verify canonical Markdown and existing reader behavior, including the
   outline, duplicate-heading slugs, anchors, internal links, whole-document
-  find, embedded media and charts, and navigation to distant sections.
-  Handle Markdown constructs and references that cross rendering boundaries,
-  preserve view position across reflow, and retain existing external-edit
-  handling.
+  find, embedded media and charts, navigation to distant sections, and reader
+  position restoration across reflow. Handle Markdown constructs and
+  references that cross rendering boundaries, and retain existing
+  external-edit handling.
 - Compare against the novel fixture and smaller documents at multiple terminal
   sizes. Measure time to first usable view, CPU, peak RSS and allocations,
   plus scrolling, outline jumps, search, and resizing; verify rendered content
   and navigation against existing behavior. Record repeatable results and
   trade-offs before choosing performance targets or an implementation.
 
-## Expanding the maximum usable file size
+### Expanding the maximum usable file size
 
 > **Status: Partially complete.** Reader rendered-output and expanded-content
 > limits were raised from 64 MiB to 256 MiB (`internal/tui/documents_images.go`,
@@ -156,41 +223,7 @@ for the setup and other reader limits.
 - Keep source-position and reopen-position restoration as separate design
   work; do not assume an implementation before that feature is discussed.
 
-## Spreadsheet edit, recalculation, and save
-
-> **Status: Partially complete.** Scalar-formula spill discovery
-> (`internal/spreadsheet/spill.go`) and streaming aggregate evaluation
-> (`internal/spreadsheet/formula.go`) reduced the mortgage-budget edit,
-> recalculate, and save benchmark median from ~151 ms / 84 MB to 50.3 ms /
-> 47.6 MB/op, and separate scrolling and sheet-switching benchmarks exist
-> (`internal/tui/large_spreadsheet_bench_test.go`,
-> `internal/spreadsheet/workload_bench_test.go`). Separate profiling of
-> recalculation, rendering, serialization, history, and atomic persistence,
-> dependent-only recalculation (`internal/tui/spreadsheet.go:computeValues`
-> still re-evaluates the active sheet with a fresh evaluator), and reducing
-> full workbook cloning/re-encoding on save (`internal/spreadsheet/spreadsheet.go`,
-> `internal/filerepo/spreadsheets.go`) remain open.
-
-Investigate the cost of a single cell edit in large workbooks. An earlier
-exploratory model benchmark on the mortgage-and-budget fixture measured about
-151 ms and 84 MB cumulatively for editing an input, recalculating, and saving.
-After reducing scalar-formula work during spill discovery and streaming
-aggregate calculation, the same saved-fixture workflow measured a 50.3 ms
-median and 47.6 MB/op over three single-iteration benchmark runs. Allocations
-are cumulative totals, not peak live memory; opening and remaining save-path
-costs still warrant separate profiling.
-
-- Profile recalculation, rendering, serialization, history, and atomic
-  persistence separately to determine where the remaining time and allocation
-  go.
-- Evaluate recalculating only affected dependents and reducing unnecessary
-  workbook copying or re-encoding, rather than assuming a particular design.
-- Preserve formula results, cross-sheet references, span semantics, cycle and
-  depth errors, undo/redo and persistent history, and canonical file contents.
-- Continue measuring scrolling separately from sheet switching, and verify
-  results against independently calculated mortgage and budget values.
-
-## Presentation save cost
+### Presentation save cost
 
 > **Status: Partially complete.** The main save path is optimized
 > (`internal/presentation/presentation.go`, `internal/filerepo/presentations.go`,
@@ -221,34 +254,7 @@ retaining exact history snapshot reconstruction checks.
 - Continue preserving single-file atomic writes, canonical Markdown,
   external-edit detection, and history behavior.
 
-## Embedded media memory
-
-> **Status: Partially complete (early progress).** The document reader caps
-> retained scaled image data (`maxReaderImageBytes = 64 MiB`,
-> `maxReaderImages = 4,096` in `internal/tui/documents_images.go`) and decodes
-> images lazily during streaming, `termimg.DecodeImage` bounds pixel dimensions
-> (16M pixels) before decoding, `BenchmarkEmbeddedMedia`
-> (`internal/tui/media_bench_test.go`) exercises ANSI half-block rendering, and
-> `internal/artifactfile/file_test.go` verifies rejection above the 16 MiB cap.
-> Fresh-process peak and retained RSS measurements while paging through media
-> (isolated from fixture setup), measurements under Kitty/Sixel/iTerm2 and near
-> the 16 MiB artifact cap, and auditing/bounding presentation
-> `imageRenderCache` (`internal/tui/presentation.go`, currently unbounded)
-> remain open.
-
-Measure real application memory while navigating image-heavy documents and
-presentations before optimizing. Existing benchmarks reported about 140-153
-MiB test-process RSS, which includes fixture setup and does not isolate the
-running application.
-
-- Measure peak and retained RSS in a fresh process while paging through media,
-  using the ANSI half-block fallback and, where practical, Kitty, Sixel, and
-  iTerm2 output.
-- Examine decode, scaling, and protocol-encoding costs, cache retention and
-  eviction, and images near the per-artifact encoded-size limit.
-- Verify rendered output and clean refusal of oversized artifacts.
-
-## Raising text editor size limits
+### Raising text editor size limits
 
 > **Status: Not started.** The shared native editor
 > (`internal/tui/editor/editor.go`, `internal/tui/editor/text.go`) still stores
@@ -306,6 +312,70 @@ explicit cap that protects memory.
   allocations. Confirm canonical text, line endings, and encoding round-trip
   unchanged, and record results before choosing new limits.
 
+### Spreadsheet edit, recalculation, and save
+
+> **Status: Partially complete.** Scalar-formula spill discovery
+> (`internal/spreadsheet/spill.go`) and streaming aggregate evaluation
+> (`internal/spreadsheet/formula.go`) reduced the mortgage-budget edit,
+> recalculate, and save benchmark median from ~151 ms / 84 MB to 50.3 ms /
+> 47.6 MB/op, and separate scrolling and sheet-switching benchmarks exist
+> (`internal/tui/large_spreadsheet_bench_test.go`,
+> `internal/spreadsheet/workload_bench_test.go`). Separate profiling of
+> recalculation, rendering, serialization, history, and atomic persistence,
+> dependent-only recalculation (`internal/tui/spreadsheet.go:computeValues`
+> still re-evaluates the active sheet with a fresh evaluator), and reducing
+> full workbook cloning/re-encoding on save (`internal/spreadsheet/spreadsheet.go`,
+> `internal/filerepo/spreadsheets.go`) remain open.
+
+Investigate the cost of a single cell edit in large workbooks. An earlier
+exploratory model benchmark on the mortgage-and-budget fixture measured about
+151 ms and 84 MB cumulatively for editing an input, recalculating, and saving.
+After reducing scalar-formula work during spill discovery and streaming
+aggregate calculation, the same saved-fixture workflow measured a 50.3 ms
+median and 47.6 MB/op over three single-iteration benchmark runs. Allocations
+are cumulative totals, not peak live memory; opening and remaining save-path
+costs still warrant separate profiling.
+
+- Profile recalculation, rendering, serialization, history, and atomic
+  persistence separately to determine where the remaining time and allocation
+  go.
+- Evaluate recalculating only affected dependents and reducing unnecessary
+  workbook copying or re-encoding, rather than assuming a particular design.
+- Preserve formula results, cross-sheet references, span semantics, cycle and
+  depth errors, undo/redo and persistent history, and canonical file contents.
+- Continue measuring scrolling separately from sheet switching, and verify
+  results against independently calculated mortgage and budget values.
+
+### Embedded media memory
+
+> **Status: Partially complete (early progress).** The document reader caps
+> retained scaled image data (`maxReaderImageBytes = 64 MiB`,
+> `maxReaderImages = 4,096` in `internal/tui/documents_images.go`) and decodes
+> images lazily during streaming, `termimg.DecodeImage` bounds pixel dimensions
+> (16M pixels) before decoding, `BenchmarkEmbeddedMedia`
+> (`internal/tui/media_bench_test.go`) exercises ANSI half-block rendering, and
+> `internal/artifactfile/file_test.go` verifies rejection above the 16 MiB cap.
+> Fresh-process peak and retained RSS measurements while paging through media
+> (isolated from fixture setup), measurements under Kitty/Sixel/iTerm2 and near
+> the 16 MiB artifact cap, and broader cache behavior measurements remain open.
+> Before 1.0, bound the presentation `imageRenderCache`
+> (`internal/tui/presentation.go`) or establish and enforce an explicit safe
+> bound.
+
+For the Parchment 2.0 investigation, measure real application memory while
+navigating image-heavy documents and presentations before optimizing. Existing
+benchmarks reported about 140-153 MiB test-process RSS, which includes fixture
+setup and does not isolate the running application.
+
+- **Parchment 2.0:** Measure peak and retained RSS in a fresh process while
+  paging through media, using the ANSI half-block fallback and, where
+  practical, Kitty, Sixel, and iTerm2 output.
+- **Parchment 2.0:** Examine decode, scaling, and protocol-encoding costs,
+  cache retention and eviction, and images near the per-artifact encoded-size
+  limit.
+- **Before 1.0:** Bound the presentation image cache and verify rendered output
+  and clean refusal of oversized artifacts.
+
 ## Startup with unresponsive terminals
 
 > **Status: Partially complete.** Blocking startup background-color detection
@@ -319,21 +389,21 @@ explicit cap that protects memory.
 > on queries. In Linux PTY runs with no terminal replies
 > (`internal/tui/testdata/reader-open-pty.go`), *War and Peace* first visible
 > content dropped from ~15 s (including the earlier ~4 s wait noted below) to
-> ~0.22–0.43 s (`docs/Performance_Baselines.md`). Identifying unresponsive real
-> terminals/multiplexers/CI environments, validating Bubble Tea v2 queries and
-> async theme updates in real terminals, and measuring time to first usable
-> view across all artifact types on responsive and unresponsive terminals
-> remain open.
+> ~0.22–0.43 s (`docs/Performance_Baselines.md`). Before 1.0, representative
+> terminal validation remains to confirm Bubble Tea v2 queries and asynchronous
+> theme updates. Comprehensive environment discovery and cross-artifact
+> performance measurements are deferred.
 
 When a terminal does not answer capability queries (the background-color OSC
 11 query and the DA1 device-attributes query), startup waited about 4 seconds
 before showing any artifact in pseudo-terminal measurements. With replies,
 every artifact type except the novel opened in about 0.3 seconds.
 
-- Identify which real terminals, multiplexers, remote sessions, and CI or
-  automation environments fail to answer these queries.
-- Evaluate skipping, shortening, or deferring the queries, or applying
-  detected values asynchronously, without breaking theme selection, keyboard
-  enhancement detection, or image protocol selection.
-- Measure time to first usable view with responsive and unresponsive
-  terminals.
+- **Before 1.0:** Validate startup, theme updates, keyboard enhancement, and
+  image rendering in representative terminals on supported platforms,
+  including a terminal that does not answer capability queries. Fix any
+  release-blocking behavior found.
+- **Parchment 2.0:** Inventory unresponsive terminals, multiplexers, remote
+  sessions, and CI environments, and measure time to first usable view across
+  artifact types. Reconsider query strategy only if that investigation finds
+  user-visible problems.
