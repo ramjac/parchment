@@ -34,6 +34,13 @@ TUI/CLI Apps to Try
 [] [nap](https://github.com/maaslalani/nap)
 [] [pom](https://github.com/maaslalani/pom)
 [] [draw](https://github.com/maaslalani/draw)
+[] [micro](https://github.com/zyedidia/micro)
+[] [VisiData](https://github.com/saulpw/visidata)
+[] [lazygit](https://github.com/jesseduffield/lazygit)
+[] [Helix](https://github.com/helix-editor/helix)
+[] [Yazi](https://github.com/sxyazi/yazi)
+[] [Zellij](https://github.com/zellij-org/zellij)
+[] [Awesome TUIs](https://github.com/rothgar/awesome-tuis)
 
 Improving UI elements:
 
