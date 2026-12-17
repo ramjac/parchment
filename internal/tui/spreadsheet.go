@@ -188,6 +188,7 @@ func newEmbeddedSpreadsheetModel(book spreadsheet.Workbook, activeSheet int, the
 	}
 	m.baseline = cloneSpreadsheetState(m.book)
 	m.loaded = true
+	m.bookEqualsBaseline = true
 	if len(m.book.Sheets) > 0 {
 		m.sheet = min(max(activeSheet, 0), len(m.book.Sheets)-1)
 	}
@@ -1121,7 +1122,7 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 	m.bufferUndo = appendBoundedWorkbook(m.bufferUndo, m.book, m.bookEqualsBaseline, m.undoLimit)
 	m.bufferRedo = nil
 	m.book = next
-	m.bookEqualsBaseline = false
+	m.bookEqualsBaseline = spreadsheet.Equal(next, m.baseline)
 	m.clearSearch()
 	m.sheet = min(m.sheet, len(m.book.Sheets)-1)
 	if index, err := spreadsheet.SheetIndex(m.book, selectedSheet); err == nil {

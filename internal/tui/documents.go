@@ -679,6 +679,7 @@ func (s *documentsScreen) documentReloaded(msg documentReloadedMsg) tea.Cmd {
 		}
 	} else {
 		s.snapshot = msg.document
+		s.setBodyBaseline(msg.document.Body)
 	}
 	var readerCmd tea.Cmd
 	if s.reading {
@@ -729,8 +730,11 @@ func (s *documentsScreen) imageLoaded(msg imageLoadedMsg) tea.Cmd {
 		return nil
 	}
 	s.errMessage = ""
-	s.images = document.WithImage(document.Document{Images: s.images}, msg.image).Images
-	s.imagesDirty = true
+	updated := document.WithImage(document.Document{Images: s.images}, msg.image).Images
+	if !sameImages(updated, s.images) {
+		s.images = updated
+		s.imagesDirty = true
+	}
 	s.insertBlock(artifact.ImageMarkdown(msg.alt, msg.image.Name))
 	s.status = "Inserted image " + msg.image.Name
 	cmd := s.focusBody()

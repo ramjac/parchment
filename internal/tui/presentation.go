@@ -22,6 +22,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"github.com/ramjac/parchment/internal/artifact"
+	"github.com/ramjac/parchment/internal/notetext"
 	"github.com/ramjac/parchment/internal/presentation"
 	"github.com/ramjac/parchment/internal/printing"
 	"github.com/ramjac/parchment/internal/recovery"
@@ -834,6 +835,7 @@ func (m *presentationModel) beginEdit() tea.Cmd {
 	m.status, m.errMessage = "", ""
 	m.editor.SetValue(m.item.Source)
 	m.editor.MarkContentSaved()
+	m.workbook = m.item.Workbook.Clone()
 	m.workbookDirty = false
 	m.editor.SetCursorAtRow(editor.Point{Line: line, Col: col}, row)
 	m.startAutosaveSession()
@@ -845,6 +847,7 @@ func (m *presentationModel) restoreDraft(source string, workbook spreadsheet.Wor
 	m.errMessage = ""
 	m.draftStored = true
 	m.editor.SetValue(source)
+	m.editor.SetSavedBaseline(notetext.Document{Text: m.item.Source})
 	m.workbook = workbook.Clone()
 	m.workbookDirty = !workbook.Equal(m.item.Workbook)
 	m.moveEditorToLine(slideSourceLine(source, m.page))
@@ -1071,6 +1074,9 @@ func (m *presentationModel) leaveEditor() {
 	m.editing, m.discardWarning = false, false
 	m.editor.Blur()
 	m.stopAutosave()
+	// Discard any workbook state that was not saved to the file.
+	m.workbook = m.item.Workbook.Clone()
+	m.workbookDirty = false
 	if m.draftStored && m.recoveryStore != nil {
 		store, path := m.recoveryStore, m.path
 		m.draftStored = false
@@ -1169,6 +1175,13 @@ func (m *presentationModel) setItem(item presentation.Presentation) {
 	}
 	m.item, m.deck, m.loaded = item, deck, true
 	m.workbook = item.Workbook.Clone()
+	if m.editing {
+		// History replaced the baseline out from under the open editor:
+		// measure the buffer against the new file text, and the workbook
+		// now matches the file again.
+		m.editor.SetSavedBaseline(notetext.Document{Text: item.Source})
+		m.workbookDirty = false
+	}
 	m.imageGraphicsUsed = m.imageGraphicsUsed || len(item.Images) > 0
 	m.imageRevision++
 	clear(m.imageRenderCache)

@@ -211,6 +211,16 @@ func (s *documentsScreen) loadDocument(d document.Document) bool {
 	return true
 }
 
+// setBodyBaseline records the saved body text as the content baseline the
+// editor compares against, mirroring how setDocumentBody loads it.
+func (s *documentsScreen) setBodyBaseline(body string) {
+	if strings.ContainsRune(body, '\r') {
+		s.body.SetSavedBaseline(notetext.Split(body))
+		return
+	}
+	s.body.SetSavedBaseline(notetext.Document{Text: body})
+}
+
 func (s *documentsScreen) loadReaderDocument(d document.Document) {
 	s.body.SetValue("")
 	s.snapshot, s.lastAutosave = d, nil
@@ -279,6 +289,7 @@ func (s *documentsScreen) restoreRecovery(data documentRecoveryData) (tea.Cmd, b
 		s.errMessage = "Autosaved document contains text the editor cannot preserve"
 		return nil, false
 	}
+	s.setBodyBaseline(snapshot.Body)
 	s.draftStored = true
 	s.layout, s.images, s.workbook = draft.Layout, draft.Images, draft.Workbook.Clone()
 	if s.layout == (document.Layout{}) {
