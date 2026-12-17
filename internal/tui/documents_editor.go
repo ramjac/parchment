@@ -219,7 +219,9 @@ func (s *documentsScreen) loadReaderDocument(d document.Document) {
 		s.layout = document.DefaultLayout()
 	}
 	s.images, s.workbook = d.Images, d.Workbook
-	s.original = editorDraft{}
+	s.savedLayout = s.layout
+	s.imagesDirty, s.workbookDirty = false, false
+	s.body.MarkContentSaved()
 	s.discardWarning = false
 }
 
@@ -231,7 +233,9 @@ func (s *documentsScreen) markSaved(d document.Document) {
 	}
 	s.images = append([]artifact.Image(nil), d.Images...)
 	s.workbook = d.Workbook.Clone()
-	s.original = s.currentDraft()
+	s.savedLayout = s.layout
+	s.imagesDirty, s.workbookDirty = false, false
+	s.body.MarkContentSaved()
 	s.discardWarning = false
 }
 
@@ -280,6 +284,8 @@ func (s *documentsScreen) restoreRecovery(data documentRecoveryData) (tea.Cmd, b
 	if s.layout == (document.Layout{}) {
 		s.layout = document.DefaultLayout()
 	}
+	s.workbookDirty = !draft.Workbook.Equal(snapshot.Workbook)
+	s.imagesDirty = !sameImages(draft.Images, snapshot.Images)
 	s.status = "Recovered unsaved document draft"
 	return cmd, true
 }

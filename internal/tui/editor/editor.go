@@ -94,6 +94,7 @@ type editorSnapshot struct {
 	Lines   [][]rune
 	Cursor  Point
 	Endings []notetext.Ending
+	Saved   bool
 }
 
 // Model is a line-based rune buffer text editor with micro-style visual selections.
@@ -117,6 +118,10 @@ type Model struct {
 	searchMatches   []MatchSpan
 	activeMatch     int
 	contentRevision uint64
+	// contentSaved reports whether the buffer matches the state recorded by
+	// the most recent MarkContentSaved call. Edits clear it; undo and redo
+	// restore the flag carried by the snapshot they restore.
+	contentSaved    bool
 	preserveEndings bool
 	endings         []notetext.Ending
 	inputErr        error
@@ -398,6 +403,7 @@ func (m *Model) saveSnapshot() {
 		Lines:   cloneLines(m.Lines),
 		Cursor:  m.Cursor,
 		Endings: slices.Clone(m.endings),
+		Saved:   m.contentSaved,
 	})
 	if len(m.undoStack) > m.undoLimit {
 		m.undoStack = append([]editorSnapshot(nil), m.undoStack[len(m.undoStack)-m.undoLimit:]...)
@@ -432,6 +438,7 @@ func (m *Model) Undo() bool {
 		Lines:   cloneLines(m.Lines),
 		Cursor:  m.Cursor,
 		Endings: slices.Clone(m.endings),
+		Saved:   m.contentSaved,
 	})
 	snap := m.undoStack[len(m.undoStack)-1]
 	m.undoStack = m.undoStack[:len(m.undoStack)-1]
@@ -439,6 +446,7 @@ func (m *Model) Undo() bool {
 	m.Lines = cloneLines(snap.Lines)
 	m.endings = slices.Clone(snap.Endings)
 	m.Cursor = snap.Cursor
+	m.contentSaved = snap.Saved
 	m.updateStickyCol()
 	m.Selection = Selection{Anchor: m.Cursor, Active: false}
 	m.clampCursor()
@@ -457,6 +465,7 @@ func (m *Model) Redo() bool {
 		Lines:   cloneLines(m.Lines),
 		Cursor:  m.Cursor,
 		Endings: slices.Clone(m.endings),
+		Saved:   m.contentSaved,
 	})
 	snap := m.redoStack[len(m.redoStack)-1]
 	m.redoStack = m.redoStack[:len(m.redoStack)-1]
@@ -464,6 +473,7 @@ func (m *Model) Redo() bool {
 	m.Lines = cloneLines(snap.Lines)
 	m.endings = slices.Clone(snap.Endings)
 	m.Cursor = snap.Cursor
+	m.contentSaved = snap.Saved
 	m.updateStickyCol()
 	m.Selection = Selection{Anchor: m.Cursor, Active: false}
 	m.clampCursor()
@@ -489,6 +499,7 @@ func (m *Model) SetValue(text string) {
 	m.undoStack = nil
 	m.redoStack = nil
 	m.lastEditType = editNone
+	m.contentSaved = false
 	m.contentRevision++
 }
 
@@ -512,6 +523,20 @@ func (m Model) LineCount() int {
 // ContentRevision reports the version of the editor's text content.
 func (m Model) ContentRevision() uint64 {
 	return m.contentRevision
+}
+
+// MarkContentSaved records the current buffer as the saved state. Dirty
+// checks then report clean until a later edit, undo, or redo moves away from
+// it (undo and redo may move back to it, in which case the buffer is clean
+// again).
+func (m *Model) MarkContentSaved() {
+	m.contentSaved = true
+}
+
+// ContentEqualsSaved reports whether the buffer is in a state that a saved,
+// loaded, or undone-back-to-saved edit path has marked as saved.
+func (m Model) ContentEqualsSaved() bool {
+	return m.contentSaved
 }
 
 // Line returns the current cursor line.
@@ -683,6 +708,7 @@ func (m *Model) DeleteSelection() bool {
 	}
 	m.saveSnapshot()
 	m.lastEditType = editOther
+	m.contentSaved = false
 
 	if start.Line == end.Line {
 		m.Lines[start.Line] = append(m.Lines[start.Line][:start.Col], m.Lines[start.Line][end.Col:]...)
@@ -730,6 +756,7 @@ func (m *Model) InsertRune(r rune) {
 			m.lastEditType = editNone
 		}
 	}
+	m.contentSaved = false
 	line := m.Lines[m.Cursor.Line]
 	col := m.Cursor.Col
 	line = append(line[:col], append([]rune{r}, line[col:]...)...)
@@ -763,6 +790,9 @@ func (m *Model) InsertString(s string) {
 	}
 	runes := []rune(s)
 	ending := m.nearestEnding()
+	if len(runes) > 0 {
+		m.contentSaved = false
+	}
 	for _, r := range runes {
 		if r == '\n' {
 			m.insertNewlineWithoutSnapshot(ending)
@@ -819,6 +849,7 @@ func (m *Model) insertNewline() {
 		m.saveSnapshot()
 		m.lastEditType = editOther
 	}
+	m.contentSaved = false
 	m.insertNewlineWithoutSnapshot(m.nearestEnding())
 }
 
@@ -1289,6 +1320,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 				m.Lines[m.Cursor.Line] = append(line[:m.Cursor.Col-1], line[m.Cursor.Col:]...)
 				m.Cursor.Col--
 				m.updateStickyCol()
+				m.contentSaved = false
 				m.contentRevision++
 			} else if m.Cursor.Line > 0 {
 				prevLen := len(m.Lines[m.Cursor.Line-1])
@@ -1300,6 +1332,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 				m.Cursor.Line--
 				m.Cursor.Col = prevLen
 				m.updateStickyCol()
+				m.contentSaved = false
 				m.contentRevision++
 			}
 		}
@@ -1311,6 +1344,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 			line := m.Lines[m.Cursor.Line]
 			if m.Cursor.Col < len(line) {
 				m.Lines[m.Cursor.Line] = append(line[:m.Cursor.Col], line[m.Cursor.Col+1:]...)
+				m.contentSaved = false
 				m.contentRevision++
 			} else if m.Cursor.Line < len(m.Lines)-1 {
 				m.Lines[m.Cursor.Line] = append(m.Lines[m.Cursor.Line], m.Lines[m.Cursor.Line+1]...)
@@ -1318,6 +1352,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 				if m.preserveEndings {
 					m.endings = slices.Delete(m.endings, m.Cursor.Line, m.Cursor.Line+1)
 				}
+				m.contentSaved = false
 				m.contentRevision++
 			}
 		}

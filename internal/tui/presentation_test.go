@@ -1913,7 +1913,7 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 	}
 
 	// Modify editor content
-	m.editor.SetValue(m.item.Source + "\n---\n\n## Extra Slide\n")
+	m.editor.InsertString("\n---\n\n## Extra Slide\n")
 	if !m.dirty() {
 		t.Fatal("expected dirty = true after change")
 	}
@@ -1943,7 +1943,7 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 	}
 
 	// Clean edits revert and autosave clears draft
-	m.editor.SetValue(m.item.Source)
+	m.editor.Undo()
 	if m.dirty() {
 		t.Fatal("expected dirty = false after reverting")
 	}

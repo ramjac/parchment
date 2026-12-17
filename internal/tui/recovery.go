@@ -248,6 +248,7 @@ func (m *Model) recoverDraft() tea.Cmd {
 		spreadsheet.Normalize(&data.Dirty)
 		m.sheet.setBook(data.Dirty)
 		m.sheet.baseline = cloneSpreadsheetState(data.Baseline)
+		m.sheet.bookEqualsBaseline = spreadsheet.Equal(data.Dirty, data.Baseline)
 		m.sheet.sheet = min(max(data.ActiveSheet, 0), len(m.sheet.book.Sheets)-1)
 		m.sheet.row = data.CursorRow
 		m.sheet.column = data.CursorCol

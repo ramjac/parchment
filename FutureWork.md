@@ -5,6 +5,84 @@ phases and merged PR checklists are intentionally omitted. See the
 [User Guide](docs/User_Guide.md) for current behavior and the
 [Technical Guide](docs/Technical_Guide.md) for architecture and format details.
 
+## 1.0 readiness: per-frame editor costs, history growth, and cleanup
+
+> **Status: Partially complete.** Dirty state now comes from change markers
+> rather than per-frame whole-artifact rebuilds and comparisons: the shared
+> editor carries a saved-state flag in its undo/redo snapshots and exposes it
+> through `ContentEqualsSaved` (`internal/tui/editor/editor.go`); notes,
+> documents, and presentations read it, documents additionally track layout,
+> image, and workbook change flags, and the spreadsheet and presentation
+> editors track workbook change flags set by edits, undo, and redo and cleared
+> by save, reload, and restore. The unsaved indicator, quit confirmation,
+> autosave gating, and close behavior all agree, including when an edit is
+> undone back to the saved state. The review that found these per-frame dirty
+> checks also found that persistent history stores one full-file snapshot per
+> recorded change, up to the undo limit per artifact
+> (`internal/filerepo/history.go:prepareHistoryUnlocked`), plus a small set of
+> dead-code, duplication, and lint items, all listed below. Full-buffer editor
+> undo snapshots and the related per-keystroke costs are tracked under
+> [Raising text editor size limits](#raising-text-editor-size-limits)
+> and are not repeated here.
+
+Resolve the per-frame whole-artifact costs, bound history disk growth, and
+clear the review's cleanup list before 1.0.0. Per-frame work must scale with
+the change or the visible area, not with the artifact.
+
+- **Dirty state from change markers, not per-frame comparisons (completed):**
+  Replace the full rebuild-and-compare in view paths with a revision check.
+  The shared editor already maintains `contentRevision`
+  (`internal/tui/editor/editor.go`); the document and note editors can compare
+  it against the revision of the last saved or loaded state instead of
+  rebuilding text each frame. The spreadsheet and presentation editors should
+  keep a dirty flag set by edits, undo, and redo, and cleared by save, reload,
+  and restore. Verify the "unsaved" indicator, quit confirmation, autosave
+  gating, and close behavior all still agree, including when an edit is undone
+  back to the saved state. *Done: the shared editor carries a saved-state flag
+  in its undo/redo snapshots and exposes `ContentEqualsSaved`; notes,
+  documents, and presentations read it, with additional layout/image/workbook
+  change flags on the document side and workbook flags on the spreadsheet and
+  presentation side. Undoing back to the saved state reports clean, and all
+  consumers agree. See the section status note above.*
+- **Bound persistent history disk growth:** `prepareHistoryUnlocked` retains
+  up to the undo limit of full-file blobs per artifact (about 1.6 GiB on disk
+  for a 16 MiB document at the default limit of 100). Evaluate
+  digest-deduplicated or delta snapshots, a byte-based retention bound
+  alongside the entry count, or a clear user warning, while preserving crash
+  recovery, external-edit detection, and exact snapshot reconstruction
+  checks.
+- **Remove dead code and duplication:** Delete `decodeArtifactBlocks`
+  (`internal/filerepo/filerepo.go`), the unused `envelopeFormatField`
+  constant (`internal/artifactfile/file.go`), and the unused `ctx` parameter
+  in `reconstructChunkedHistorySnapshot` (`internal/filerepo/history.go`).
+  Factor the body-boundary scan that `Decode` and `DecodeBlocks` duplicate,
+  and that SA4004 flags, into one helper. Define the kind-to-ID-prefix map
+  once in `internal/artifact` instead of duplicating it in
+  `internal/filerepo` and `internal/artifactfile`.
+- **Fix the remaining lints and style items:** The `min`/`max`,
+  `slices.Backward`, and `strings.CutPrefix` modernization diagnostics; a
+  `strings.Builder` for the concatenation loop at
+  `internal/tui/documents.go:946` and the `writestring` concatenations at
+  `:1089` and `:1117`; moving `FormatVersion` out of the `Kind` constant
+  block in `internal/artifact/artifact.go`; and avoiding the full-body
+  `strings.Split` in `documentsScreen.currentLineEmpty`
+  (`internal/tui/documents_editor.go`).
+- **Record the filerepo/domain dependency direction in the Technical
+  Guide:** `internal/filerepo` intentionally imports the domain services
+  `note`, `document`, `spreadsheet`, and `presentation` because each domain
+  package defines its own repository interface; documenting this prevents a
+  future refactor from treating the direction as an accident and inverting it
+  into a real import cycle.
+- **Evaluate splitting the largest TUI files:** `internal/tui` is the
+  largest package by a wide margin (about 31.5K lines including tests); the
+  reader files (`documents_reader.go`, `documents_images.go`,
+  `reader_window.go`) and the spreadsheet files (`spreadsheet*.go`) are the
+  natural subpackage candidates if it keeps growing, without introducing a
+  universal component interface.
+- **Close the remaining test gaps:** `internal/recovery` (interface-only) and
+  `cmd/parchment` (trivial main) have no tests; add a small test for each or
+  document the exception, and keep the suite race-clean.
+
 ## Cross-platform support and 1.0 releases
 
 > **Status: Partially complete.** Lossless handling of Windows-authored
@@ -254,12 +332,10 @@ running application.
 > (`internal/tui/editor/editor.go`, `internal/tui/editor/text.go`) still stores
 > full `Lines [][]rune` snapshots for undo/redo (`undoStack`), rebuilds
 > `Value()` on every insertion in `allowInsertion`, and processes full text for
-> save, recovery, find, preview, and history. Although `editor.Model` maintains
-> a `contentRevision` counter (used for document editor outline caching in
-> `internal/tui/documents_editor.go`), `dirty()` in notes
-> (`internal/tui/model.go`), documents (`internal/tui/documents.go`), and
-> presentations (`internal/tui/presentation.go`) still compares full text; the
-> 1,000,000-byte / 10,000-line limits remain duplicated between
+> save, recovery, find, preview, and history. Unsaved-change detection now
+> comes from change markers (see
+> [1.0 readiness](#10-readiness-per-frame-editor-costs-history-growth-and-cleanup));
+> the 1,000,000-byte / 10,000-line limits remain duplicated between
 > `internal/notetext/text.go` and `internal/tui/model.go:isUnpreservableText`
 > (and are not checked up front by `internal/tui/presentation.go` on
 > `SetValue`); and large-note workloads beyond the 42 KB guide note remain to
@@ -282,9 +358,12 @@ explicit cap that protects memory.
 - **Per-keystroke size checks:** Inserting text rebuilds the full buffer to
   check its byte size and counts lines across it. Evaluate maintaining
   running byte and line counts so checks are proportional to the edit.
-- **Unsaved-change detection:** Dirty checks compare the full buffer with the
-  saved text. Evaluate a change counter or saved-revision marker, keeping
-  correct results when edits are undone back to the saved state.
+- **Unsaved-change detection (completed):** Dirty checks compare the full
+  buffer with the saved text. Evaluate a change counter or saved-revision
+  marker, keeping correct results when edits are undone back to the saved
+  state. *Done: see the
+  [1.0 readiness](#10-readiness-per-frame-editor-costs-history-growth-and-cleanup)
+  section.*
 - **Buffer representation:** Evaluate whether the line-of-runes buffer should
   change (for example to a piece table or rope) so edits, selections, and
   clipboard operations avoid copying unrelated text, without changing the
