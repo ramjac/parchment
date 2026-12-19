@@ -321,29 +321,43 @@ func TestRecoveredPlainNoteDraftReportsCleanWhenUnedited(t *testing.T) {
 	if err := os.WriteFile(h.path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.open(artifact.NoteKind)
-	h.typeText("x")
-	h.run(h.m.saveNoteRecovery(h.m.autosaveSession))
-	if !h.hasDraft() {
-		t.Fatal("autosave wrote no draft")
-	}
 
-	// Restore the file to its original bytes so the recovered draft matches
-	// the saved state exactly.
-	if err := os.WriteFile(h.path, raw, 0o600); err != nil {
+	// Autosave only writes a draft while the buffer differs from the file,
+	// so store a matching draft directly: an abnormal exit can leave one
+	// behind after the user reverted the typed edits.
+	data := noteRecoveryData{
+		Version: 2, Plain: true, Raw: raw,
+		Format:   notetext.Format{Encoding: notetext.UTF8},
+		Snapshot: note.Note{Body: "baseline"}, SnapshotBody: "baseline",
+		Body: "baseline\n", Endings: []notetext.Ending{notetext.CRLF},
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := h.repo.SaveRecovery(context.Background(), recovery.Draft{
+		Path: h.path, Kind: string(artifact.NoteKind), Data: encoded,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	h.open(artifact.NoteKind)
+	if h.m.stage != stageRecovery {
+		t.Fatalf("stage=%d, error=%q", h.m.stage, h.m.errMessage)
+	}
 	h.key("r")
-	if h.m.stage != stageNote || h.m.bodyInput.Value() != "x\nbaseline\r\n" {
+	if h.m.stage != stageNote || h.m.bodyInput.Value() != "baseline\n" {
 		t.Fatalf("recovery stage=%d body=%q error=%q", h.m.stage, h.m.bodyInput.Value(), h.m.errMessage)
 	}
 	if h.m.dirty() {
 		t.Fatalf("unedited recovered draft must report clean against the file; status=%q", h.m.status)
 	}
-	h.key("ctrl+s")
-	saved, err := h.notes.Get(context.Background(), h.path)
-	if err != nil || saved.Body != "x\nbaseline\r\n" {
-		t.Fatalf("save after recovery: note=%+v err=%v", saved, err)
+	h.key("esc")
+	if !h.quit || h.hasDraft() {
+		t.Fatalf("close: quit=%t draft remains=%t", h.quit, h.hasDraft())
+	}
+	got, err := os.ReadFile(h.path)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("closing a clean recovery changed the file: %x, %v", got, err)
 	}
 }
