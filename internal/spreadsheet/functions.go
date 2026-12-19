@@ -100,8 +100,8 @@ func criterionMatcher(criterion Value) func(Value) bool {
 	text := criterion.Str
 	operator := "="
 	for _, prefix := range []string{"<=", ">=", "<>", "<", ">", "="} {
-		if strings.HasPrefix(text, prefix) {
-			operator, text = prefix, strings.TrimPrefix(text, prefix)
+		if rest, ok := strings.CutPrefix(text, prefix); ok {
+			operator, text = prefix, rest
 			break
 		}
 	}

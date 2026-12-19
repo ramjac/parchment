@@ -60,6 +60,10 @@ func (m *Model) recoverPlainNote(data noteRecoveryData) tea.Cmd {
 		m.stage, m.errMessage = stageFailed, err.Error()
 		return nil
 	}
+	// Measure the dirty flag against the draft's saved baseline document: the
+	// draft is dirty when its content diverges from the file it started
+	// from, which is what keeps the autosaved draft alive until saved.
+	m.bodyInput.SetSavedBaseline(snapshot.Document)
 	m.draftStored = true
 	m.stage, m.status = stageNote, "Recovered unsaved note draft"
 	if m.opened.text == nil || !bytes.Equal(snapshot.Raw, m.opened.text.Raw) {

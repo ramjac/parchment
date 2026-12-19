@@ -280,9 +280,9 @@ func (b *docxBodyBuilder) parseParagraph(dec *xml.Decoder, start xml.StartElemen
 				if headingLevel > 0 {
 					return fmt.Sprintf("%s %s", strings.Repeat("#", headingLevel), text)
 				}
-				if strings.HasPrefix(text, "• ") {
-					indentStr := strings.Repeat("  ", listIndent)
-					return fmt.Sprintf("%s- %s", indentStr, strings.TrimPrefix(text, "• "))
+				if indentStr, ok := strings.CutPrefix(text, "• "); ok {
+					indent := strings.Repeat("  ", listIndent)
+					return fmt.Sprintf("%s- %s", indent, indentStr)
 				}
 				if isListItem {
 					indentStr := strings.Repeat("  ", listIndent)
@@ -311,8 +311,8 @@ func (b *docxBodyBuilder) parsePPr(dec *xml.Decoder, start xml.StartElement, lay
 			switch t.Name.Local {
 			case "pStyle":
 				val := strings.ToLower(getAttr(t, "val"))
-				if strings.HasPrefix(val, "heading") {
-					numStr := strings.TrimSpace(strings.TrimPrefix(val, "heading"))
+				if numStr, ok := strings.CutPrefix(val, "heading"); ok {
+					numStr = strings.TrimSpace(numStr)
 					if lvl, err := strconv.Atoi(numStr); err == nil && lvl >= 1 && lvl <= 6 {
 						headingLevel = lvl
 					}

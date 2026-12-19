@@ -234,7 +234,7 @@ func (r *Repository) decomposeHistorySnapshot(ctx context.Context, data []byte, 
 		MetadataBlobHash: metaHash, BodyBlobHash: bodyHash,
 		BlockBlobHashes: blockHashes, ImageBlobHashes: imageHashes,
 	}
-	reconstructed, err := r.reconstructHistorySnapshot(ctx, snapshot)
+	reconstructed, err := r.reconstructHistorySnapshot(snapshot)
 	if err != nil || !bytes.Equal(reconstructed, data) {
 		return history.Snapshot{}, false, nil
 	}
@@ -377,13 +377,11 @@ func (r *Repository) prepareHistoryUnlocked(ctx context.Context, path string, be
 	}
 	if manifest.Entries[manifest.HeadIndex].Snapshot.FileDigest == historyDigest(after) {
 		if !limitChanged {
+			r.trimHistoryBytes(&manifest)
 			return manifest, dir, false, nil
 		}
-		if len(manifest.Entries) > manifest.UndoLimit+1 {
-			drop := len(manifest.Entries) - (manifest.UndoLimit + 1)
-			manifest.Entries = append([]history.Entry(nil), manifest.Entries[drop:]...)
-			manifest.HeadIndex -= drop
-		}
+		r.boundEntryCount(&manifest)
+		r.trimHistoryBytes(&manifest)
 		return manifest, dir, true, nil
 	}
 	snapshot, err := r.snapshotHistory(ctx, after, canonicalTarget)
@@ -398,11 +396,8 @@ func (r *Repository) prepareHistoryUnlocked(ctx context.Context, path string, be
 		Description: description, Snapshot: snapshot,
 	})
 	manifest.HeadIndex = len(manifest.Entries) - 1
-	if len(manifest.Entries) > manifest.UndoLimit+1 {
-		drop := len(manifest.Entries) - (manifest.UndoLimit + 1)
-		manifest.Entries = append([]history.Entry(nil), manifest.Entries[drop:]...)
-		manifest.HeadIndex -= drop
-	}
+	r.boundEntryCount(&manifest)
+	r.trimHistoryBytes(&manifest)
 	return manifest, dir, true, nil
 }
 
@@ -454,44 +449,82 @@ func (r *Repository) finishHistoryTransition(ctx context.Context, dir string) {
 	}
 }
 
-func boundRestoreManifest(manifest *history.Manifest, targetHead, checkpointHead, limit int) (int, int) {
+func (r *Repository) boundEntryCount(manifest *history.Manifest) {
+	maxEntries := manifest.UndoLimit + 1
+	if len(manifest.Entries) <= maxEntries {
+		return
+	}
+	drop := len(manifest.Entries) - maxEntries
+	manifest.Entries = append([]history.Entry(nil), manifest.Entries[drop:]...)
+	manifest.HeadIndex -= drop
+}
+
+// trimHistoryBytes enforces the byte budget alongside the entry-count bound,
+// dropping the oldest entries until the summed snapshot ByteSize fits. Snapshots
+// share content-addressed chunks, so ByteSize is an upper bound on disk cost.
+func (r *Repository) trimHistoryBytes(manifest *history.Manifest) {
+	budget := r.historyByteBudget
+	if budget <= 0 {
+		return
+	}
+	total := int64(0)
+	for _, entry := range manifest.Entries {
+		total += entry.Snapshot.ByteSize
+	}
+	drop := 0
+	for total > budget && drop < len(manifest.Entries)-1 {
+		total -= manifest.Entries[drop].Snapshot.ByteSize
+		drop++
+	}
+	if drop == 0 {
+		return
+	}
+	manifest.Entries = append([]history.Entry(nil), manifest.Entries[drop:]...)
+	manifest.HeadIndex -= drop
+}
+
+func (r *Repository) boundRestoreManifest(manifest *history.Manifest, targetHead, checkpointHead, limit int) (int, int) {
 	manifest.UndoLimit = limit
 	maxEntries := limit + 1
 	if maxEntries < 2 && checkpointHead >= 0 {
 		maxEntries = 2
 	}
-	if len(manifest.Entries) <= maxEntries {
-		return targetHead, checkpointHead
-	}
-	keep := make([]bool, len(manifest.Entries))
-	keep[targetHead] = true
-	remaining := maxEntries - 1
-	if checkpointHead >= 0 {
-		keep[checkpointHead] = true
-		remaining--
-	}
-	for i := len(manifest.Entries) - 1; i >= 0 && remaining > 0; i-- {
-		if !keep[i] {
-			keep[i] = true
+	if len(manifest.Entries) > maxEntries {
+		keep := make([]bool, len(manifest.Entries))
+		keep[targetHead] = true
+		remaining := maxEntries - 1
+		if checkpointHead >= 0 {
+			keep[checkpointHead] = true
 			remaining--
 		}
+		for i := len(manifest.Entries) - 1; i >= 0 && remaining > 0; i-- {
+			if !keep[i] {
+				keep[i] = true
+				remaining--
+			}
+		}
+		entries := make([]history.Entry, 0, maxEntries)
+		newTarget, newCheckpoint := -1, -1
+		for i, entry := range manifest.Entries {
+			if !keep[i] {
+				continue
+			}
+			if i == targetHead {
+				newTarget = len(entries)
+			}
+			if i == checkpointHead {
+				newCheckpoint = len(entries)
+			}
+			entries = append(entries, entry)
+		}
+		manifest.Entries = entries
+		targetHead, checkpointHead = newTarget, newCheckpoint
 	}
-	entries := make([]history.Entry, 0, maxEntries)
-	newTarget, newCheckpoint := -1, -1
-	for i, entry := range manifest.Entries {
-		if !keep[i] {
-			continue
-		}
-		if i == targetHead {
-			newTarget = len(entries)
-		}
-		if i == checkpointHead {
-			newCheckpoint = len(entries)
-		}
-		entries = append(entries, entry)
+	r.trimHistoryBytes(manifest)
+	if checkpointHead >= len(manifest.Entries) {
+		checkpointHead = len(manifest.Entries) - 1
 	}
-	manifest.Entries = entries
-	return newTarget, newCheckpoint
+	return targetHead, checkpointHead
 }
 
 func queryHistory[T any](r *Repository, ctx context.Context, path string, query func(history.Manifest) (T, error)) (result T, resultErr error) {
@@ -572,7 +605,7 @@ func (r *Repository) moveHistoryHead(ctx context.Context, path string, delta int
 		}
 		currentDescription := manifest.Entries[manifest.HeadIndex].Description
 		targetEntry := manifest.Entries[targetHead]
-		target, err := r.reconstructHistorySnapshot(ctx, targetEntry.Snapshot)
+		target, err := r.reconstructHistorySnapshot(targetEntry.Snapshot)
 		if err != nil {
 			return err
 		}
@@ -654,13 +687,13 @@ func (r *Repository) Restore(ctx context.Context, path, stepID string) (string, 
 				manifest.Entries = append(manifest.Entries, targetEntry)
 				targetHead = len(manifest.Entries) - 1
 			}
-			targetHead, checkpointHead = boundRestoreManifest(&manifest, targetHead, checkpointHead, r.historyLimit)
+			targetHead, checkpointHead = r.boundRestoreManifest(&manifest, targetHead, checkpointHead, r.historyLimit)
 			manifest.HeadIndex = checkpointHead
 			if err := r.writeHistoryManifest(ctx, dir, manifest); err != nil {
 				return err
 			}
 		} else {
-			targetHead, _ = boundRestoreManifest(&manifest, targetHead, -1, r.historyLimit)
+			targetHead, _ = r.boundRestoreManifest(&manifest, targetHead, -1, r.historyLimit)
 		}
 		targetEntry = manifest.Entries[targetHead]
 		if targetEntry.Snapshot.FileDigest == historyDigest(current) {
@@ -674,7 +707,7 @@ func (r *Repository) Restore(ctx context.Context, path, stepID string) (string, 
 			description = targetEntry.Description
 			return nil
 		}
-		content, err := r.reconstructHistorySnapshot(ctx, targetEntry.Snapshot)
+		content, err := r.reconstructHistorySnapshot(targetEntry.Snapshot)
 		if err != nil {
 			return err
 		}
@@ -697,13 +730,13 @@ func (r *Repository) Restore(ctx context.Context, path, stepID string) (string, 
 	return description, err
 }
 
-func (r *Repository) reconstructHistorySnapshot(ctx context.Context, snapshot history.Snapshot) ([]byte, error) {
+func (r *Repository) reconstructHistorySnapshot(snapshot history.Snapshot) ([]byte, error) {
 	var data []byte
 	var err error
 	if snapshot.RawBlobHash != "" {
 		data, err = r.readHistoryBlob(snapshot.RawBlobHash)
 	} else {
-		data, err = r.reconstructChunkedHistorySnapshot(ctx, snapshot)
+		data, err = r.reconstructChunkedHistorySnapshot(snapshot)
 	}
 	if err != nil {
 		return nil, err
@@ -714,7 +747,7 @@ func (r *Repository) reconstructHistorySnapshot(ctx context.Context, snapshot hi
 	return data, nil
 }
 
-func (r *Repository) reconstructChunkedHistorySnapshot(ctx context.Context, snapshot history.Snapshot) ([]byte, error) {
+func (r *Repository) reconstructChunkedHistorySnapshot(snapshot history.Snapshot) ([]byte, error) {
 	metaBytes, err := r.readHistoryBlob(snapshot.MetadataBlobHash)
 	if err != nil {
 		return nil, err

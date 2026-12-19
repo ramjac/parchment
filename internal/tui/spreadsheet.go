@@ -98,36 +98,41 @@ type spreadsheetAsync struct {
 // spreadsheetModel is a single-workbook grid editor. It owns only UI state;
 // it reads and edits the workbook file through the spreadsheet service.
 type spreadsheetModel struct {
-	service          *spreadsheet.Service
-	theme            Theme
-	path             string
-	embedded         bool
-	book             spreadsheet.Spreadsheet
-	baseline         spreadsheet.Spreadsheet
-	loaded           bool
-	editing          bool
-	input            textinput.Model
-	pdfInput         textinput.Model
-	pdfStore         PDFExportStore
-	lastPDFPath      string
-	pdfPrompt        promptKind
-	pdfOverwritePath string
-	pdfPending       bool
-	clipboard        *spreadsheet.CellClipboard
-	clipboardRead    func() (string, error)
-	clipboardWrite   func(string) error
-	selecting        bool
-	selectionRow     int
-	selectionColumn  int
-	charts           spreadsheetChartUI
-	gridChartSeq     uint64
-	gridChartDirty   bool
-	gridCharts       map[[2]int][]string
-	gridChartInfo    map[[2]int]string
+	service  *spreadsheet.Service
+	theme    Theme
+	path     string
+	embedded bool
+	book     spreadsheet.Spreadsheet
+	baseline spreadsheet.Spreadsheet
+	// bookEqualsBaseline reports whether the buffer still matches the state
+	// recorded by the last setBook (load, save, history, or recovery).
+	bookEqualsBaseline bool
+	loaded             bool
+	editing            bool
+	input              textinput.Model
+	pdfInput           textinput.Model
+	pdfStore           PDFExportStore
+	lastPDFPath        string
+	pdfPrompt          promptKind
+	pdfOverwritePath   string
+	pdfPending         bool
+	clipboard          *spreadsheet.CellClipboard
+	clipboardRead      func() (string, error)
+	clipboardWrite     func(string) error
+	selecting          bool
+	selectionRow       int
+	selectionColumn    int
+	charts             spreadsheetChartUI
+	gridChartSeq       uint64
+	gridChartDirty     bool
+	gridCharts         map[[2]int][]string
+	gridChartInfo      map[[2]int]string
 
-	undoLimit    int
-	bufferUndo   []spreadsheet.Spreadsheet
-	bufferRedo   []spreadsheet.Spreadsheet
+	undoLimit int
+	// workbookBufferEntry keeps the buffer state together with its saved flag
+	// so undo and redo can restore it.
+	bufferUndo   []workbookBufferEntry
+	bufferRedo   []workbookBufferEntry
 	closeWarning bool
 
 	recoveryStore          recovery.Store
@@ -183,6 +188,7 @@ func newEmbeddedSpreadsheetModel(book spreadsheet.Workbook, activeSheet int, the
 	}
 	m.baseline = cloneSpreadsheetState(m.book)
 	m.loaded = true
+	m.bookEqualsBaseline = true
 	if len(m.book.Sheets) > 0 {
 		m.sheet = min(max(activeSheet, 0), len(m.book.Sheets)-1)
 	}
@@ -1067,6 +1073,7 @@ func (m *spreadsheetModel) setBook(book spreadsheet.Spreadsheet) {
 		name = m.book.Sheets[m.sheet].Name
 	}
 	m.book, m.baseline, m.loaded = cloneSpreadsheetState(book), cloneSpreadsheetState(book), true
+	m.bookEqualsBaseline = true
 	m.selecting = false
 	m.clearSearch()
 	m.bufferUndo, m.bufferRedo = nil, nil
@@ -1084,13 +1091,7 @@ func (m *spreadsheetModel) dirty() bool {
 	if !m.loaded {
 		return false
 	}
-	if m.embedded {
-		if !m.book.Workbook().Equal(m.baseline.Workbook()) {
-			return true
-		}
-		return m.editing && m.input.Value() != cellDraft(m.cell(m.row, m.column))
-	}
-	if !spreadsheet.Equal(m.book, m.baseline) {
+	if !m.bookEqualsBaseline {
 		return true
 	}
 	return m.editing && m.input.Value() != cellDraft(m.cell(m.row, m.column))
@@ -1118,9 +1119,10 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 		m.errMessage = ""
 		return true
 	}
-	m.bufferUndo = appendBoundedWorkbook(m.bufferUndo, m.book, m.undoLimit)
+	m.bufferUndo = appendBoundedWorkbook(m.bufferUndo, m.book, m.bookEqualsBaseline, m.undoLimit)
 	m.bufferRedo = nil
 	m.book = next
+	m.bookEqualsBaseline = spreadsheet.Equal(next, m.baseline)
 	m.clearSearch()
 	m.sheet = min(m.sheet, len(m.book.Sheets)-1)
 	if index, err := spreadsheet.SheetIndex(m.book, selectedSheet); err == nil {
@@ -1133,18 +1135,25 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 	return true
 }
 
-func appendBoundedWorkbook(stack []spreadsheet.Spreadsheet, book spreadsheet.Spreadsheet, limit int) []spreadsheet.Spreadsheet {
-	stack = append(stack, cloneSpreadsheetState(book))
+func appendBoundedWorkbook(stack []workbookBufferEntry, book spreadsheet.Spreadsheet, saved bool, limit int) []workbookBufferEntry {
+	stack = append(stack, workbookBufferEntry{book: cloneSpreadsheetState(book), saved: saved})
 	if len(stack) > limit {
-		stack = append([]spreadsheet.Spreadsheet(nil), stack[len(stack)-limit:]...)
+		stack = append([]workbookBufferEntry(nil), stack[len(stack)-limit:]...)
 	}
 	return stack
 }
 
+type workbookBufferEntry struct {
+	book  spreadsheet.Spreadsheet
+	saved bool
+}
+
 func (m *spreadsheetModel) undo() tea.Cmd {
 	if len(m.bufferUndo) > 0 {
-		m.bufferRedo = appendBoundedWorkbook(m.bufferRedo, m.book, m.undoLimit)
-		m.book = m.bufferUndo[len(m.bufferUndo)-1]
+		m.bufferRedo = appendBoundedWorkbook(m.bufferRedo, m.book, m.bookEqualsBaseline, m.undoLimit)
+		entry := m.bufferUndo[len(m.bufferUndo)-1]
+		m.book = entry.book
+		m.bookEqualsBaseline = entry.saved
 		m.clearSearch()
 		m.bufferUndo = m.bufferUndo[:len(m.bufferUndo)-1]
 		m.status, m.errMessage = "Undid spreadsheet edit", ""
@@ -1165,8 +1174,10 @@ func (m *spreadsheetModel) undo() tea.Cmd {
 
 func (m *spreadsheetModel) redo() tea.Cmd {
 	if len(m.bufferRedo) > 0 {
-		m.bufferUndo = appendBoundedWorkbook(m.bufferUndo, m.book, m.undoLimit)
-		m.book = m.bufferRedo[len(m.bufferRedo)-1]
+		m.bufferUndo = appendBoundedWorkbook(m.bufferUndo, m.book, m.bookEqualsBaseline, m.undoLimit)
+		entry := m.bufferRedo[len(m.bufferRedo)-1]
+		m.book = entry.book
+		m.bookEqualsBaseline = entry.saved
 		m.clearSearch()
 		m.bufferRedo = m.bufferRedo[:len(m.bufferRedo)-1]
 		m.status, m.errMessage = "Redid spreadsheet edit", ""
