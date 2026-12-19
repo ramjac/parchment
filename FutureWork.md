@@ -7,81 +7,77 @@ phases and merged PR checklists are intentionally omitted. See the
 
 ## 1.0 readiness: per-frame editor costs, history growth, and cleanup
 
-> **Status: Partially complete.** Dirty state now comes from change markers
-> rather than per-frame whole-artifact rebuilds and comparisons: the shared
-> editor carries a saved-state flag in its undo/redo snapshots and exposes it
-> through `ContentEqualsSaved` (`internal/tui/editor/editor.go`); notes,
-> documents, and presentations read it, documents additionally track layout,
-> image, and workbook change flags, and the spreadsheet and presentation
-> editors track workbook change flags set by edits, undo, and redo and cleared
-> by save, reload, and restore. The unsaved indicator, quit confirmation,
-> autosave gating, and close behavior all agree, including when an edit is
-> undone back to the saved state. The review that found these per-frame dirty
-> checks also found that persistent history stores one full-file snapshot per
-> recorded change, up to the undo limit per artifact
-> (`internal/filerepo/history.go:prepareHistoryUnlocked`), plus a small set of
-> dead-code, duplication, and lint items, all listed below. Full-buffer editor
-> undo snapshots and the related per-keystroke costs are tracked under
-> [Raising text editor size limits](#raising-text-editor-size-limits)
-> and are not repeated here.
+> **Status: Nearly complete.** Dirty state now comes from an incremental
+> content fingerprint rather than per-frame whole-artifact rebuilds and
+> comparisons: the shared editor keeps a persistent treap of its lines and
+> compares the current fingerprint against the saved baseline
+> (`ContentEqualsSaved`, `internal/tui/editor/editor.go`); notes, documents,
+> and presentations read it, documents additionally track layout, image, and
+> workbook change flags, and the spreadsheet and presentation editors track
+> workbook change flags set by edits, undo, and redo and cleared by save,
+> reload, and restore. The unsaved indicator, quit confirmation, autosave
+> gating, and close behavior all agree, including when an edit is undone back
+> to the saved state. Persistent history now enforces both the undo-limit
+> entry count and a fixed byte budget that drops the oldest snapshots. Full-
+> buffer editor undo snapshots and the related per-keystroke costs are tracked
+> under [Raising text editor size limits](#raising-text-editor-size-limits)
+> and are not repeated here. What remains is the optional evaluation of
+> splitting the largest TUI files.
 
 Resolve the per-frame whole-artifact costs, bound history disk growth, and
 clear the review's cleanup list before 1.0.0. Per-frame work must scale with
 the change or the visible area, not with the artifact.
 
 - **Dirty state from change markers, not per-frame comparisons (completed):**
-  Replace the full rebuild-and-compare in view paths with a revision check.
-  The shared editor already maintains `contentRevision`
-  (`internal/tui/editor/editor.go`); the document and note editors can compare
-  it against the revision of the last saved or loaded state instead of
-  rebuilding text each frame. The spreadsheet and presentation editors should
-  keep a dirty flag set by edits, undo, and redo, and cleared by save, reload,
-  and restore. Verify the "unsaved" indicator, quit confirmation, autosave
-  gating, and close behavior all still agree, including when an edit is undone
-  back to the saved state. *Done: the shared editor carries a saved-state flag
-  in its undo/redo snapshots and exposes `ContentEqualsSaved`; notes,
-  documents, and presentations read it, with additional layout/image/workbook
-  change flags on the document side and workbook flags on the spreadsheet and
-  presentation side. Undoing back to the saved state reports clean, and all
-  consumers agree. See the section status note above.*
-- **Bound persistent history disk growth:** `prepareHistoryUnlocked` retains
-  up to the undo limit of full-file blobs per artifact (about 1.6 GiB on disk
-  for a 16 MiB document at the default limit of 100). Evaluate
-  digest-deduplicated or delta snapshots, a byte-based retention bound
-  alongside the entry count, or a clear user warning, while preserving crash
-  recovery, external-edit detection, and exact snapshot reconstruction
-  checks.
-- **Remove dead code and duplication:** Delete `decodeArtifactBlocks`
+  The shared editor maintains an incrementally updated content fingerprint
+  (`internal/tui/editor/content_hash.go`) and exposes `ContentEqualsSaved`;
+  notes, documents, and presentations read it, with additional
+  layout/image/workbook change flags on the document side and workbook flags
+  on the spreadsheet and presentation side. Undoing back to the saved state
+  reports clean, and all consumers agree. See the section status note above.
+- **Bound persistent history disk growth (completed):** Snapshots are already
+  content-addressed so a small edit rewrites only the body blob, and
+  `prepareHistoryUnlocked` (`internal/filerepo/history.go`) now trims retained
+  entries by the undo-limit count and by a fixed 256 MiB budget on the summed
+  snapshot sizes, dropping the oldest entries first while preserving crash
+  recovery, external-edit detection, and exact snapshot reconstruction. The
+  budget is an upper bound because snapshots share chunks; delta snapshots or
+  digest-deduplicated blobs beyond the current chunk scheme remain optional.
+- **Remove dead code and duplication (completed):** `decodeArtifactBlocks`
   (`internal/filerepo/filerepo.go`), the unused `envelopeFormatField`
-  constant (`internal/artifactfile/file.go`), and the unused `ctx` parameter
-  in `reconstructChunkedHistorySnapshot` (`internal/filerepo/history.go`).
-  Factor the body-boundary scan that `Decode` and `DecodeBlocks` duplicate,
-  and that SA4004 flags, into one helper. Define the kind-to-ID-prefix map
-  once in `internal/artifact` instead of duplicating it in
-  `internal/filerepo` and `internal/artifactfile`.
-- **Fix the remaining lints and style items:** The `min`/`max`,
-  `slices.Backward`, and `strings.CutPrefix` modernization diagnostics; a
-  `strings.Builder` for the concatenation loop at
-  `internal/tui/documents.go:946` and the `writestring` concatenations at
-  `:1089` and `:1117`; moving `FormatVersion` out of the `Kind` constant
-  block in `internal/artifact/artifact.go`; and avoiding the full-body
-  `strings.Split` in `documentsScreen.currentLineEmpty`
-  (`internal/tui/documents_editor.go`).
+  constant (`internal/artifactfile/file.go`), and the unused `ctx` parameters
+  in `reconstructChunkedHistorySnapshot` and `reconstructHistorySnapshot`
+  (`internal/filerepo/history.go`) are gone. `Decode` and `DecodeBlocks` share
+  one body-boundary helper (`skipToBodyBoundary`), and the kind-to-ID-prefix
+  map is defined once as `artifact.IDPrefix`.
+- **Fix the remaining lints and style items (completed):** The
+  `min`/`max` and `strings.CutPrefix` diagnostics flagged by gopls are fixed,
+  `setChangeReviewContent` (`internal/tui/documents.go`) uses a
+  `strings.Builder`, `FormatVersion` is its own constant
+  (`internal/artifact/artifact.go`), and `documentsScreen.currentLineEmpty`
+  (`internal/tui/documents_editor.go`) reads one line instead of splitting the
+  full body. Optional diagnostics not on the review list (remaining
+  `slices.Backward` hints on non-obvious loops, `b.Loop()` in benchmarks, and
+  `fmt.Fprintf` for a few `WriteString(fmt.Sprintf(...))` sites in
+  `internal/docinterop/docx_import.go`) were examined and deliberately left.
 - **Record the filerepo/domain dependency direction in the Technical
-  Guide:** `internal/filerepo` intentionally imports the domain services
+  Guide (completed):** `docs/Technical_Guide.md` now documents that
+  `internal/filerepo` intentionally imports the domain services
   `note`, `document`, `spreadsheet`, and `presentation` because each domain
-  package defines its own repository interface; documenting this prevents a
-  future refactor from treating the direction as an accident and inverting it
-  into a real import cycle.
+  package defines its own repository interface, and that inverting the
+  direction would create a real import cycle.
 - **Evaluate splitting the largest TUI files:** `internal/tui` is the
   largest package by a wide margin (about 31.5K lines including tests); the
   reader files (`documents_reader.go`, `documents_images.go`,
   `reader_window.go`) and the spreadsheet files (`spreadsheet*.go`) are the
   natural subpackage candidates if it keeps growing, without introducing a
   universal component interface.
-- **Close the remaining test gaps:** `internal/recovery` (interface-only) and
-  `cmd/parchment` (trivial main) have no tests; add a small test for each or
-  document the exception, and keep the suite race-clean.
+- **Close the remaining test gaps (exceptions documented):** `internal/recovery`
+  is interface-only (one struct and one interface, no behavior to test
+  directly); its implementation in `internal/filerepo/recovery.go` is covered
+  by the filerepo and TUI recovery tests. `cmd/parchment` is a trivial
+  `main` that delegates to `internal/cli`, which has extensive tests. No test
+  changes were made for either; the exceptions are recorded here instead.
 
 ## Cross-platform support and 1.0 releases
 

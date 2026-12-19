@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,7 +22,6 @@ const metadataBlock = "parchment-meta"
 const bodyBoundary = "<!-- parchment-body -->"
 const trailingBlocksBoundary = "<!-- parchment-blocks -->"
 const envelopeFormat = "parchment-single-file-v2"
-const envelopeFormatField = "parchment_format"
 
 const MaxFileSize = 16 << 20
 
@@ -114,44 +114,20 @@ func Decode(data []byte) (File, error) {
 		return File{}, fmt.Errorf("artifact file is larger than %d MiB", MaxFileSize>>20)
 	}
 	source := string(data)
-	item, offset, err := readMetadata(source)
+	item, bodyStart, err := readMetadata(source)
 	if err != nil {
 		return File{}, err
 	}
-	file := File{Artifact: item, Blocks: make(map[string]json.RawMessage)}
-	foundBodyBoundary := false
-	for offset < len(source) {
-		probe := offset
-		for {
-			line, end := nextLine(source, probe)
-			if !isBlankLine(line) {
-				break
-			}
-			probe = end
-			if probe == len(source) {
-				break
-			}
-		}
-		if probe == len(source) {
-			break
-		}
-		line, end := nextLine(source, probe)
-		if strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r") == bodyBoundary {
-			offset = end
-			foundBodyBoundary = true
-			break
-		}
-		return File{}, errors.New("unexpected content before artifact body separator")
-	}
-	if !foundBodyBoundary {
-		return File{}, errors.New("artifact body separator is missing")
+	offset, err := skipToBodyBoundary(source, bodyStart)
+	if err != nil {
+		return File{}, err
 	}
 	body, blocks, err := readTrailingBlocks(source, offset)
 	if err != nil {
 		return File{}, err
 	}
+	file := File{Artifact: item, Blocks: blocks}
 	file.Body = strings.Clone(body)
-	file.Blocks = blocks
 	file.Artifact.ID = transientID(file.Artifact.Kind, data)
 	file.Artifact.Title = titleFromBody(file.Body)
 	return file, nil
@@ -168,38 +144,35 @@ func DecodeBlocks(data []byte) (artifact.Artifact, map[string]json.RawMessage, e
 	if err != nil {
 		return artifact.Artifact{}, nil, err
 	}
-	foundBodyBoundary := false
-	for offset < len(source) {
-		probe := offset
-		for {
-			line, end := nextLine(source, probe)
-			if !isBlankLine(line) {
-				break
-			}
-			probe = end
-			if probe == len(source) {
-				break
-			}
-		}
-		if probe == len(source) {
-			break
-		}
-		line, end := nextLine(source, probe)
-		if strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r") == bodyBoundary {
-			offset = end
-			foundBodyBoundary = true
-			break
-		}
-		return artifact.Artifact{}, nil, errors.New("unexpected content before artifact body separator")
-	}
-	if !foundBodyBoundary {
-		return artifact.Artifact{}, nil, errors.New("artifact body separator is missing")
+	offset, err = skipToBodyBoundary(source, offset)
+	if err != nil {
+		return artifact.Artifact{}, nil, err
 	}
 	_, blocks, err := readTrailingBlocks(source, offset)
 	if err != nil {
 		return artifact.Artifact{}, nil, err
 	}
 	return item, blocks, nil
+}
+
+// skipToBodyBoundary advances past blank lines to the body separator and
+// returns the offset just after it.
+func skipToBodyBoundary(source string, offset int) (int, error) {
+	for {
+		line, end := nextLine(source, offset)
+		if isBlankLine(line) {
+			if end == len(source) {
+				break
+			}
+			offset = end
+			continue
+		}
+		if strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r") == bodyBoundary {
+			return end, nil
+		}
+		return 0, errors.New("unexpected content before artifact body separator")
+	}
+	return 0, errors.New("artifact body separator is missing")
 }
 
 func readTrailingBlocks(source string, bodyStart int) (string, map[string]json.RawMessage, error) {
@@ -488,12 +461,14 @@ func decodeMetadata(metadataBytes []byte) (artifact.Artifact, error) {
 }
 
 func transientID(kind artifact.Kind, data []byte) string {
-	prefixes := map[artifact.Kind]byte{
-		artifact.NoteKind: 'n', artifact.DocumentKind: 'd', artifact.SpreadsheetKind: 's',
-		artifact.PresentationKind: 'p',
-	}
 	digest := sha256.Sum256(data)
-	return string(prefixes[kind]) + new(big.Int).SetBytes(digest[:16]).Text(36)
+	return pathIDFromDigest(kind, digest)
+}
+
+// pathIDFromDigest derives a deterministic content-addressed ID from a digest.
+func pathIDFromDigest(kind artifact.Kind, digest [32]byte) string {
+	prefix, _ := artifact.IDPrefix(kind)
+	return string(prefix) + new(big.Int).SetBytes(digest[:16]).Text(36)
 }
 
 func titleFromBody(body string) string {
@@ -512,8 +487,8 @@ func titleFromBody(body string) string {
 		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "# ") {
-			line = strings.TrimSpace(strings.TrimPrefix(line, "# "))
+		if text, ok := strings.CutPrefix(line, "# "); ok {
+			return strings.TrimSpace(text)
 		}
 		return line
 	}
@@ -639,7 +614,7 @@ func updateListContainers(lists []listContainer, line string, blockquotes int) [
 		}
 		return append(lists, listContainer{blockquotes: blockquotes, indent: indent})
 	}
-	for i := len(lists) - 1; i >= 0; i-- {
+	for i := range slices.Backward(lists) {
 		container := lists[i]
 		if container.blockquotes != blockquotes || leadingSpaces(line) < container.indent {
 			continue
@@ -661,7 +636,7 @@ func updateListContainers(lists []listContainer, line string, blockquotes int) [
 }
 
 func parseListContinuationFence(lists []listContainer, line string) (opening, fenceContainers, bool) {
-	for i := len(lists) - 1; i >= 0; i-- {
+	for i := range slices.Backward(lists) {
 		if block, fc, ok := matchContainerFence(lists[i], line); ok {
 			return block, fc, true
 		}

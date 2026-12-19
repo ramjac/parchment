@@ -947,15 +947,22 @@ func (s *documentsScreen) setChangeReviewContent() {
 	}
 	content := fmt.Sprintf("%s  ·  pending  ·  byte %d\n\n%s",
 		change.ID, change.Offset, sanitizeTerminalText(document.TrackingSummary(change)))
-	if change.Group != "" {
-		content += "\n\nLinked image move (reviewed together):"
-		for _, linked := range s.changes {
-			if linked.ID != change.ID && linked.Group == change.Group {
-				content += "\n\n" + sanitizeTerminalText(document.TrackingSummary(linked))
-			}
+	if change.Group == "" {
+		s.changeReview.SetContent(wrapReviewText(content, max(s.changeReview.Width(), 1)))
+		s.changeReview.GotoTop()
+		return
+	}
+	var builder strings.Builder
+	builder.Grow(len(content) + 64)
+	builder.WriteString(content)
+	builder.WriteString("\n\nLinked image move (reviewed together):")
+	for _, linked := range s.changes {
+		if linked.ID != change.ID && linked.Group == change.Group {
+			builder.WriteString("\n\n")
+			builder.WriteString(sanitizeTerminalText(document.TrackingSummary(linked)))
 		}
 	}
-	s.changeReview.SetContent(wrapReviewText(content, max(s.changeReview.Width(), 1)))
+	s.changeReview.SetContent(wrapReviewText(builder.String(), max(s.changeReview.Width(), 1)))
 	s.changeReview.GotoTop()
 }
 

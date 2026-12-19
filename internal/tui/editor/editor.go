@@ -540,6 +540,14 @@ func (m Model) LineCount() int {
 	return len(m.Lines)
 }
 
+// LineText returns the text of one buffer line without rebuilding the buffer.
+func (m Model) LineText(idx int) string {
+	if idx < 0 || idx >= len(m.Lines) {
+		return ""
+	}
+	return string(m.Lines[idx])
+}
+
 // ContentRevision reports the version of the editor's text content.
 func (m Model) ContentRevision() uint64 {
 	return m.contentRevision
@@ -1045,10 +1053,7 @@ func (m *Model) handleMouse(msg mouseEvent) {
 		return
 	}
 	if msg.Button == mouseWheelDown {
-		maxTop := len(m.Lines) - m.Height
-		if maxTop < 0 {
-			maxTop = 0
-		}
+		maxTop := max(len(m.Lines)-m.Height, 0)
 		if m.TopLine < maxTop {
 			m.TopLine += 3
 			if m.TopLine > maxTop {
@@ -1207,11 +1212,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 			m.Cursor.Line = 0
 		}
 		lineLen := len(m.Lines[m.Cursor.Line])
-		if m.StickyCol > lineLen {
-			m.Cursor.Col = lineLen
-		} else {
-			m.Cursor.Col = m.StickyCol
-		}
+		m.Cursor.Col = min(lineLen, m.StickyCol)
 		if !shift {
 			m.Selection = Selection{Anchor: m.Cursor, Active: false}
 		}

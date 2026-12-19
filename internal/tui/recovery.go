@@ -174,6 +174,10 @@ func (m *Model) recoverDraft() tea.Cmd {
 			return nil
 		}
 		m.bodyInput.SetValue(data.Body)
+		// Measure the dirty flag against the draft's saved baseline body:
+		// the draft is dirty when its content diverges from the file it
+		// started from.
+		m.bodyInput.SetSavedBaseline(notetext.Document{Text: data.SnapshotBody})
 		m.draftStored = true
 		m.stage = stageNote
 		m.status = "Recovered unsaved note draft"

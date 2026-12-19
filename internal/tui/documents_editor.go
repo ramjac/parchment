@@ -1194,9 +1194,7 @@ func (s *documentsScreen) insertBlock(text string) {
 }
 
 func (s *documentsScreen) currentLineEmpty() bool {
-	lines := strings.Split(s.body.Value(), "\n")
-	row := s.body.Cursor.Line
-	return row < len(lines) && strings.TrimSpace(lines[row]) == ""
+	return strings.TrimSpace(s.body.LineText(s.body.Cursor.Line)) == ""
 }
 
 func (s *documentsScreen) editorView(header string) string {
@@ -1329,13 +1327,10 @@ func (s *documentsScreen) changeEditorOutlineSelection(step int) {
 		current = 0
 	}
 	next := current + step
-	if next < 0 {
-		next = 0
-	}
 	if next >= len(outline) {
 		next = len(outline) - 1
 	}
-	s.gotoEditorSection(next)
+	s.gotoEditorSection(max(next, 0))
 }
 
 func (s *documentsScreen) gotoEditorSection(index int) {

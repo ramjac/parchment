@@ -39,13 +39,23 @@ type Options struct {
 	UndoLimit   int
 }
 
+// historyByteBudget bounds the summed snapshot ByteSize retained for one
+// artifact. Entry-count trimming alone cannot cap disk use because snapshots
+// are near-full-file states; with content-addressed chunk dedup this is an
+// upper bound rather than an exact usage figure.
+const historyByteBudget int64 = 256 << 20
+
 // Repository reads and writes artifact files by path.
 type Repository struct {
 	stateDir     string
 	backupDir    string
 	historyLimit int
-	warnings     []error
-	mu           sync.Mutex
+	// historyByteBudget caps the sum of snapshot ByteSize across one artifact's
+	// retained history entries. It is not configurable: entries may share
+	// content-addressed chunks, so ByteSize is an upper bound on disk cost.
+	historyByteBudget int64
+	warnings          []error
+	mu                sync.Mutex
 }
 
 // New returns a repository that keeps its write lock and recovery drafts in
@@ -62,7 +72,7 @@ func New(stateDir string, opts Options) (*Repository, error) {
 	if historyLimit < 1 {
 		historyLimit = 100
 	}
-	repo := &Repository{stateDir: abs, historyLimit: historyLimit}
+	repo := &Repository{stateDir: abs, historyLimit: historyLimit, historyByteBudget: historyByteBudget}
 	if opts.LocalBackup != "" {
 		backupAbs, err := filepath.Abs(opts.LocalBackup)
 		if err != nil {
@@ -156,18 +166,6 @@ func decodeArtifact(path string, content []byte) (artifactfile.File, error) {
 	return file, nil
 }
 
-// decodeArtifactBlocks decodes metadata and blocks of content already checked by checkKind.
-func decodeArtifactBlocks(path string, content []byte) (artifact.Artifact, map[string]json.RawMessage, error) {
-	item, blocks, err := artifactfile.DecodeBlocks(content)
-	if err != nil {
-		return artifact.Artifact{}, nil, fmt.Errorf("decode blocks %s: %w", path, err)
-	}
-	item.CreatedAt = item.CreatedAt.UTC()
-	item.ModifiedAt = item.ModifiedAt.UTC()
-	setRuntimeIdentity(&item, path)
-	return item, blocks, nil
-}
-
 // setRuntimeIdentity derives the artifact's runtime ID and title from its
 // path. Neither is persisted; the file name is how users identify a file.
 func setRuntimeIdentity(item *artifact.Artifact, path string) {
@@ -178,10 +176,7 @@ func setRuntimeIdentity(item *artifact.Artifact, path string) {
 
 // pathID returns a stable, valid artifact ID for a path.
 func pathID(kind artifact.Kind, path string) string {
-	prefix := map[artifact.Kind]byte{
-		artifact.NoteKind: 'n', artifact.DocumentKind: 'd', artifact.SpreadsheetKind: 's',
-		artifact.PresentationKind: 'p', artifact.ImageKind: 'i',
-	}[kind]
+	prefix, _ := artifact.IDPrefix(kind)
 	digest := sha256.Sum256([]byte(path))
 	return string(prefix) + new(big.Int).SetBytes(digest[:16]).Text(36)
 }
