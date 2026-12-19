@@ -307,7 +307,13 @@ func TestSpreadsheetChartFormPreviewDoesNotSuspendAutosave(t *testing.T) {
 	m, _, repository, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "3"}}})
 	m.recoveryStore = repository
 	m.autosaveScheduler = func(uint64) tea.Cmd { return nil }
-	m.book.Sheets[0].Rows[0][0].Value = "4"
+	if !m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+		return spreadsheet.SetCellInBook(book, spreadsheet.SetCellOptions{
+			Sheet: "Sheet1", Row: 1, Column: 1, Cell: spreadsheet.Cell{Value: "4"},
+		})
+	}) {
+		t.Fatalf("edit failed: %s", m.errMessage)
+	}
 	m.syncAutosave()
 	session := m.autosaveSession
 	m.column = 1

@@ -1142,10 +1142,7 @@ func (m *Model) resizeEditors() {
 }
 
 func (m Model) dirty() bool {
-	if m.stage == stageNote && m.textSnapshot != nil {
-		return !m.bodyInput.Document().Equal(m.textSnapshot.Document)
-	}
-	return m.stage == stageNote && m.bodyInput.Value() != m.originalBody
+	return m.stage == stageNote && !m.bodyInput.ContentEqualsSaved()
 }
 
 func sanitizeTerminalLine(value string) string {

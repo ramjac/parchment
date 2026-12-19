@@ -216,6 +216,12 @@ Services in `internal/note`, `internal/document`, `internal/spreadsheet`, and
 `internal/artifact` defines common metadata. The CLI and TUI orchestrate these
 layers rather than duplicating domain rules.
 
+The dependency direction between those layers is intentional: each domain
+package defines its own repository interface, and `internal/filerepo` imports
+the domain packages to satisfy them. Inverting that direction would move
+repository interfaces into the domain packages and create a real import cycle
+because the services also need envelope and encoding helpers.
+
 Writes use a temporary file in the artifact's directory, sync it, then rename
 it into place. Existing permissions are preserved, new artifact files are
 owner-only, and symbolic links are preserved by updating their targets.
@@ -228,6 +234,11 @@ Recovery drafts protect unsaved editor work and are keyed to the artifact
 path. Persistent undo/redo records successful saved service operations in
 application state. These mechanisms do not change which file is canonical:
 the ordinary artifact at its user-selected path remains authoritative.
+History retention is bounded twice: by the configured entry limit
+(`undo_limit`) and by a fixed 256 MiB budget on the summed snapshot sizes per
+artifact, which drops the oldest entries first. Because snapshots share
+content-addressed chunks, that budget is an upper bound on recorded bytes
+rather than exact disk usage.
 
 ### Plain-note text sessions
 

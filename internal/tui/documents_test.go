@@ -78,11 +78,17 @@ func TestDocumentEditModeSeamlessUndoRedo(t *testing.T) {
 	if s.body.Value() != "" {
 		t.Fatalf("after undo: body = %q, want empty", s.body.Value())
 	}
+	if s.dirty() {
+		t.Fatal("undo back to the loaded state should report the document clean")
+	}
 
 	// Press Ctrl+R with unsaved edits - should redo seamlessly
 	h.key("ctrl+r")
 	if s.body.Value() != "IntroText" {
 		t.Fatalf("after redo: body = %q, want IntroText", s.body.Value())
+	}
+	if !s.dirty() {
+		t.Fatal("redo back to the edited state should report the document dirty")
 	}
 }
 
@@ -1140,7 +1146,12 @@ func TestSmallTerminalQDoesNotQuitDirtyDocument(t *testing.T) {
 	if h.quit {
 		t.Fatal("q quit the editor with unsaved changes")
 	}
-	h.m.documents.body.SetValue("")
+	h.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	h.key("ctrl+z")
+	if h.m.documents.dirty() {
+		t.Fatal("undo back to the loaded state should report the document clean")
+	}
+	h.send(tea.WindowSizeMsg{Width: 30, Height: 8})
 	h.key("q")
 	if !h.quit {
 		t.Fatal("q did not quit a clean editor")
@@ -1316,12 +1327,12 @@ func TestDocumentAutosaveIsOfferedOnReopen(t *testing.T) {
 func TestRevertingDocumentEditsRemovesAutosavedDraft(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{Body: "Original"})
 	s := h.m.documents
-	s.body.SetValue("Unsaved")
+	s.body.InsertString("Unsaved")
 	h.run(s.saveDocumentRecovery(s.autosaveSession))
 	if !h.hasDraft() {
 		t.Fatal("autosave wrote no draft")
 	}
-	s.body.SetValue("Original")
+	s.body.Undo()
 	h.run(s.saveDocumentRecovery(s.autosaveSession))
 	if h.hasDraft() || s.draftStored {
 		t.Fatalf("reverted editor kept its draft (draftStored=%t)", s.draftStored)

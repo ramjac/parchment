@@ -22,6 +22,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"github.com/ramjac/parchment/internal/artifact"
+	"github.com/ramjac/parchment/internal/notetext"
 	"github.com/ramjac/parchment/internal/presentation"
 	"github.com/ramjac/parchment/internal/printing"
 	"github.com/ramjac/parchment/internal/recovery"
@@ -134,7 +135,10 @@ type presentationModel struct {
 	item     presentation.Presentation
 	deck     presentation.Deck
 	workbook spreadsheet.Workbook
-	loaded   bool
+	// workbookDirty reports whether the workbook has changed since the last
+	// load, save, or restore of the deck item.
+	workbookDirty bool
+	loaded        bool
 
 	recoveryStore       recovery.Store
 	autosaveScheduler   func(session uint64) tea.Cmd
@@ -218,6 +222,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		if msg, ok := message.(spreadsheetEmbeddedFinishedMsg); ok {
 			if msg.committed {
 				m.workbook = msg.workbook.Clone()
+				m.workbookDirty = !msg.workbook.Equal(m.item.Workbook)
 				if msg.chartReferenceID != "" {
 					reference, err := spreadsheet.FormatReference(spreadsheet.Reference{
 						Kind: spreadsheet.ChartReferenceKind, ID: msg.chartReferenceID,
@@ -321,6 +326,8 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		if m.editing {
 			m.editor.ResetHistory()
+			m.editor.MarkContentSaved()
+			m.workbookDirty = false
 			m.leaveEditor()
 		}
 		m.setItem(msg.item)
@@ -514,7 +521,7 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return m.history("Redid", m.service.Redo)
 	case "esc":
-		if m.editor.Value() != m.item.Source && !m.discardWarning {
+		if m.dirty() && !m.discardWarning {
 			m.discardWarning = true
 			m.status, m.errMessage = "Unsaved changes: esc again discards, ctrl+s saves", ""
 			return nil
@@ -827,6 +834,9 @@ func (m *presentationModel) beginEdit() tea.Cmd {
 	m.editing, m.discardWarning = true, false
 	m.status, m.errMessage = "", ""
 	m.editor.SetValue(m.item.Source)
+	m.editor.MarkContentSaved()
+	m.workbook = m.item.Workbook.Clone()
+	m.workbookDirty = false
 	m.editor.SetCursorAtRow(editor.Point{Line: line, Col: col}, row)
 	m.startAutosaveSession()
 	return tea.Batch(m.editor.Focus(), m.scheduleAutosave(m.autosaveSession))
@@ -837,7 +847,9 @@ func (m *presentationModel) restoreDraft(source string, workbook spreadsheet.Wor
 	m.errMessage = ""
 	m.draftStored = true
 	m.editor.SetValue(source)
+	m.editor.SetSavedBaseline(notetext.Document{Text: m.item.Source})
 	m.workbook = workbook.Clone()
+	m.workbookDirty = !workbook.Equal(m.item.Workbook)
 	m.moveEditorToLine(slideSourceLine(source, m.page))
 	m.startAutosaveSession()
 	return tea.Batch(m.editor.Focus(), m.scheduleAutosave(m.autosaveSession))
@@ -861,7 +873,13 @@ func (m *presentationModel) openEmbeddedSpreadsheet() tea.Cmd {
 }
 
 func (m *presentationModel) dirty() bool {
-	return m.editing && (m.editor.Value() != m.item.Source || !m.pendingWorkbook().Equal(m.item.Workbook))
+	if !m.editing {
+		return false
+	}
+	if !m.editor.ContentEqualsSaved() || m.workbookDirty {
+		return true
+	}
+	return m.embeddedEditor != nil && m.embeddedEditor.dirty()
 }
 
 func (m *presentationModel) pendingWorkbook() spreadsheet.Workbook {
@@ -1056,6 +1074,9 @@ func (m *presentationModel) leaveEditor() {
 	m.editing, m.discardWarning = false, false
 	m.editor.Blur()
 	m.stopAutosave()
+	// Discard any workbook state that was not saved to the file.
+	m.workbook = m.item.Workbook.Clone()
+	m.workbookDirty = false
 	if m.draftStored && m.recoveryStore != nil {
 		store, path := m.recoveryStore, m.path
 		m.draftStored = false
@@ -1067,7 +1088,7 @@ func (m *presentationModel) leaveEditor() {
 
 func (m *presentationModel) save() tea.Cmd {
 	draft := m.editor.Value()
-	if draft == m.item.Source && m.workbook.Equal(m.item.Workbook) {
+	if !m.dirty() {
 		m.leaveEditor()
 		m.status, m.errMessage = "No changes", ""
 		return nil
@@ -1154,6 +1175,13 @@ func (m *presentationModel) setItem(item presentation.Presentation) {
 	}
 	m.item, m.deck, m.loaded = item, deck, true
 	m.workbook = item.Workbook.Clone()
+	if m.editing {
+		// History replaced the baseline out from under the open editor:
+		// measure the buffer against the new file text, and the workbook
+		// now matches the file again.
+		m.editor.SetSavedBaseline(notetext.Document{Text: item.Source})
+		m.workbookDirty = false
+	}
 	m.imageGraphicsUsed = m.imageGraphicsUsed || len(item.Images) > 0
 	m.imageRevision++
 	clear(m.imageRenderCache)

@@ -16,8 +16,9 @@ const (
 	SpreadsheetKind  Kind = "spreadsheet"
 	PresentationKind Kind = "presentation"
 	ImageKind        Kind = "image"
-	FormatVersion         = 2
 )
+
+const FormatVersion = 2
 
 var idPrefixes = map[Kind]byte{
 	NoteKind:         'n',
@@ -67,6 +68,12 @@ func ValidID(id string) bool {
 	}
 	value, ok := new(big.Int).SetString(payload, 36)
 	return ok && value.BitLen() <= 128 && value.Text(36) == payload
+}
+
+// IDPrefix returns the single-character ID prefix required for kind.
+func IDPrefix(kind Kind) (byte, bool) {
+	prefix, ok := idPrefixes[kind]
+	return prefix, ok
 }
 
 // ValidIDForKind reports whether id is valid and uses kind's required prefix.

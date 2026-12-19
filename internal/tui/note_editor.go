@@ -77,8 +77,8 @@ func (n *noteEditor) stopAutosave() { n.startAutosaveSession() }
 
 // loadNote makes note saved state of the editor.
 func (n *noteEditor) loadNote(savedNote note.Note) {
-	n.markSaved(savedNote)
 	n.bodyInput.SetValue(savedNote.Body)
+	n.markSaved(savedNote)
 }
 
 func (n *noteEditor) markSaved(savedNote note.Note) {
@@ -86,6 +86,7 @@ func (n *noteEditor) markSaved(savedNote note.Note) {
 	n.snapshot = savedNote
 	n.originalBody = savedNote.Body
 	n.discardWarning = false
+	n.bodyInput.MarkContentSaved()
 }
 
 func (n *noteEditor) markTextSaved(snapshot note.TextSnapshot) {

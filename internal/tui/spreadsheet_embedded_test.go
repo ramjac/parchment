@@ -108,3 +108,37 @@ func TestEmbeddedSpreadsheetEditorCancelDoesNotCommitChanges(t *testing.T) {
 		t.Fatalf("cancel result = %+v", msg)
 	}
 }
+
+func TestEmbeddedSpreadsheetEditorFreshModelIsClean(t *testing.T) {
+	book := spreadsheet.Workbook{Sheets: []spreadsheet.Sheet{
+		{Name: "Sales", Rows: [][]spreadsheet.Cell{{{Value: "3"}}}},
+	}}
+	model := newEmbeddedSpreadsheetModel(book, 0, Theme{}, 10)
+	if model.dirty() {
+		t.Fatal("a freshly opened embedded sheet must report clean")
+	}
+}
+
+func TestEmbeddedSpreadsheetEditorReversibleEditIsClean(t *testing.T) {
+	book := spreadsheet.Workbook{Sheets: []spreadsheet.Sheet{
+		{Name: "Sales", Rows: [][]spreadsheet.Cell{{{Value: "3"}}}},
+	}}
+	model := newEmbeddedSpreadsheetModel(book, 0, Theme{}, 10)
+	edit := func(value string) {
+		if !model.editWorkbook(func(next *spreadsheet.Spreadsheet) error {
+			return spreadsheet.SetCellInBook(next, spreadsheet.SetCellOptions{
+				Sheet: "Sales", Row: 1, Column: 1, Cell: spreadsheet.Cell{Value: value},
+			})
+		}) {
+			t.Fatalf("editWorkbook(%q) failed: %s", value, model.errMessage)
+		}
+	}
+	edit("4")
+	if !model.dirty() {
+		t.Fatal("edited sheet should report dirty")
+	}
+	edit("3")
+	if model.dirty() {
+		t.Fatal("reverting the cell to its saved value should report clean")
+	}
+}
