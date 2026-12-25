@@ -9,7 +9,7 @@
 #                                             # arguments override the 'manual' label)
 set -euo pipefail
 
-MODEL="${MODEL:-halo-lemo/Muse-Glimmer-1.5-30B-GGUF}"
+MODEL="${MODEL:-halo-lemo/Muse-Glimmer-1.5-30B-GGUF-Q8_0}"
 SMALL_MODEL="${SMALL_MODEL:-halo-flm/qwen4:35b-a3b}"
 CHECK="${CHECK:-./scripts/check.sh}"
 REMOTE="${REMOTE:-origin}"
@@ -24,9 +24,30 @@ mkdir -p "$LOGS"
 command -v gh >/dev/null || { echo "gh CLI not found; needed to push branches and open PRs."; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "gh is not authenticated; run 'gh auth login' first."; exit 1; }
 
+available_models="$(crush models 2>/dev/null || true)"
+for m in "$MODEL" "$SMALL_MODEL"; do
+  grep -Fxq "$m" <<<"$available_models" || { echo "Model $m not found via 'crush models' (display names such as 'Muse 1.5' are not accepted by crush run -m; use the provider/model id from crushrc)."; exit 1; }
+done
+
 start_branch="$(git branch --show-current)"
 [[ -n "$start_branch" ]] || { echo "Detached HEAD; check out a branch (normally main) first."; exit 1; }
 parent="$start_branch"   # first task branches off this; each later task off the previous task's branch
+
+# gh pr create resolves --base on the remote, so the base branch must exist
+# there. A local-only start branch (e.g. runner-fix) otherwise fails after
+# the agent has done the work: "Base ref must be a branch" / "No commits
+# between <base> and <head>". Push the base first, failing fast if it
+# cannot be pushed; later parents are already pushed task branches.
+push_parent_if_needed() {
+  local branch="$1" remote_sha=""
+  git rev-parse --verify --quiet "refs/remotes/$REMOTE/$branch" >/dev/null \
+    && remote_sha="$(git rev-parse "refs/remotes/$REMOTE/$branch")"
+  if [[ "$remote_sha" != "$(git rev-parse "$branch")" ]]; then
+    git push -q -u "$REMOTE" "$branch" || {
+      echo "Cannot push base branch $branch to $REMOTE; stopping before any agent run."; exit 1; }
+  fi
+}
+push_parent_if_needed "$parent"
 
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-40 | sed 's/-$//'; }
 
@@ -72,17 +93,27 @@ If any acceptance criterion needs something unavailable in this environment (ano
   prompt="$rules
 
 $details"
-  cont=(); passed=false; blocked=false
+  cont=(); passed=false; blocked=false; agent_failed=false
 
   for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
-    timeout "$TIMEOUT" crush run -y -q -m "$MODEL" --small-model "$SMALL_MODEL" "${cont[@]}" "$prompt" \
-      >>"$LOGS/$id.agent.log" 2>&1 || echo "  agent run $attempt exited non-zero"
+    if timeout "$TIMEOUT" crush run -y -q -m "$MODEL" --small-model "$SMALL_MODEL" "${cont[@]}" "$prompt" >>"$LOGS/$id.agent.log" 2>&1; then
+      agent_failed=false
+    else
+      echo "  agent run $attempt exited non-zero; skipping checks"
+      agent_failed=true
+      (( attempt < MAX_ATTEMPTS )) && continue
+      break
+    fi
     if [[ -f "$BLOCKED_FILE" ]]; then
       reason="$(head -n1 "$BLOCKED_FILE")"; rm -f "$BLOCKED_FILE"
       backlog task edit "$id" --append-notes "Runner: BLOCKED — ${reason:-no reason given}" --add-label "$SKIP_LABEL" -s "$TODO" >/dev/null || true
       echo "  blocked: ${reason:-no reason given}; labelled $SKIP_LABEL, status back to $TODO."
       [[ -z "$(git status --porcelain | grep -v '^.. backlog/' || true)" ]] || { echo "Blocked run left non-Backlog changes; stopping instead of discarding them."; exit 1; }
-      git add -A && git commit -q -m "$id: blocked, labelled $SKIP_LABEL"
+      git add -A
+      if ! git diff --cached --quiet; then git commit -q -m "$id: blocked, labelled $SKIP_LABEL"; fi
+      [[ "$(git rev-parse HEAD)" != "$(git rev-parse "$parent")" ]] \
+        || { echo "Stopped at $id: no commits on $task_branch beyond $parent; nothing to open a PR for."; exit 1; }
+      push_parent_if_needed "$parent"
       git push -q -u "$REMOTE" "$task_branch" || { echo "Push of blocked branch $task_branch failed; stopping."; exit 1; }
       pr_url="$(gh pr create --base "$parent" --head "$task_branch" --title "$id: blocked, labelled $SKIP_LABEL" \
         --body "Bookkeeping only: $id is blocked and labelled $SKIP_LABEL, so auto mode skips it.
@@ -106,6 +137,11 @@ $(tail -n 150 "$LOGS/$id.check.log")"
 
   if $blocked; then continue; fi
 
+  if $agent_failed; then
+    backlog task edit "$id" --append-notes "Runner: agent exited non-zero after $MAX_ATTEMPTS attempts; checks were not run." >/dev/null || true
+    echo "Stopped at $id: agent exited non-zero after $MAX_ATTEMPTS attempts. Branch $task_branch left checked out with uncommitted changes. Logs: $LOGS"; exit 1
+  fi
+
   if ! $passed; then
     backlog task edit "$id" --append-notes "Runner: checks still failing after $MAX_ATTEMPTS attempts." >/dev/null || true
     echo "Stopped at $id: checks still failing. Branch $task_branch left checked out with uncommitted changes. Logs: $LOGS"; exit 1
@@ -118,7 +154,10 @@ $(tail -n 150 "$LOGS/$id.check.log")"
   fi
 
   git add -A
-  git commit -q -m "$id: $title"
+  if ! git diff --cached --quiet; then git commit -q -m "$id: $title"; fi
+  [[ "$(git rev-parse HEAD)" != "$(git rev-parse "$parent")" ]] \
+    || { echo "Stopped at $id: no commits on $task_branch beyond $parent; nothing to open a PR for."; exit 1; }
+  push_parent_if_needed "$parent"
   git push -q -u "$REMOTE" "$task_branch" || { echo "Push of $task_branch failed; stopping before PR creation."; exit 1; }
   pr_url="$(gh pr create --base "$parent" --head "$task_branch" --title "$id: $title" \
     --body "Implements $id.
