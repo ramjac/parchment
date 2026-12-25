@@ -77,6 +77,190 @@ separately, then review consistency across them. For each artifact type:
 After all five artifact types have been reviewed, jointly check cross-screen
 consistency and confirm the agreed 1.0 usability work is complete.
 
+### Agreed 1.0 TUI work
+
+> **Priority: Before 1.0.** These items came out of the TUI research review.
+> Interface improvements for features Parchment already has belong in 1.0;
+> new capabilities are listed under
+> [New features: Parchment 2.0](#new-features-parchment-20).
+
+These are separate work items, roughly in the order they should land. The
+[TUI Design Contract](docs/TUI_Design.md) defines the target behavior for
+each one; read the linked section, plus
+[Design direction](docs/TUI_Design.md#design-direction) and
+[Terminal capabilities](docs/TUI_Design.md#terminal-capabilities), before
+starting. The [User Guide](docs/User_Guide.md) describes current behavior;
+update it, and any other affected docs, when a change ships. Use Parchment
+fixtures for screenshots and recordings; the external research screenshots
+are not committed and are not needed.
+
+1. **Fix Find in Notes and Documents.** When several results are on screen,
+   the active occurrence is not visually distinct. The shared prompt also
+   looks the same in source and rendered views, but a jump in rendered views
+   can move focus out of Find while a jump in the editor does not. Follow
+   [Find in Notes and Documents](docs/TUI_Design.md#find-in-notes-and-documents).
+   Start with `internal/tui/findbar.go`, the native text editor's match
+   rendering, and the Note and Document source and rendered view handlers.
+   Keep the shared prompt and matching conventions; don't change other
+   artifact types' Find behavior as a side effect. Extend the existing editor
+   and `viewer_search_test.go` coverage: use two hits on one line and another
+   offscreen, repeat next/previous through wrap in both directions, verify the
+   highlighted occurrence moves with the counter even in monochrome, and
+   verify dismissal and stale asynchronous results don't restore highlights.
+   Moving among known matches must not rescan or restyle the whole artifact.
+   Until item 3 lands, the Document reader and print preview are the
+   rendered views the contract calls Preview.
+2. **Add bottom sheet tabs to the spreadsheet grid.** Expose the sheets that
+   are already reachable through keyboard navigation, following
+   [Spreadsheet sheet tabs](docs/TUI_Design.md#spreadsheet-sheet-tabs). Start
+   with the existing grid sheet-switch handling in `internal/tui/spreadsheet.go`;
+   check existing components before adding a bespoke control. Verify keyboard
+   and mouse select the same sheet, a narrow terminal with long sheet names
+   keeps the active tab visible and hidden sheets reachable, and switching
+   after a buffered edit neither loses it nor writes the file. Check that
+   Find jumps and sheet deletion leave the right tab active.
+3. **Consolidate Document views into Edit and Preview tabs.** Documents
+   currently have three views: the reader, where existing documents open;
+   the source editor; and the editor's `F5` paginated print preview. The two
+   rendered views are redundant and confusing. Decision: merge them into one
+   **Preview** tab with a page-layout toggle, and open existing documents in
+   **Edit** with the outline. Follow the Documents rules in
+   [Edit and Preview tabs](docs/TUI_Design.md#edit-and-preview-tabs).
+   Start with routing in `internal/tui/model.go` and
+   `internal/tui/documents.go`, the reader in `documents_reader.go`, and the
+   editor and print preview in `documents_editor.go`. Preview must keep the
+   reader's progressive loading, bounded windows, background search, and
+   resource limits; don't regress the
+   [Long-document reader](#long-document-reader-loading-and-rendering) work.
+   Run Pages layout as a cancellable Bubble Tea command with explicit limits,
+   off the update path.
+   - `us-history.md` (843 KB) must open in Edit; `war-and-peace.md`
+     (3.3 MB, over the editor's 1,000,000-byte and 10,000-line limits) must
+     open in Preview with a notice instead of failing. Compare open-to-first-
+     frame times with [Performance Baselines](docs/Performance_Baselines.md)
+     and record material changes there.
+   - Test that switching tabs with unsaved edits preserves cursor, selection,
+     viewport, and outline position; that Preview shows the unsaved draft;
+     that `Ctrl+P` exports the draft from either tab; that outline and link
+     clicks keep working in Preview and a double-click maps to the draft
+     position; and that Pages is requested lazily, cancellable, and explained
+     as unavailable for `war-and-peace.md`. Test that Close from either tab
+     confirms unsaved edits, keeps the draft on cancel, and removes the
+     recovery draft on confirm, and that saved-file actions are unavailable,
+     with an explanation, while edits are unsaved.
+   - Update the Documents section of the User Guide, intentionally reviewed
+     goldens such as `document-reader.golden`, and the Technical Guide if it
+     describes the reader. In `AGENTS.md`, replace the transitional sentence
+     about the planned Document view consolidation with the shipped rule.
+4. **Add Edit and Preview tabs to Notes, then Presentations.** Reuse the tab
+   control from item 3, following
+   [Edit and Preview tabs](docs/TUI_Design.md#edit-and-preview-tabs). Notes
+   switch between the editor and the existing `F5` Markdown preview.
+   Presentations keep the slide view as their home tab, now Preview, with
+   the source editor as Edit; recovered drafts still open in Edit. Leaving the
+   Presentation source editor currently discards unsaved edits after a
+   warning; as a tab switch, it must keep them. Presentation `q` must also go
+   through the shared Close confirmation. Ship Notes first. Demonstrate keyboard and mouse
+   switching with unsaved edits and a non-default cursor or slide position,
+   including at a narrow size, and review that evidence before doing
+   Presentations. Confirm the normal open, save, and exit paths still work.
+5. **Add activity indicators and transient notifications.** Long operations
+   show only static status text, such as `Saving…`, `Exporting PDF… (esc
+   cancels)`, `Loading…`, and `Searching…`, and report success with a status
+   message. Parchment has no spinner, progress bar, or transient notification.
+   Follow
+   [Progress and notifications](docs/TUI_Design.md#progress-and-notifications),
+   which defines which user-initiated operations announce completion and
+   which background work does not. Inventory long-running operations that
+   return a typed result message, including open, save, PDF export, reader
+   rendering and search, chart previews, and image processing. Then build one
+   shared indicator and notification component, evaluating `bubbles/spinner`
+   and `bubbles/progress` first. Test with explicit tick messages and
+   controlled time: no indicator for fast work, no ticks while idle,
+   cancellation hints that still work, success notices that dismiss
+   themselves, and failures that persist. Notifications replace the existing
+   success status messages rather than duplicating them. Update existing
+   status assertions rather than deleting them.
+6. **Add a help overlay and shorten the shortcut strip.** Each screen shows
+   one muted strip of contextual shortcuts directly below the header, and it
+   truncates at ordinary widths; the spreadsheet grid lists about twenty.
+   Follow [Help and shortcuts](docs/TUI_Design.md#help-and-shortcuts): keep
+   one strip in that position with only common actions and an `F1 help` hint,
+   and add the overlay on `F1` everywhere, plus `?` where it cannot be typed
+   text. Define each converted screen's bindings once and derive dispatch,
+   the strip, and the overlay from them, evaluating `bubbles/key` and
+   `bubbles/help`. Implement the keyboard overlay first; clickable entries are
+   a follow-up. Test that the overlay lists every binding the screen handles,
+   `F1` never inserts text, closing restores state, and a small terminal can
+   scroll the overlay.
+7. **Refresh forms, dialogs, and controls.** Apply
+   [Controls and forms](docs/TUI_Design.md#controls-and-forms) to each
+   existing form and prompt: the spreadsheet chart form, where the chart type
+   is a text field cycled between `bar` and `line`; the Document Break prompt
+   (`Alt+S` followed by typed codes such as `p`, `cb`, or `2c`); Document page
+   setup and toolbar controls; PDF output-path prompts; image crop and resize
+   forms; and discard, overwrite, and recovery confirmations. Replace typed
+   codes and cycled values with visible choices, keeping existing codes as
+   optional accelerators. Provide before/after evidence per form, including
+   validation errors and a narrow terminal, and test mouse hit areas against
+   the drawn extents.
+8. **Apply the visual hierarchy across screens.** Follow
+   [Visual hierarchy](docs/TUI_Design.md#visual-hierarchy) for pane focus
+   borders, selection markers that differ from chrome, primary and secondary
+   text, and key-hint styling, and
+   [Frame titles and counters](docs/TUI_Design.md#frame-titles-and-counters)
+   for frame borders. Today every frame is a plain box: names sit in the
+   header row (`parchment · path`, the Presentation deck title, or the
+   spreadsheet's name), and position appears in varying places, such as
+   `— 1/1` in the Presentation header, and `Slide 1 of 1` and the
+   spreadsheet's `1×1` below the frame. Move names and positions into frame
+   borders with one shared border helper, and stop repeating them in the
+   header and status rows. Add theme roles in the shared theme instead of
+   local colors. Work one artifact type at a time,
+   review golden changes intentionally, and check light and dark themes plus
+   every color profile. The Document outline already indents headings; tree
+   guides are optional.
+9. **Reduce modal interactions.** Following
+   [Design direction](docs/TUI_Design.md#design-direction), inventory
+   commands that depend on hidden state or multi-key sequences: spreadsheet
+   `i` / `d` followed by `r`, `c`, or `s`, the `v` selection state, and
+   single-letter commands; Document reader letters; the Document `Alt+S`
+   break codes; and presentation navigation letters. Propose, for agreement
+   before implementation, which commands should get visible alternatives such
+   as menus, toolbar buttons, or labeled choices, and which pending states
+   need on-screen continuations. Don't remove existing shortcuts without that
+   agreement.
+10. **Make the editor cursor easier to find.** Add the cursor-line background
+    and gutter focus bar from
+    [Text editors](docs/TUI_Design.md#text-editors) to `internal/tui/editor`.
+    Test highlight precedence with Find matches and selections, and benchmark
+    with `BenchmarkGuideNoteEditor` to confirm view cost stays proportional
+    to visible rows.
+11. **Verify terminal capability fallbacks and glyphs.** Following
+    [Terminal capabilities](docs/TUI_Design.md#terminal-capabilities), audit
+    non-ASCII glyphs in `internal/tui` and add ASCII fallbacks for the Ascii
+    profile. Reuse the existing detection (`terminalColorProfile` and
+    `termimg.DetectProtocol`) rather than adding new terminal queries. Use [Glyphs](https://github.com/maaslalani/glyphs) only as a
+    lookup aid for choosing symbols, not as a dependency. Record a short
+    manual check of representative screens in at least one capable terminal
+    (Kitty, WezTerm, or Ghostty), a basic terminal, and inside `tmux`, noting
+    graphics, keyboard, and color behavior.
+12. **Style CLI help.** `parchment --help` uses Cobra's default output:
+    unstyled title-case sections, ungrouped flags, and long flag descriptions
+    that run past the terminal width. Follow
+    [CLI help](docs/TUI_Design.md#cli-help), which draws on the help of
+    [Freeze](https://github.com/charmbracelet/freeze) and
+    [Pop](https://github.com/charmbracelet/pop). Cover the root command and
+    every subcommand, and add examples where a command has none. Warnings and
+    errors on stderr get the same treatment: today some start with
+    `warning:`, others are bare sentences or raw error strings (for example,
+    document export warnings in `internal/cli/documents.go`). Route them
+    through one shared formatter. Evaluate
+    [Fang](https://github.com/charmbracelet/fang) against custom Cobra
+    templates; keep Cobra and don't add Viper. Help must be plain text when
+    output is not a terminal or `NO_COLOR` is set, because scripts and AI
+    agents read it. Cover both forms with CLI tests using injected streams.
+
 ### Screen transitions
 
 Explore whether subtle transitions make switching between reader, editor, and
@@ -96,6 +280,172 @@ assuming every switch needs animation.
 - **Assistant:** Implement only agreed changes and add deterministic tests
   for completion, cancellation, and preserved state. Keep immediate switching
   where animation would interfere with usability.
+
+## New features: Parchment 2.0
+
+> **Priority: Parchment 2.0.** These new capabilities came out of the TUI
+> research review. Interface polish for features that already exist is in
+> [Agreed 1.0 TUI work](#agreed-10-tui-work).
+
+Each feature must follow the core principles in `AGENTS.md`. Artifacts remain
+ordinary files the user names and places. Do not add a managed directory, or
+directory listing, scanning, or search. Work offline without daemons,
+accounts, or telemetry. Never launch an external editor. Services own domain
+rules, `internal/filerepo` owns persistence, and the CLI, TUI, and any new
+interface only orchestrate them. Items marked **Together** need a decision
+before implementation.
+
+### Consistent piped input and output
+
+Some commands already read standard input: `document create` / `edit` and
+`presentation create` / `edit` accept `--body-file -`. Others do not: `note
+create` / `edit` accept only `--body`, and `spreadsheet create --csv-file`
+requires a path. `show` commands print to standard output, and `spreadsheet
+export` defaults to it. Make piping consistent for scripts and AI agents:
+
+- In scope: add `--body-file` with `-` to `note create` and `note edit`, and
+  accept `--csv-file -` in `spreadsheet create`. Image, DOCX, and ODT import
+  are out of scope. Standard input uses the same per-format read limit as the
+  equivalent file input, such as the existing 32 MiB guard for presentation
+  source and CSV. Keep enforcing the 16 MiB artifact-size limit before
+  writing, and refuse oversized input without creating or changing a file.
+- Read standard input only when `-` is given, never just because it isn't a
+  terminal, so scripts can't hang.
+- The destination is always an explicit path; piped input never names or
+  creates a file implicitly, and existing overwrite protections still apply.
+- Audit text output so content-producing commands can write to standard
+  output when no output path is given. Binary formats such as PDF, DOCX, and
+  ODT still require an output path.
+- **Together:** define a JSON spreadsheet input format, such as rows of values
+  or named sheets of cells, using the same literal and formula rules as CSV
+  import. Decide whether `show` commands need a `--json` form, and whether
+  `parchment <file>` with piped input should open the TUI with that content
+  as an unsaved draft.
+- Test with injected standard input, temporary `HOME`, and `t.Chdir`, like
+  the existing CLI tests.
+
+### MCP server
+
+Make Parchment usable by AI agents through the
+[Model Context Protocol](https://modelcontextprotocol.io/), alongside the CLI.
+
+- `parchment mcp` runs a server over standard input and output. The MCP client
+  starts it, and it exits when the client disconnects. Don't add a network
+  listener, background daemon, account, or telemetry. Evaluate the official
+  [Go SDK](https://github.com/modelcontextprotocol/go-sdk) first.
+- Tools cover operations the CLI already supports: show, create, and edit for
+  each artifact type; spreadsheet cells, sheets, rows, columns, spans, and
+  charts; document layout and breaks; import, export, and PDF printing; and
+  image crop and resize. Call the same services as the CLI rather than
+  launching it, and share validation where practical. Return structured
+  results with a readable summary.
+- Every tool takes explicit file paths. Don't add tools that list, search,
+  index, or delete directories. When the client provides MCP roots, check
+  every resolved input and output path against them, including import
+  sources and export or PDF destinations, and refuse paths outside them.
+- Mirror each CLI operation's confirmation rules as explicit tool arguments:
+  replacing a separate output requires `force`, and in-place image edits
+  require explicit confirmation, as `--yes` does today. Writes go through
+  `internal/filerepo` atomic writes, external-edit detection, and history.
+  Report a held global write lock and an external-edit conflict as distinct,
+  retryable or actionable errors.
+- Never launch the TUI or an editor. Logs go to Parchment's log file, never
+  to standard output, which carries the protocol. Artifact content returned
+  to the model is untrusted data.
+- Test through an in-memory transport with temporary directories and `HOME`.
+  Document client configuration in the User Guide.
+- **Together:** agree on the initial tool list and whether to expose MCP
+  resources or prompts.
+
+### Agent skill
+
+Following [Pop](https://github.com/charmbracelet/pop#ai-agents-and-skills),
+publish an agent skill that teaches AI agents to use Parchment's CLI and MCP
+server: the file-first rules, standard-input conventions, common workflows,
+and overwrite safety. Check it against the command tree in a test so it can't
+reference commands or flags that don't exist. **Together:** decide where the
+skill lives and how users install it.
+
+### File templates
+
+Following [Invoice](https://github.com/maaslalani/invoice), create artifacts
+from a template file the user chooses, for example with a `--template` flag
+on `create`. A template is an ordinary file that the user names; don't add a
+template library or a templates directory under `~/.parchment/`.
+**Together:** decide what is copied (body, layout, workbook, images), whether
+simple tokens such as `{date}` or `{title}` are substituted at creation, and
+how the TUI offers templates.
+
+### Useful, beautiful logs
+
+Parchment configures `log/slog` at startup and opens
+`~/.parchment/parchment.log` (`internal/logging/logging.go`, set up in
+`internal/cli/root.go`), but no code writes a log record, so the file stays
+empty at every level. Make the log worth reading, then make it a pleasure to
+read with [charmbracelet/log](https://github.com/charmbracelet/log).
+
+- **Record useful events.** Log through the standard `log/slog` API, as
+  `AGENTS.md` requires, from the CLI and TUI layers and from services where an
+  operation's outcome is decided. Start each run with a record of the
+  Parchment version and command, which `parchment logs` uses to separate runs.
+  Cover opening and saving artifacts, autosave and recovery, external-edit
+  detection, history, imports and exports, PDF rendering, image processing,
+  terminal capability detection, and failures, with durations for slow
+  operations. Use structured attributes such as `op`, `kind`, `duration`, and
+  `err`, and a consistent level policy: `error` for failed user operations,
+  `warn` for degraded behavior such as a fallback or a skipped element, `info`
+  for completed operations, `debug` for detail.
+- **Keep the file plain.** The file stays the configured `text` or `json`
+  format with no escape sequences, so it's readable in any editor and with
+  `grep`. Logging never writes to the terminal while the TUI is running, and
+  never blocks or slows an edit; keep the existing 5 MiB rotation.
+- **Keep it private.** Never log artifact content, clipboard text, or typed
+  input. Full artifact paths appear in ordinary `info` records, so a log line
+  identifies the file it concerns.
+- **Render it beautifully.** Add a `parchment logs` command that reads the
+  current and rotated log files and prints them styled per
+  [Log output](docs/TUI_Design.md#log-output). Use charmbracelet/log as the
+  renderer, replaying parsed records through its handler, and keep `slog` at
+  the call sites. Support following new records and filtering by level,
+  operation, and time. Output is plain when it isn't a terminal or `NO_COLOR`
+  is set.
+- Test with a temporary state directory and injected streams: every listed
+  operation produces the expected record, no record contains artifact text,
+  both formats parse and render, rotation still works, and plain output has no
+  escape sequences. Document the command and level policy in the User Guide.
+- **Decided:** logs aren't viewable in the TUI. People read them with
+  `parchment logs`, a pager, Glow, or a text editor, which is another reason
+  the file stays plain. CLI warnings and errors are styled with the CLI help
+  work in [Agreed 1.0 TUI work](#agreed-10-tui-work), not here.
+
+### Theme and settings screen
+
+Following Matcha's settings and theme screens, add a TUI screen for existing
+configuration: built-in named themes with a live preview of headings, links,
+selection, errors, Find matches, and chrome, plus settings such as the undo
+limit, logging, and backup destination. Lay it out per
+[Controls and forms](docs/TUI_Design.md#controls-and-forms).
+
+- Configuration stays one versioned TOML file at `~/.parchment/parchment.toml`
+  or the existing `PARCHMENT_CONFIG` file. Write it atomically, preserve keys
+  the screen doesn't manage, and preserve comments if the TOML library
+  supports it. Show when an environment override takes precedence.
+- **Together:** decide how the screen is opened, such as `parchment settings`
+  or a TUI shortcut, and the initial set of built-in themes.
+
+### Richer presentations
+
+[presenterm](https://github.com/mfontanini/presenterm) sets the bar for
+terminal slideshows. Add, for capable terminals: larger heading text, such as
+through Kitty's text sizing protocol; background-colored regions; column
+layouts; code highlighting with step-by-step line emphasis; and embedded
+sheets that can be edited and evaluated in place on the slide instead of in a
+separate grid. Every feature needs the fallbacks in
+[Terminal capabilities](docs/TUI_Design.md#terminal-capabilities). Any new
+syntax must keep canonical Markdown and Go `present` conventions readable in
+a plain editor and must render sensibly in PDF output. Executing code
+snippets is not part of this item. **Together:** agree on layout and emphasis
+syntax and on which features come first.
 
 ## Large artifacts: Parchment 2.0
 

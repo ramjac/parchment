@@ -154,7 +154,11 @@ For current commands and user workflows, see the [User Guide](docs/User_Guide.md
   not user-facing file addresses.
 - Follow the visual and interaction contract in `docs/TUI_Design.md` for
   semantic styling, layout, focus, small-terminal behavior, state
-  preservation, and visual evidence.
+  preservation, and visual evidence. Outside the native text editors,
+  evaluate existing Bubbles components (such as `list`, `help`, `key`,
+  `spinner`, `progress`, and `viewport`) before keeping or adding bespoke
+  controls. Do not introduce vi-style modes or new unlabeled multi-key
+  command sequences.
 - Follow Bubble Tea's model/update/view/command structure. Keep views free of
   I/O and domain mutation; represent blocking operations as commands returning
   typed result messages. Keep key bindings contextual and ensure text editing
@@ -197,10 +201,15 @@ For current commands and user workflows, see the [User Guide](docs/User_Guide.md
   support opt-in tracked Markdown edits:
   `F3` toggles tracking and `F4` reviews saved pending changes.
 - Documents, spreadsheets, and presentations may open in their reader views;
-  notes open directly in their editor. An existing document opens in its
-  reader (outline pane beside the rendered pages); a newly created document or
-  a restored recovery draft opens in the editor. Leaving the document editor
-  returns to the reader. Do not remove reader views when changing editors.
+  notes open directly in their editor. Currently, an existing document opens
+  in its reader (outline pane beside the rendered pages); a newly created
+  document or a restored recovery draft opens in the editor, and leaving the
+  document editor returns to the reader. The planned Document view
+  consolidation in `FutureWork.md` replaces the reader and print preview with
+  Edit and Preview tabs as specified in the
+  [TUI Design Contract](docs/TUI_Design.md#edit-and-preview-tabs); follow
+  that specification for that work. Otherwise, do not remove reader views when
+  changing editors.
 - Keep undo operations meaningful and bounded; record only successful
   operations and clear redo after a new operation. See the Technical Guide for
   saved-file history persistence and retention behavior.
