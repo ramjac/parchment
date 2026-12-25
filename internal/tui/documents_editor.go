@@ -483,6 +483,25 @@ func (s *documentsScreen) searchPreview(query string) {
 	}
 }
 
+// previewActiveOrdinal returns the active match's ordinal within the visible
+// rows first:last of the current page, or -1 when it is not visible.
+func (s *documentsScreen) previewActiveOrdinal(first, last int) int {
+	if s.previewMatch < 0 || s.previewMatch >= len(s.previewMatches) {
+		return -1
+	}
+	match := s.previewMatches[s.previewMatch]
+	if match.page != s.editPage || match.row < first || match.row >= last {
+		return -1
+	}
+	before := 0
+	for _, earlier := range s.previewMatches[:s.previewMatch] {
+		if earlier.page < s.editPage || earlier.page == s.editPage && earlier.row < first {
+			before++
+		}
+	}
+	return s.previewMatch - before
+}
+
 func (s *documentsScreen) gotoPreviewMatch() {
 	if s.previewMatch < 0 || s.previewMatch >= len(s.previewMatches) {
 		return
@@ -510,10 +529,8 @@ func (s *documentsScreen) updatePreviewFindKey(msg tea.Msg) tea.Cmd {
 		s.searchPreview(s.find.query())
 	case findNext:
 		s.movePreviewMatch(1)
-		s.find.blur()
 	case findPrevious:
 		s.movePreviewMatch(-1)
-		s.find.blur()
 	case findClosed:
 		s.searchPreview("")
 	}
@@ -1203,7 +1220,7 @@ func (s *documentsScreen) editorView(header string) string {
 		last := min(first+rows, len(page.Lines))
 		visible := document.Page{Lines: page.Lines[first:last]}
 		if s.find.visible && s.find.query() != "" {
-			visible.Lines = highlightLines(visible.Lines, s.find.query(), s.theme)
+			visible.Lines = highlightLinesActive(visible.Lines, s.find.query(), s.theme, s.previewActiveOrdinal(first, last))
 		}
 		position := fmt.Sprintf("page %d/%d", s.editPage+1, len(s.editPages))
 		if len(page.Lines) > rows {

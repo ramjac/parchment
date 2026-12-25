@@ -1757,6 +1757,25 @@ func (s *documentsScreen) readerView(header string) string {
 	return chromeLayout(s.width, s.height, header, shortcuts, content, s.readerStatus(), s.theme.BorderColor)
 }
 
+// readerActiveOrdinal returns the active match's ordinal within the visible
+// rows start:end, or -1 when it is not visible.
+func (s *documentsScreen) readerActiveOrdinal(start, end int) int {
+	if s.readerMatch < 0 || s.readerMatch >= len(s.readerMatches) {
+		return -1
+	}
+	match := s.readerMatches[s.readerMatch]
+	if match.row < start || match.row >= end {
+		return -1
+	}
+	before := 0
+	for _, earlier := range s.readerMatches[:s.readerMatch] {
+		if earlier.row < start {
+			before++
+		}
+	}
+	return s.readerMatch - before
+}
+
 func (s *documentsScreen) readerContentView() string {
 	query := s.find.query()
 	if !s.find.visible || query == "" {
@@ -1764,7 +1783,7 @@ func (s *documentsScreen) readerContentView() string {
 	}
 	start := min(s.readerOffset(), len(s.readerLines))
 	end := min(start+s.reader.Height(), len(s.readerLines))
-	lines := highlightLines(s.readerLines[start:end], query, s.theme)
+	lines := highlightLinesActive(s.readerLines[start:end], query, s.theme, s.readerActiveOrdinal(start, end))
 	reader := s.reader
 	reader.SetContentLines(lines)
 	reader.SetYOffset(0)
@@ -1811,10 +1830,8 @@ func (s *documentsScreen) updateReaderFindKey(msg tea.Msg) tea.Cmd {
 		return tea.Batch(cmd, s.searchReader(s.find.query()))
 	case findNext:
 		s.moveReaderMatch(1)
-		s.find.blur()
 	case findPrevious:
 		s.moveReaderMatch(-1)
-		s.find.blur()
 	case findClosed:
 		return tea.Batch(cmd, s.searchReader(""))
 	}

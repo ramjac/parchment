@@ -105,6 +105,65 @@ func TestSearchHighlightsAndScrollsToWrappedMatch(t *testing.T) {
 	}
 }
 
+func TestSearchActiveMatchIsDistinctOnOneLine(t *testing.T) {
+	previousProfile := compat.Profile
+	compat.Profile = colorprofile.TrueColor
+	t.Cleanup(func() { compat.Profile = previousProfile })
+
+	ed := New()
+	ed.SetTheme(theme.Resolve(config.Theme{Mode: "dark"}))
+	ed.SetValue("alpha alpha alpha")
+	if got := ed.SetSearch("alpha"); got != 3 || ed.ActiveMatch() != 0 {
+		t.Fatalf("search: matches=%d active=%d", got, ed.ActiveMatch())
+	}
+	first := ed.View()
+	if !strings.Contains(first, "\x1b[1;7;") || !strings.Contains(first, "\x1b[1;4;") {
+		t.Fatalf("active match should be reverse-video and others underlined: %q", first)
+	}
+	ed.MoveToMatch(1)
+	if ed.ActiveMatch() != 1 || ed.Cursor.Col != 6 {
+		t.Fatalf("next match: active=%d cursor=%+v", ed.ActiveMatch(), ed.Cursor)
+	}
+	second := ed.View()
+	if second == first || !strings.Contains(second, "\x1b[1;7;") ||
+		strings.Index(second, "\x1b[1;7;") <= strings.Index(first, "\x1b[1;7;") {
+		t.Fatalf("active styling did not move to the next occurrence: %q", second)
+	}
+	ed.MoveToMatch(-1)
+	if ed.ActiveMatch() != 0 || ed.View() != first {
+		t.Fatalf("previous match did not restore the first occurrence: active=%d", ed.ActiveMatch())
+	}
+}
+
+func TestSearchWrapsToOffscreenMatchInBothDirections(t *testing.T) {
+	ed := New()
+	ed.SetValue("target\nfiller\ntarget\nfiller\ntarget")
+	ed.SetWidth(20)
+	ed.SetHeight(2)
+	if got := ed.SetSearch("target"); got != 3 {
+		t.Fatalf("matches = %d, want 3", got)
+	}
+	if ed.ActiveMatch() != 0 || ed.TopLine != 0 {
+		t.Fatalf("first match should start on screen: active=%d top=%d", ed.ActiveMatch(), ed.TopLine)
+	}
+	ed.MoveToMatch(2)
+	if ed.ActiveMatch() != 2 || ed.TopLine == 0 || !strings.Contains(ansi.Strip(ed.View()), "target") {
+		t.Fatalf("next to offscreen match: active=%d top=%d view=%q", ed.ActiveMatch(), ed.TopLine, ed.View())
+	}
+	ed.MoveToMatch(1)
+	if ed.ActiveMatch() != 0 || ed.TopLine != 0 {
+		t.Fatalf("wrapping forward did not return to the first match: active=%d top=%d", ed.ActiveMatch(), ed.TopLine)
+	}
+	ed.MoveToMatch(-1)
+	if ed.ActiveMatch() != 2 || ed.TopLine == 0 {
+		t.Fatalf("wrapping backward did not reach the last match: active=%d top=%d", ed.ActiveMatch(), ed.TopLine)
+	}
+	ed.ClearSearch()
+	if ed.ActiveMatch() != -1 || ed.MatchCount() != 0 {
+		t.Fatalf("clearing search left stale state: active=%d matches=%d", ed.ActiveMatch(), ed.MatchCount())
+	}
+}
+
 func TestMarkdownColorsPreserveSourceAndUseViewerPalette(t *testing.T) {
 	previousProfile := compat.Profile
 	compat.Profile = colorprofile.TrueColor

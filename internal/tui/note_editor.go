@@ -19,29 +19,31 @@ import (
 
 // noteEditor holds UI and autosave state for the note editor.
 type noteEditor struct {
-	snapshot          note.Note
-	textSnapshot      *note.TextSnapshot
-	originalBody      string
-	bodyInput         editor.Model
-	previewing        bool
-	preview           viewport.Model
-	previewContent    string
-	previewMatches    []renderedMatch
-	previewMatch      int
-	discardWarning    bool
-	canUndo           bool
-	canRedo           bool
-	autosaveSession   uint64
-	autosaveCancel    context.CancelFunc
-	draftStored       bool
-	autosaveScheduler func(uint64) tea.Cmd
-	pdfStore          PDFExportStore
-	lastPDFPath       string
-	pdfPrompt         promptKind
-	pdfInput          textinput.Model
-	pdfOverwritePath  string
-	theme             tuitheme.Theme
-	find              findBar
+	snapshot           note.Note
+	textSnapshot       *note.TextSnapshot
+	originalBody       string
+	bodyInput          editor.Model
+	previewing         bool
+	preview            viewport.Model
+	previewContent     string
+	previewRawLines    []string
+	previewHighlighted []string
+	previewMatches     []renderedMatch
+	previewMatch       int
+	discardWarning     bool
+	canUndo            bool
+	canRedo            bool
+	autosaveSession    uint64
+	autosaveCancel     context.CancelFunc
+	draftStored        bool
+	autosaveScheduler  func(uint64) tea.Cmd
+	pdfStore           PDFExportStore
+	lastPDFPath        string
+	pdfPrompt          promptKind
+	pdfInput           textinput.Model
+	pdfOverwritePath   string
+	theme              tuitheme.Theme
+	find               findBar
 }
 
 func newNoteEditor(undoLimit int, theme tuitheme.Theme) noteEditor {
@@ -133,10 +135,8 @@ func (n *noteEditor) updateFindKey(msg tea.Msg) tea.Cmd {
 			n.searchPreview(n.find.query())
 		case findNext:
 			n.movePreviewMatch(1)
-			n.find.blur()
 		case findPrevious:
 			n.movePreviewMatch(-1)
-			n.find.blur()
 		case findClosed:
 			n.searchPreview("")
 		}
@@ -186,19 +186,50 @@ func (n *noteEditor) movePreviewMatch(step int) {
 	if len(n.previewMatches) == 0 {
 		return
 	}
+	old := n.previewMatch
 	n.previewMatch = (n.previewMatch + step) % len(n.previewMatches)
 	if n.previewMatch < 0 {
 		n.previewMatch += len(n.previewMatches)
 	}
+	// Restyle only the rows holding the old and new active matches; the
+	// viewport reads the highlighted lines slice directly.
+	n.restylePreviewMatch(old)
+	n.restylePreviewMatch(n.previewMatch)
 	n.preview.SetYOffset(n.previewMatches[n.previewMatch].row)
 }
 
-func (n *noteEditor) renderPreviewContent(offset int) {
-	content := n.previewContent
-	if query := n.find.query(); query != "" {
-		content = highlightRenderedText(content, query, n.theme)
+func (n *noteEditor) restylePreviewMatch(index int) {
+	query := n.find.query()
+	if query == "" || index < 0 || index >= len(n.previewMatches) ||
+		len(n.previewHighlighted) == 0 || len(n.previewRawLines) != len(n.previewHighlighted) {
+		return
 	}
-	n.preview.SetContent(content)
+	match := n.previewMatches[index]
+	if match.row < 0 || match.row >= len(n.previewHighlighted) {
+		return
+	}
+	activeOrdinal := -1
+	if index == n.previewMatch {
+		activeOrdinal = 0
+		for _, earlier := range n.previewMatches[:index] {
+			if earlier.row == match.row {
+				activeOrdinal++
+			}
+		}
+	}
+	n.previewHighlighted[match.row] = highlightLineWithMatcherActive(
+		n.previewRawLines[match.row], newTextMatcher(query), n.theme, activeOrdinal)
+}
+
+func (n *noteEditor) renderPreviewContent(offset int) {
+	raw := strings.Split(n.previewContent, "\n")
+	n.previewRawLines = raw
+	if query := n.find.query(); query != "" {
+		n.previewHighlighted = highlightLinesActive(raw, query, n.theme, n.previewMatch)
+	} else {
+		n.previewHighlighted = append([]string(nil), raw...)
+	}
+	n.preview.SetContentLines(n.previewHighlighted)
 	n.preview.SetYOffset(offset)
 }
 

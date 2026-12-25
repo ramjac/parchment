@@ -42,6 +42,9 @@ func TestResolveAppliesConfiguredColorsToSemanticRoles(t *testing.T) {
 	if got.Match.GetBackground() != lipgloss.Color("#56789a") {
 		t.Errorf("match background = %v, want #56789a", got.Match.GetBackground())
 	}
+	if got.ActiveMatch.GetBackground() != lipgloss.Color("#56789a") || got.ActiveMatch.GetReverse() != true {
+		t.Errorf("active match should share the match background with reverse video: %+v", got.ActiveMatch)
+	}
 	if got.Markdown.H1.Color == nil || *got.Markdown.H1.Color != "#123456" {
 		t.Errorf("heading color = %v, want #123456", got.Markdown.H1.Color)
 	}

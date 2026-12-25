@@ -21,6 +21,7 @@ type Theme struct {
 	Error       lipgloss.Style
 	Selection   lipgloss.Style
 	Match       lipgloss.Style
+	ActiveMatch lipgloss.Style
 	Heading     lipgloss.Style
 	Link        lipgloss.Style
 	Image       lipgloss.Style
@@ -99,6 +100,7 @@ func resolve(c config.Theme, dark bool) Theme {
 		Error:       lipgloss.NewStyle().Foreground(colors.err).Bold(true),
 		Selection:   lipgloss.NewStyle().Foreground(colors.selectFG).Background(colors.selection).Bold(true),
 		Match:       lipgloss.NewStyle().Foreground(colors.matchFG).Background(colors.match).Bold(true).Underline(true),
+		ActiveMatch: lipgloss.NewStyle().Foreground(colors.matchFG).Background(colors.match).Bold(true).Reverse(true),
 		Heading:     lipgloss.NewStyle().Foreground(colors.accent).Bold(true),
 		Link:        lipgloss.NewStyle().Foreground(colors.link).Underline(true),
 		Image:       lipgloss.NewStyle().Foreground(colors.image),
