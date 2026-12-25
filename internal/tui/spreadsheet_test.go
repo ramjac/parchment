@@ -1366,14 +1366,15 @@ func TestSpreadsheetView_TerminalTooSmall(t *testing.T) {
 		t.Fatalf("expected terminal too small message for width < 20, got:\n%s", view)
 	}
 
-	// Height too small (spreadsheetChromeLines = 7, so height < 8)
-	m.width, m.height = 80, 7
+	// Height too small (spreadsheetChromeLines = 7 plus the sheet tab row,
+	// so height < 9)
+	m.width, m.height = 80, 8
 	if view := m.View().Content; view != "Terminal too small. Press q to quit." {
-		t.Fatalf("expected terminal too small message for height < 8, got:\n%s", view)
+		t.Fatalf("expected terminal too small message for height < 9, got:\n%s", view)
 	}
 
-	// Boundary size (width = 20, height = 8) should show normal view
-	m.width, m.height = 20, 8
+	// Boundary size (width = 20, height = 9) should show normal view
+	m.width, m.height = 20, 9
 	if view := m.View().Content; strings.Contains(view, "Terminal too small") {
 		t.Fatalf("unexpected terminal too small message at boundary size 20x8:\n%s", view)
 	}

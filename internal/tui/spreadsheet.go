@@ -81,6 +81,13 @@ type spreadsheetGrid struct {
 	searchMatches []spreadsheetSearchMatch
 	searchMatch   int
 	gridClicks    mouseClickTracker
+	// sheetTabStart is the first sheet index in the bottom tab strip window.
+	// It scrolls independently of the active sheet; syncSheetTabStart keeps
+	// the active tab visible whenever the active sheet or width changes.
+	sheetTabStart int
+	// suppressTabs is set on the throwaway grid copy used by the chart form,
+	// whose height accounting predates the tab row.
+	suppressTabs bool
 }
 
 // spreadsheetAsync holds status, error messages, and async operation tracking.
@@ -311,6 +318,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(1, m.width-12))
 		m.resizePDFPrompt()
+		m.syncSheetTabStart()
 		m.scrollToSelection()
 		if m.charts.mode == chartForm {
 			m.resizeChartForm()
@@ -467,7 +475,10 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.updateBrowseKey(msg)
 	case mouseEvent:
 		if m.charts.mode == chartClosed && !m.pending && m.pdfPrompt == promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
-			if m.editing {
+			if !m.editing && !m.find.active && m.showSheetTabs() && msg.Y == m.sheetTabRow() {
+				m.handleSheetTabClick(msg.X)
+				return m, nil
+			} else if m.editing {
 				if msg.Y == 1 {
 					m.input.SetCursor(max(msg.X-len(spreadsheet.CellName(m.row+1, m.column+1))-3, 0))
 				}
@@ -793,14 +804,11 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.scrollToSelection()
 	case "tab", "shift+tab":
 		if len(m.book.Sheets) > 1 {
-			m.selecting = false
 			step := 1
 			if key == "shift+tab" {
 				step = len(m.book.Sheets) - 1
 			}
-			m.sheet = (m.sheet + step) % len(m.book.Sheets)
-			m.row, m.column, m.rowOffset, m.columnOffset = 0, 0, 0, 0
-			m.computeValues()
+			m.switchSheet((m.sheet + step) % len(m.book.Sheets))
 		}
 	case "f":
 		m.showFormulas = !m.showFormulas
@@ -1081,6 +1089,7 @@ func (m *spreadsheetModel) setBook(book spreadsheet.Spreadsheet) {
 	if index, err := spreadsheet.SheetIndex(book, name); err == nil && name != "" {
 		m.sheet = index
 	}
+	m.syncSheetTabStart()
 	m.status, m.errMessage, m.closeWarning = "", "", false
 	m.computeValues()
 	m.normalizeSpanCursor()
@@ -1128,6 +1137,7 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 	if index, err := spreadsheet.SheetIndex(m.book, selectedSheet); err == nil {
 		m.sheet = index
 	}
+	m.syncSheetTabStart()
 	m.status, m.errMessage, m.closeWarning = "", "", false
 	m.computeValues()
 	m.normalizeSpanCursor()
@@ -1158,6 +1168,7 @@ func (m *spreadsheetModel) undo() tea.Cmd {
 		m.bufferUndo = m.bufferUndo[:len(m.bufferUndo)-1]
 		m.status, m.errMessage = "Undid spreadsheet edit", ""
 		m.sheet = min(max(m.sheet, 0), len(m.book.Sheets)-1)
+		m.syncSheetTabStart()
 		m.computeValues()
 		m.normalizeSpanCursor()
 		m.scrollToSelection()
@@ -1182,6 +1193,7 @@ func (m *spreadsheetModel) redo() tea.Cmd {
 		m.bufferRedo = m.bufferRedo[:len(m.bufferRedo)-1]
 		m.status, m.errMessage = "Redid spreadsheet edit", ""
 		m.sheet = min(max(m.sheet, 0), len(m.book.Sheets)-1)
+		m.syncSheetTabStart()
 		m.computeValues()
 		m.normalizeSpanCursor()
 		m.scrollToSelection()
@@ -1344,6 +1356,7 @@ func (m *spreadsheetModel) gotoSearchMatch() {
 	}
 	m.sheet, m.row, m.column = match.sheet, match.row, match.column
 	m.normalizeSpanCursor()
+	m.syncSheetTabStart()
 	m.computeValues()
 	rows, columns := m.sheetDimensions(m.sheet)
 	if match.row >= rows || match.column >= columns {
@@ -1424,7 +1437,11 @@ func (m *spreadsheetModel) visibleRows() int {
 	if m.pdfPrompt != promptNone {
 		promptRows = 1
 	}
-	return max(1, m.height-spreadsheetChromeLines-promptRows)
+	tabRows := 0
+	if m.showSheetTabs() {
+		tabRows = 1
+	}
+	return max(1, m.height-spreadsheetChromeLines-promptRows-tabRows)
 }
 
 func (m *spreadsheetModel) visibleColumns() int {
@@ -1583,6 +1600,190 @@ func (m *spreadsheetModel) renderGrid() string {
 	return gridBuf.String()
 }
 
+func (m *spreadsheetModel) showSheetTabs() bool {
+	return !m.suppressTabs && m.loaded && len(m.book.Sheets) > 0
+}
+
+// switchSheet is the single navigation path for Tab, mouse tab clicks, and
+// any other sheet change: it resets the cursor, recomputes values, and keeps
+// the tab window on the active sheet. It never saves or edits the workbook,
+// so buffered changes and undo history carry over.
+func (m *spreadsheetModel) switchSheet(index int) {
+	if !m.showSheetTabs() {
+		return
+	}
+	m.sheet = min(max(index, 0), len(m.book.Sheets)-1)
+	m.selecting = false
+	m.row, m.column, m.rowOffset, m.columnOffset = 0, 0, 0, 0
+	m.syncSheetTabStart()
+	m.computeValues()
+}
+
+func (m *spreadsheetModel) sheetTabRow() int {
+	return 4 + 1 + m.visibleRows()
+}
+
+func (m *spreadsheetModel) syncSheetTabStart() {
+	if !m.showSheetTabs() {
+		m.sheetTabStart = 0
+		return
+	}
+	m.sheetTabStart = m.computeSheetTabLayout(m.sheetTabStart).start
+}
+
+const sheetTabChevronWidth = 3
+
+type sheetTabHit struct {
+	index, start, end int
+}
+
+type sheetTabLayout struct {
+	hits               []sheetTabHit
+	prevStart, prevEnd int
+	nextStart, nextEnd int
+	overflow           bool
+	start              int
+}
+
+func sheetTabWidth(name string, tabArea int) int {
+	return min(runewidth.StringWidth(name)+4, tabArea)
+}
+
+// computeSheetTabLayout lays out the tab strip for the given window start,
+// shifting the window only as far as needed to keep the active tab visible.
+// It is pure, so rendering and mouse hit-testing always agree.
+func (m *spreadsheetModel) computeSheetTabLayout(start int) sheetTabLayout {
+	layout := sheetTabLayout{prevStart: -1, prevEnd: -1, nextStart: -1, nextEnd: -1}
+	if !m.showSheetTabs() || m.width <= 4 {
+		return layout
+	}
+	available := m.width - 4
+	names := make([]string, len(m.book.Sheets))
+	for i, sheet := range m.book.Sheets {
+		names[i] = sanitizeTerminalLine(sheet.Name)
+	}
+	total := 0
+	for i, name := range names {
+		if i > 0 {
+			total++
+		}
+		total += sheetTabWidth(name, available)
+	}
+	layout.overflow = total > available
+	tabArea := available
+	if layout.overflow {
+		tabArea -= 2 * sheetTabChevronWidth
+	}
+	if tabArea < 1 {
+		tabArea = 1
+	}
+	fitWindow := func(from int) []int {
+		window := []int{from}
+		used := sheetTabWidth(names[from], tabArea)
+		for index := from + 1; index < len(names); index++ {
+			width := sheetTabWidth(names[index], tabArea)
+			if used+1+width > tabArea {
+				break
+			}
+			window = append(window, index)
+			used += 1 + width
+		}
+		return window
+	}
+	start = min(max(start, 0), len(names)-1)
+	for {
+		window := fitWindow(start)
+		if m.sheet >= start && m.sheet < start+len(window) {
+			layout.start = start
+			break
+		}
+		if m.sheet < start {
+			start = m.sheet
+		} else {
+			start++
+		}
+	}
+	window := fitWindow(layout.start)
+	pos := 0
+	if layout.overflow {
+		if layout.start > 0 {
+			layout.prevStart, layout.prevEnd = 0, sheetTabChevronWidth
+		}
+		pos = sheetTabChevronWidth
+	}
+	for _, index := range window {
+		end := pos + sheetTabWidth(names[index], tabArea)
+		layout.hits = append(layout.hits, sheetTabHit{index: index, start: pos, end: end})
+		pos = end + 1
+	}
+	if layout.overflow && window[len(window)-1] < len(names)-1 {
+		layout.nextStart, layout.nextEnd = pos-1, pos-1+sheetTabChevronWidth
+	}
+	return layout
+}
+
+func (m *spreadsheetModel) renderSheetTabs() string {
+	layout := m.computeSheetTabLayout(m.sheetTabStart)
+	var line strings.Builder
+	if layout.overflow {
+		if layout.prevStart >= 0 {
+			line.WriteString(m.theme.Muted.Render(" < "))
+		} else {
+			line.WriteString("   ")
+		}
+	}
+	for i, hit := range layout.hits {
+		if i > 0 {
+			line.WriteString("│")
+		}
+		name := sanitizeTerminalLine(m.book.Sheets[hit.index].Name)
+		width := hit.end - hit.start
+		if width <= 4 {
+			text := runewidth.Truncate(name, width, "…")
+			if hit.index == m.sheet {
+				line.WriteString(m.theme.Selection.Render(text))
+			} else {
+				line.WriteString(m.theme.Muted.Render(text))
+			}
+			continue
+		}
+		label := runewidth.Truncate(name, width-4, "…")
+		if hit.index == m.sheet {
+			line.WriteString(m.theme.Selection.Render("[ " + label + " ]"))
+		} else {
+			line.WriteString(m.theme.Muted.Render("  " + label + "  "))
+		}
+	}
+	if layout.overflow {
+		if layout.nextStart >= 0 {
+			line.WriteString(m.theme.Muted.Render(" > "))
+		} else {
+			line.WriteString("   ")
+		}
+	}
+	return line.String()
+}
+
+func (m *spreadsheetModel) handleSheetTabClick(x int) bool {
+	layout := m.computeSheetTabLayout(m.sheetTabStart)
+	contentX := x - 2
+	if layout.prevStart >= 0 && contentX >= layout.prevStart && contentX < layout.prevEnd {
+		m.switchSheet(m.sheet - 1)
+		return true
+	}
+	if layout.nextStart >= 0 && contentX >= layout.nextStart && contentX < layout.nextEnd {
+		m.switchSheet(m.sheet + 1)
+		return true
+	}
+	for _, hit := range layout.hits {
+		if contentX >= hit.start && contentX < hit.end {
+			m.switchSheet(hit.index)
+			return true
+		}
+	}
+	return false
+}
+
 func (m *spreadsheetModel) renderStatus() string {
 	status := m.status
 	if m.errMessage != "" {
@@ -1726,11 +1927,18 @@ func (m *spreadsheetModel) viewContent() string {
 	if m.charts.mode != chartClosed {
 		return m.viewCharts()
 	}
-	if m.width < 20 || m.height < spreadsheetChromeLines+1 {
+	minHeight := spreadsheetChromeLines + 1
+	if m.showSheetTabs() {
+		minHeight++
+	}
+	if m.width < 20 || m.height < minHeight {
 		return "Terminal too small. Press q to quit."
 	}
 	shortcuts := m.renderHelp() + "\n" + m.renderFormulaBar()
 	content := m.renderGrid()
+	if m.showSheetTabs() {
+		content += "\n" + m.renderSheetTabs()
+	}
 	if m.pdfPrompt != promptNone {
 		content = m.pdfInput.View() + "\n" + content
 	}
