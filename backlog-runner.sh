@@ -84,7 +84,15 @@ $details"
       [[ -z "$(git status --porcelain | grep -v '^.. backlog/' || true)" ]] || { echo "Blocked run left non-Backlog changes; stopping instead of discarding them."; exit 1; }
       git add -A && git commit -q -m "$id: blocked, labelled $SKIP_LABEL"
       git push -q -u "$REMOTE" "$task_branch" || { echo "Push of blocked branch $task_branch failed; stopping."; exit 1; }
-      echo "  pushed $task_branch (bookkeeping only, no PR); next task still branches off $parent."
+      pr_url="$(gh pr create --base "$parent" --head "$task_branch" --title "$id: blocked, labelled $SKIP_LABEL" \
+        --body "Bookkeeping only: $id is blocked and labelled $SKIP_LABEL, so auto mode skips it.
+
+Reason: ${reason:-no reason given}
+
+Stacked on \`$parent\` — merge that PR first, then this one.")" \
+        || { echo "gh pr create failed for blocked $task_branch (branch is pushed); stopping."; exit 1; }
+      echo "  pushed $task_branch, PR: $pr_url (bookkeeping only); next task branches off $task_branch."
+      parent="$task_branch"
       blocked=true; break
     fi
     if bash -c "$CHECK" >"$LOGS/$id.check.log" 2>&1; then passed=true; break; fi

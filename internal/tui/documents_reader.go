@@ -1767,13 +1767,12 @@ func (s *documentsScreen) readerActiveOrdinal(start, end int) int {
 	if match.row < start || match.row >= end {
 		return -1
 	}
-	before := 0
-	for _, earlier := range s.readerMatches[:s.readerMatch] {
-		if earlier.row < start {
-			before++
-		}
-	}
-	return s.readerMatch - before
+	// Matches are ordered by row, so the first visible match is the
+	// lower bound for start; the ordinal is the distance from there.
+	firstVisible := sort.Search(len(s.readerMatches), func(i int) bool {
+		return s.readerMatches[i].row >= start
+	})
+	return s.readerMatch - firstVisible
 }
 
 func (s *documentsScreen) readerContentView() string {

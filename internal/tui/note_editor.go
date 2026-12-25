@@ -210,11 +210,11 @@ func (n *noteEditor) restylePreviewMatch(index int) {
 	}
 	activeOrdinal := -1
 	if index == n.previewMatch {
+		// Matches are ordered by row, so same-row predecessors are the
+		// contiguous entries immediately before index.
 		activeOrdinal = 0
-		for _, earlier := range n.previewMatches[:index] {
-			if earlier.row == match.row {
-				activeOrdinal++
-			}
+		for i := index - 1; i >= 0 && n.previewMatches[i].row == match.row; i-- {
+			activeOrdinal++
 		}
 	}
 	n.previewHighlighted[match.row] = highlightLineWithMatcherActive(

@@ -724,6 +724,32 @@ func TestDocumentReaderActiveMatchTracksSameLineAndOffscreenHits(t *testing.T) {
 	}
 }
 
+func TestActiveOrdinalsUseVisibleWindowOnly(t *testing.T) {
+	screen := newDocumentsScreen(nil, "", nil, tuitheme.Resolve(config.Theme{Mode: "dark"}), 10)
+	screen.readerMatches = []renderedMatch{{row: 0}, {row: 0}, {row: 1}, {row: 5}, {row: 5}, {row: 9}}
+	for _, tc := range []struct {
+		active, start, end, want int
+	}{
+		{0, 0, 2, 0}, {1, 0, 2, 1}, {2, 0, 2, 2}, {3, 2, 6, 0}, {4, 2, 6, 1}, {5, 2, 6, -1}, {3, 6, 10, -1},
+	} {
+		screen.readerMatch = tc.active
+		if got := screen.readerActiveOrdinal(tc.start, tc.end); got != tc.want {
+			t.Fatalf("readerActiveOrdinal(active=%d, %d:%d) = %d, want %d", tc.active, tc.start, tc.end, got, tc.want)
+		}
+	}
+	screen.previewMatches = []renderedMatch{{page: 0, row: 1}, {page: 0, row: 3}, {page: 1, row: 0}, {page: 1, row: 2}, {page: 1, row: 2}, {page: 2, row: 0}}
+	for _, tc := range []struct {
+		active, page, first, last, want int
+	}{
+		{1, 0, 0, 4, 1}, {2, 1, 0, 3, 0}, {4, 1, 0, 3, 2}, {3, 1, 1, 3, 0}, {5, 1, 0, 3, -1}, {4, 1, 3, 4, -1},
+	} {
+		screen.editPage, screen.previewMatch = tc.page, tc.active
+		if got := screen.previewActiveOrdinal(tc.first, tc.last); got != tc.want {
+			t.Fatalf("previewActiveOrdinal(active=%d, page=%d, %d:%d) = %d, want %d", tc.active, tc.page, tc.first, tc.last, got, tc.want)
+		}
+	}
+}
+
 func TestSpreadsheetHighlightedFormulaUsesDisplayWidth(t *testing.T) {
 	previousProfile := terminalColorProfile
 	terminalColorProfile = colorprofile.TrueColor

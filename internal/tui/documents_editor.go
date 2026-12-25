@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -493,13 +494,14 @@ func (s *documentsScreen) previewActiveOrdinal(first, last int) int {
 	if match.page != s.editPage || match.row < first || match.row >= last {
 		return -1
 	}
-	before := 0
-	for _, earlier := range s.previewMatches[:s.previewMatch] {
-		if earlier.page < s.editPage || earlier.page == s.editPage && earlier.row < first {
-			before++
-		}
-	}
-	return s.previewMatch - before
+	// Matches are ordered by page then row, so the first visible match is
+	// the lower bound for (editPage, first); the ordinal is the distance
+	// from there. Binary search keeps redraws independent of earlier pages.
+	firstVisible := sort.Search(len(s.previewMatches), func(i int) bool {
+		m := s.previewMatches[i]
+		return m.page > s.editPage || m.page == s.editPage && m.row >= first
+	})
+	return s.previewMatch - firstVisible
 }
 
 func (s *documentsScreen) gotoPreviewMatch() {
