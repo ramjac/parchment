@@ -315,16 +315,22 @@ GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkReaderSecti
 GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkNovelDocumentScreen/ScrolledReaderEditorRefusal' -benchmem -benchtime=1x -count=3
 ```
 
-Large documents still render and retain all lines in one background operation
-at open and on width changes. While it runs, input is handled with a bounded
-queue and resize requests are coalesced, but navigation waits for completion.
+The reader has since added safe provisional content and progressive rendering
+in batches while the full document render continues in the background. Input
+is queued with a bound; scrolling and section navigation can proceed as batches
+arrive, while End and whole-document search wait for completion. On successful
+width reflow, the prior reader position is restored, though the full document
+is rendered again. After loading, eligible documents use a checkpoint-backed
+source to reconstruct distant rendered windows and perform rendered-text
+search asynchronously; the search index is optional and bounded, with a
+background scan fallback. Ineligible documents retain the full render.
+
 Private-block stripping checks cancellation during its scan,
 embedded-reference expansion checks between references, and Glamour's tree
 walk checks between registered nodes. Individual chart or node renders and
-the whole-document fallback layout remain non-interruptible. The streaming
-path checks cancellation between tree nodes and flushes completed blocks.
-Search still scans all rendered lines, and no bounded on-demand rendering
-cache is implemented.
+the whole-document fallback layout remain non-interruptible. Parsing,
+expanded block buffers, spreadsheet evaluation state, and temporary image
+decoding are not yet fully bounded or cancellable.
 Large-document search retains at most 1,048,576 matches and reports an error
 instead of presenting a partial count when that limit is exceeded.
 After bounding the search results and storing only rows for reader navigation,

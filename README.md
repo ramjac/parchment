@@ -56,7 +56,9 @@ Ensure `$(go env GOPATH)/bin` is on your `PATH`. Confirm the installation with
   configuration, and the features shown in the examples.
 - [Technical Guide](docs/Technical_Guide.md) — architecture and the Markdown
   artifact format, including the reserved code-block conventions.
-- [Future Work](FutureWork.md) — remaining roadmap items and acceptance
-  criteria.
+- [Backlog](backlog/) — planned work, acceptance criteria, and release
+  milestones, managed with the `backlog` CLI.
+- [Planning Guide](docs/Planning_Guide.md) — where durable project guidance
+  lives and how planned work is recorded.
 - [Example artifacts](examples/) — complete note, document, spreadsheet, and
   presentation files.

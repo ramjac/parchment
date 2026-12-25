@@ -98,25 +98,26 @@ type editorSnapshot struct {
 
 // Model is a line-based rune buffer text editor with micro-style visual selections.
 type Model struct {
-	Lines           [][]rune
-	Cursor          Point
-	Selection       Selection
-	StickyCol       int
-	TopLine         int
-	TopRowOffset    int
-	Width           int
-	Height          int
-	Focused         bool
-	Placeholder     string
-	ShowLineNums    bool
-	Style           lipgloss.Style
-	SelectStyle     lipgloss.Style
-	CursorStyle     lipgloss.Style
-	MatchStyle      lipgloss.Style
-	markdown        markdownPalette
-	searchMatches   []MatchSpan
-	activeMatch     int
-	contentRevision uint64
+	Lines            [][]rune
+	Cursor           Point
+	Selection        Selection
+	StickyCol        int
+	TopLine          int
+	TopRowOffset     int
+	Width            int
+	Height           int
+	Focused          bool
+	Placeholder      string
+	ShowLineNums     bool
+	Style            lipgloss.Style
+	SelectStyle      lipgloss.Style
+	CursorStyle      lipgloss.Style
+	MatchStyle       lipgloss.Style
+	ActiveMatchStyle lipgloss.Style
+	markdown         markdownPalette
+	searchMatches    []MatchSpan
+	activeMatch      int
+	contentRevision  uint64
 	// content tracks the buffer's fingerprint incrementally so that
 	// equivalence with the saved state is an O(1) check instead of a
 	// full-buffer comparison on every frame.
@@ -280,15 +281,16 @@ func NewWithUndoLimit(limit int) Model {
 		limit = defaultUndoLimit
 	}
 	m := Model{
-		Lines:       [][]rune{{}},
-		Width:       80,
-		Height:      20,
-		Focused:     true,
-		SelectStyle: lipgloss.NewStyle().Reverse(true),
-		CursorStyle: lipgloss.NewStyle().Reverse(true),
-		MatchStyle:  lipgloss.NewStyle().Reverse(true),
-		activeMatch: -1,
-		undoLimit:   limit,
+		Lines:            [][]rune{{}},
+		Width:            80,
+		Height:           20,
+		Focused:          true,
+		SelectStyle:      lipgloss.NewStyle().Reverse(true),
+		CursorStyle:      lipgloss.NewStyle().Reverse(true),
+		MatchStyle:       lipgloss.NewStyle().Reverse(true),
+		ActiveMatchStyle: lipgloss.NewStyle().Reverse(true).Bold(true),
+		activeMatch:      -1,
+		undoLimit:        limit,
 	}
 	m.rebuildContent()
 	return m
@@ -300,6 +302,7 @@ func (m *Model) SetTheme(theme theme.Theme) {
 	m.SelectStyle = theme.Selection
 	m.CursorStyle = theme.Cursor
 	m.MatchStyle = theme.Match
+	m.ActiveMatchStyle = theme.ActiveMatch
 	m.markdown = editorMarkdownPalette(theme)
 }
 
@@ -381,16 +384,25 @@ func (m *Model) SetActiveMatch(index int) bool {
 	return true
 }
 
-func (m Model) isSearchMatch(point Point) bool {
+func (m Model) searchMatchIndex(point Point) int {
 	i := sort.Search(len(m.searchMatches), func(i int) bool {
 		start := m.searchMatches[i].Start
 		return start.Line > point.Line || start.Line == point.Line && start.Col > point.Col
 	})
 	if i == 0 {
-		return false
+		return -1
 	}
 	match := m.searchMatches[i-1]
-	return point.Line == match.Start.Line && point.Col >= match.Start.Col && point.Col < match.End.Col
+	if point.Line == match.Start.Line && point.Col >= match.Start.Col && point.Col < match.End.Col {
+		return i - 1
+	}
+	return -1
+}
+
+func (m Model) isSearchMatch(point Point) bool { return m.searchMatchIndex(point) >= 0 }
+
+func (m Model) isActiveMatch(point Point) bool {
+	return m.activeMatch >= 0 && m.searchMatchIndex(point) == m.activeMatch
 }
 
 func cloneLines(lines [][]rune) [][]rune {
@@ -1473,6 +1485,8 @@ func (m Model) View() string {
 				text = m.SelectStyle.Render(text)
 			case 2:
 				text = m.MatchStyle.Render(text)
+			case 4:
+				text = m.ActiveMatchStyle.Render(text)
 			case 3:
 				style := m.CursorStyle
 				if color := m.markdown[currentRole].GetForeground(); color != nil {
@@ -1505,10 +1519,12 @@ func (m Model) View() string {
 			}
 
 			overlay := 0
-			if isSelected {
-				overlay = 1
+			if m.isActiveMatch(pt) {
+				overlay = 4
 			} else if m.isSearchMatch(pt) {
 				overlay = 2
+			} else if isSelected {
+				overlay = 1
 			} else if isCursor {
 				overlay = 3
 				if charStr == "" {

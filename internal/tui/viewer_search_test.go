@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/ramjac/parchment/internal/config"
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/spreadsheet"
+	tuitheme "github.com/ramjac/parchment/internal/tui/theme"
 )
 
 func TestRenderedSearchUsesSmartCaseAndANSIColumns(t *testing.T) {
@@ -69,10 +71,22 @@ func TestNotePreviewSearchFindsAndNavigatesRenderedText(t *testing.T) {
 			h.m.find.active, h.m.previewMatches, h.m.previewMatch)
 	}
 	h.key("enter")
-	h.key("n")
-	if h.m.previewMatch != 0 || !h.m.find.visible || h.m.find.active {
-		t.Fatalf("note preview next did not wrap while leaving search visible: current=%d visible=%t active=%t",
+	if !h.m.find.active || !h.m.find.visible || h.m.previewMatch != 1 {
+		t.Fatalf("note preview next did not keep Find focused: current=%d visible=%t active=%t",
 			h.m.previewMatch, h.m.find.visible, h.m.find.active)
+	}
+	h.key("enter")
+	if h.m.previewMatch != 0 || !h.m.find.active {
+		t.Fatalf("note preview next did not wrap while keeping Find focused: current=%d active=%t",
+			h.m.previewMatch, h.m.find.active)
+	}
+	h.key("up")
+	if h.m.previewMatch != 1 || !h.m.find.active {
+		t.Fatalf("note preview previous did not wrap while keeping Find focused: current=%d active=%t",
+			h.m.previewMatch, h.m.find.active)
+	}
+	if !strings.Contains(h.m.find.view(len(h.m.previewMatches), h.m.previewMatch, h.m.width), "2/2") {
+		t.Fatal("note preview counter did not track the active match")
 	}
 }
 
@@ -372,7 +386,16 @@ func TestRetainedFindQueryIsAppliedToSourceEditor(t *testing.T) {
 			h := newSearchHarness(t, kind, mode)
 			h.key("ctrl+f")
 			h.typeText("needle")
-			h.key("enter")
+			// Blur (as when stepping leaves the prompt) so the view can
+			// switch with the query retained; reopening Find reapplies it.
+			switch kind {
+			case artifact.NoteKind:
+				h.m.find.blur()
+			case artifact.DocumentKind:
+				h.m.documents.find.blur()
+			case artifact.PresentationKind:
+				h.m.deck.find.blur()
+			}
 			if kind == artifact.NoteKind {
 				h.key("f5")
 			} else {
@@ -603,6 +626,127 @@ func TestSpreadsheetEscapeDismissesBlurredFindBeforeClosing(t *testing.T) {
 	if result := driveSheet(t, m, sheetKey("esc")); result != nil || m.find.visible || m.closeWarning {
 		t.Fatalf("Escape closed the workbook instead of Find: result=%#v visible=%t warning=%t",
 			result, m.find.visible, m.closeWarning)
+	}
+}
+
+func TestHighlightLinesActiveDistinguishesCurrentMatch(t *testing.T) {
+	previousProfile := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previousProfile })
+	style := tuitheme.Resolve(config.Theme{Mode: "dark"})
+	got := highlightLinesActive([]string{"alpha alpha alpha"}, "alpha", style, 1)
+	if len(got) != 1 || !strings.Contains(got[0], "\x1b[1;7;") || !strings.Contains(got[0], "\x1b[1;4;") {
+		t.Fatalf("active match not distinguished: %q", got)
+	}
+	if !regexp.MustCompile(`\x1b\[1;7;[^m]*malpha\x1b\[m`).MatchString(got[0]) {
+		t.Fatalf("reverse styling should mark an occurrence: %q", got[0])
+	}
+	inactive := highlightLinesActive([]string{"alpha alpha"}, "alpha", style, -1)
+	if strings.Contains(inactive[0], "\x1b[1;7;") {
+		t.Fatalf("no active match should render reverse video: %q", inactive[0])
+	}
+}
+
+func TestNotePreviewActiveMatchTracksOffscreenHitsAndDismissal(t *testing.T) {
+	previousProfile := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previousProfile })
+	n := newNoteEditor(10, tuitheme.Resolve(config.Theme{Mode: "dark"}))
+	n.preview.SetWidth(40)
+	n.preview.SetHeight(2)
+	n.previewContent = "phrase one phrase two\nfiller\nfiller\nfiller\nfiller\nphrase last"
+	n.find.input.SetValue("phrase")
+	n.searchPreview("phrase")
+	if len(n.previewMatches) != 3 || n.previewMatch != 0 || n.preview.YOffset() != 0 {
+		t.Fatalf("initial preview search: matches=%+v current=%d offset=%d", n.previewMatches, n.previewMatch, n.preview.YOffset())
+	}
+	if !strings.Contains(n.previewHighlighted[0], "\x1b[1;7;") {
+		t.Fatalf("first occurrence not active: %q", n.previewHighlighted[0])
+	}
+	n.movePreviewMatch(1)
+	if n.previewMatch != 1 || n.preview.YOffset() != 0 || !strings.Contains(n.find.view(3, n.previewMatch, 80), "2/3") {
+		t.Fatalf("same-line next: current=%d offset=%d", n.previewMatch, n.preview.YOffset())
+	}
+	if !regexp.MustCompile(`\x1b\[1;7;[^m]*mphrase\x1b\[m`).MatchString(n.previewHighlighted[0]) {
+		t.Fatalf("second occurrence not active: %q", n.previewHighlighted[0])
+	}
+	n.movePreviewMatch(1)
+	if n.previewMatch != 2 || n.preview.YOffset() != 4 {
+		t.Fatalf("offscreen next: current=%d offset=%d", n.previewMatch, n.preview.YOffset())
+	}
+	if strings.Contains(n.previewHighlighted[0], "\x1b[1;7;") || !strings.Contains(n.previewHighlighted[5], "\x1b[1;7;") {
+		t.Fatalf("active styling did not move to the offscreen hit: %q / %q", n.previewHighlighted[0], n.previewHighlighted[5])
+	}
+	n.movePreviewMatch(-1)
+	n.movePreviewMatch(-1)
+	if n.previewMatch != 0 || n.preview.YOffset() != 0 {
+		t.Fatalf("backward wrap: current=%d offset=%d", n.previewMatch, n.preview.YOffset())
+	}
+	n.find.close()
+	n.searchPreview("")
+	if len(n.previewMatches) != 0 || n.previewMatch != -1 || strings.Contains(n.previewHighlighted[0], "\x1b[1;7;") || strings.Contains(n.previewHighlighted[0], "\x1b[1;4;") {
+		t.Fatalf("dismissal left stale highlighting: matches=%+v current=%d highlighted=%q", n.previewMatches, n.previewMatch, n.previewHighlighted[0])
+	}
+}
+
+func TestDocumentReaderActiveMatchTracksSameLineAndOffscreenHits(t *testing.T) {
+	previousProfile := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previousProfile })
+	screen := newDocumentsScreen(nil, "", nil, tuitheme.Resolve(config.Theme{Mode: "dark"}), 10)
+	screen.reader.SetWidth(40)
+	screen.reader.SetHeight(2)
+	screen.readerLines = []string{"alpha alpha", "filler", "alpha last", "filler"}
+	screen.showReaderContent()
+	screen.find.visible = true
+	screen.find.input.SetValue("alpha")
+	screen.readerMatches = []renderedMatch{{row: 0}, {row: 0}, {row: 2}}
+	screen.readerMatch = 1
+	view := screen.readerContentView()
+	if !regexp.MustCompile(`\x1b\[1;7;[^m]*malpha\x1b\[m`).MatchString(view) || !strings.Contains(view, "\x1b[1;4;") {
+		t.Fatalf("second occurrence on the line should be active: %q", view)
+	}
+	screen.moveReaderMatch(1)
+	if screen.readerMatch != 2 || screen.readerOffset() != 2 {
+		t.Fatalf("offscreen next: current=%d offset=%d", screen.readerMatch, screen.readerOffset())
+	}
+	view = screen.readerContentView()
+	if !strings.Contains(view, "\x1b[1;7;") || !strings.Contains(screen.find.view(3, screen.readerMatch, 80), "3/3") {
+		t.Fatalf("offscreen match not active: %q", view)
+	}
+	screen.moveReaderMatch(1)
+	if screen.readerMatch != 0 || screen.readerOffset() != 0 {
+		t.Fatalf("forward wrap: current=%d offset=%d", screen.readerMatch, screen.readerOffset())
+	}
+	screen.moveReaderMatch(-1)
+	if screen.readerMatch != 2 || screen.readerOffset() != 2 {
+		t.Fatalf("backward wrap: current=%d offset=%d", screen.readerMatch, screen.readerOffset())
+	}
+}
+
+func TestActiveOrdinalsUseVisibleWindowOnly(t *testing.T) {
+	screen := newDocumentsScreen(nil, "", nil, tuitheme.Resolve(config.Theme{Mode: "dark"}), 10)
+	screen.readerMatches = []renderedMatch{{row: 0}, {row: 0}, {row: 1}, {row: 5}, {row: 5}, {row: 9}}
+	for _, tc := range []struct {
+		active, start, end, want int
+	}{
+		{0, 0, 2, 0}, {1, 0, 2, 1}, {2, 0, 2, 2}, {3, 2, 6, 0}, {4, 2, 6, 1}, {5, 2, 6, -1}, {3, 6, 10, -1},
+	} {
+		screen.readerMatch = tc.active
+		if got := screen.readerActiveOrdinal(tc.start, tc.end); got != tc.want {
+			t.Fatalf("readerActiveOrdinal(active=%d, %d:%d) = %d, want %d", tc.active, tc.start, tc.end, got, tc.want)
+		}
+	}
+	screen.previewMatches = []renderedMatch{{page: 0, row: 1}, {page: 0, row: 3}, {page: 1, row: 0}, {page: 1, row: 2}, {page: 1, row: 2}, {page: 2, row: 0}}
+	for _, tc := range []struct {
+		active, page, first, last, want int
+	}{
+		{1, 0, 0, 4, 1}, {2, 1, 0, 3, 0}, {4, 1, 0, 3, 2}, {3, 1, 1, 3, 0}, {5, 1, 0, 3, -1}, {4, 1, 3, 4, -1},
+	} {
+		screen.editPage, screen.previewMatch = tc.page, tc.active
+		if got := screen.previewActiveOrdinal(tc.first, tc.last); got != tc.want {
+			t.Fatalf("previewActiveOrdinal(active=%d, page=%d, %d:%d) = %d, want %d", tc.active, tc.page, tc.first, tc.last, got, tc.want)
+		}
 	}
 }
 

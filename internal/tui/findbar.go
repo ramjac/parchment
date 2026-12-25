@@ -247,22 +247,50 @@ func highlightLine(line, query string, style Theme) string {
 }
 
 func highlightLineWithMatcher(line string, matcher textMatcher, style Theme) string {
-	matches := matcher.matches(ansi.Strip(line))
+	return highlightLineWithMatches(line, matcher.matches(ansi.Strip(line)), style, -1)
+}
+
+func highlightLineWithMatcherActive(line string, matcher textMatcher, style Theme, activeOrdinal int) string {
+	return highlightLineWithMatches(line, matcher.matches(ansi.Strip(line)), style, activeOrdinal)
+}
+
+// highlightLineWithMatches styles every match with style.Match except the
+// match at activeOrdinal (zero-based within this line, -1 for none), which
+// uses style.ActiveMatch.
+func highlightLineWithMatches(line string, matches []textMatch, style Theme, activeOrdinal int) string {
 	for i := len(matches) - 1; i >= 0; i-- {
 		match := matches[i]
 		prefix := ansi.Truncate(line, match.startCol, "")
 		middle := ansi.Truncate(ansi.TruncateLeft(line, match.startCol, ""), match.endCol-match.startCol, "")
 		suffix := ansi.TruncateLeft(line, match.endCol, "")
-		line = prefix + style.Match.Render(ansi.Strip(middle)) + suffix
+		matchStyle := style.Match
+		if i == activeOrdinal {
+			matchStyle = style.ActiveMatch
+		}
+		line = prefix + matchStyle.Render(ansi.Strip(middle)) + suffix
 	}
 	return line
 }
 
 func highlightLines(lines []string, query string, style Theme) []string {
+	return highlightLinesActive(lines, query, style, -1)
+}
+
+// highlightLinesActive styles matches like highlightLines, except the match
+// at activeOrdinal (zero-based across lines, in content order) uses
+// style.ActiveMatch. Only the given lines are scanned.
+func highlightLinesActive(lines []string, query string, style Theme, activeOrdinal int) []string {
 	result := make([]string, len(lines))
 	matcher := newTextMatcher(query)
+	seen := 0
 	for i, line := range lines {
-		result[i] = highlightLineWithMatcher(line, matcher, style)
+		matches := matcher.matches(ansi.Strip(line))
+		perLine := -1
+		if activeOrdinal >= 0 && activeOrdinal < seen+len(matches) {
+			perLine = activeOrdinal - seen
+		}
+		result[i] = highlightLineWithMatches(line, matches, style, perLine)
+		seen += len(matches)
 	}
 	return result
 }
