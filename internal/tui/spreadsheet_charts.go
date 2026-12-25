@@ -392,6 +392,7 @@ func (m *spreadsheetModel) viewChartForm() string {
 	grid := *m
 	grid.width = left + 4
 	grid.height = height + spreadsheetChromeLines - 1
+	grid.suppressTabs = true
 	grid.scrollToSelection()
 	gridLines := strings.Split(grid.renderGrid(), "\n")
 	for i := range form {
