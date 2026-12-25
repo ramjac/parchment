@@ -9,7 +9,7 @@
 #                                             # arguments override the 'manual' label)
 set -euo pipefail
 
-MODEL="${MODEL:-halo-lemo/Muse-Glimmer-1.5-30B-GGUF}"
+MODEL="${MODEL:-halo-lemo/Muse-Glimmer-1.5-30B-GGUF-Q8_0}"
 SMALL_MODEL="${SMALL_MODEL:-halo-flm/qwen4:35b-a3b}"
 CHECK="${CHECK:-./scripts/check.sh}"
 REMOTE="${REMOTE:-origin}"
@@ -23,6 +23,11 @@ mkdir -p "$LOGS"
 
 command -v gh >/dev/null || { echo "gh CLI not found; needed to push branches and open PRs."; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "gh is not authenticated; run 'gh auth login' first."; exit 1; }
+
+available_models="$(crush models 2>/dev/null || true)"
+for m in "$MODEL" "$SMALL_MODEL"; do
+  grep -Fxq "$m" <<<"$available_models" || { echo "Model $m not found via 'crush models' (display names such as 'Muse 1.5' are not accepted by crush run -m; use the provider/model id from crushrc)."; exit 1; }
+done
 
 start_branch="$(git branch --show-current)"
 [[ -n "$start_branch" ]] || { echo "Detached HEAD; check out a branch (normally main) first."; exit 1; }
@@ -72,11 +77,17 @@ If any acceptance criterion needs something unavailable in this environment (ano
   prompt="$rules
 
 $details"
-  cont=(); passed=false; blocked=false
+  cont=(); passed=false; blocked=false; agent_failed=false
 
   for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
-    timeout "$TIMEOUT" crush run -y -q -m "$MODEL" --small-model "$SMALL_MODEL" "${cont[@]}" "$prompt" \
-      >>"$LOGS/$id.agent.log" 2>&1 || echo "  agent run $attempt exited non-zero"
+    if timeout "$TIMEOUT" crush run -y -q -m "$MODEL" --small-model "$SMALL_MODEL" "${cont[@]}" "$prompt" >>"$LOGS/$id.agent.log" 2>&1; then
+      agent_failed=false
+    else
+      echo "  agent run $attempt exited non-zero; skipping checks"
+      agent_failed=true
+      (( attempt < MAX_ATTEMPTS )) && continue
+      break
+    fi
     if [[ -f "$BLOCKED_FILE" ]]; then
       reason="$(head -n1 "$BLOCKED_FILE")"; rm -f "$BLOCKED_FILE"
       backlog task edit "$id" --append-notes "Runner: BLOCKED — ${reason:-no reason given}" --add-label "$SKIP_LABEL" -s "$TODO" >/dev/null || true
@@ -105,6 +116,11 @@ $(tail -n 150 "$LOGS/$id.check.log")"
   done
 
   if $blocked; then continue; fi
+
+  if $agent_failed; then
+    backlog task edit "$id" --append-notes "Runner: agent exited non-zero after $MAX_ATTEMPTS attempts; checks were not run." >/dev/null || true
+    echo "Stopped at $id: agent exited non-zero after $MAX_ATTEMPTS attempts. Branch $task_branch left checked out with uncommitted changes. Logs: $LOGS"; exit 1
+  fi
 
   if ! $passed; then
     backlog task edit "$id" --append-notes "Runner: checks still failing after $MAX_ATTEMPTS attempts." >/dev/null || true
