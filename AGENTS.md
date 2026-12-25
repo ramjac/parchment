@@ -84,7 +84,8 @@ territory. The same artifact can be opened by Parchment or by any text editor.
 ## Large-artifact performance
 
 Artifacts can be book-length. Existing code does not yet meet all of these
-rules (see `FutureWork.md`), but new and changed code must not add to the gap.
+rules; open large-artifact investigations are tracked in the Backlog's
+Parchment 2.0 milestone. New and changed code must not add to the gap.
 
 - **Scale work with the change, not the artifact.** Per-keystroke, per-edit,
   and per-frame paths must not copy, rebuild, re-render, or compare the whole
@@ -138,6 +139,17 @@ For current commands and user workflows, see the [User Guide](docs/User_Guide.md
 - Changes to `main` must only be integrated by merging a Pull Request on GitHub.
   Never commit directly to `main` or update it outside a GitHub Pull Request
   merge.
+- Track planned work and accepted project decisions in Backlog records under
+  `backlog/`; use the `backlog` CLI rather than editing task or decision files
+  directly. Durable design and architecture constraints remain in this file
+  and the linked guides. See `docs/Planning_Guide.md` for where work is
+  recorded, and start from `backlog agent-instructions` (then the
+  `task-execution` guide) when working a task: find ready work with
+  `backlog task list --ready` / `backlog task flow --json`, read it with
+  `backlog task view TASK-N`, claim it with
+  `backlog task edit TASK-N -s "In Progress"`, and record its plan, progress,
+  and acceptance-criteria checks on the task via the CLI before and as you
+  work.
 - During the beta, artifact formats may change without backward-compatibility
   guarantees. Communicate breaking changes and advise users to back up files.
 - Keep note behavior in the service layer and persistence in the filesystem
@@ -205,11 +217,11 @@ For current commands and user workflows, see the [User Guide](docs/User_Guide.md
   in its reader (outline pane beside the rendered pages); a newly created
   document or a restored recovery draft opens in the editor, and leaving the
   document editor returns to the reader. The planned Document view
-  consolidation in `FutureWork.md` replaces the reader and print preview with
-  Edit and Preview tabs as specified in the
-  [TUI Design Contract](docs/TUI_Design.md#edit-and-preview-tabs); follow
-  that specification for that work. Otherwise, do not remove reader views when
-  changing editors.
+  consolidation ([TASK-6](backlog/tasks/task-6%20-%20Consolidate-Document-views-into-Edit-and-Preview-tabs.md))
+  replaces the reader and print preview with Edit and Preview tabs as
+  specified in the [TUI Design Contract](docs/TUI_Design.md#edit-and-preview-tabs);
+  follow that specification for that work. Otherwise, do not remove reader
+  views when changing editors.
 - Keep undo operations meaningful and bounded; record only successful
   operations and clear redo after a new operation. See the Technical Guide for
   saved-file history persistence and retention behavior.
