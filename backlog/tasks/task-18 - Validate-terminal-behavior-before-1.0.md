@@ -4,7 +4,11 @@ title: Validate terminal behavior before 1.0
 status: To Do
 assignee: []
 created_date: '2026-12-25T04:58:29Z'
-labels: []
+updated_date: '2026-12-25T19:53:05Z'
+field_updated_at:
+  labels: '2026-12-25T19:53:05.049Z'
+labels:
+  - manual
 milestone: m-0
 dependencies: []
 documentation:

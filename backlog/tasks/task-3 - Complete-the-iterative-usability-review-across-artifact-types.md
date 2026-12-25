@@ -4,7 +4,11 @@ title: Complete the iterative usability review across artifact types
 status: To Do
 assignee: []
 created_date: '2026-12-25T04:58:20Z'
-labels: []
+updated_date: '2026-12-25T19:53:04Z'
+field_updated_at:
+  labels: '2026-12-25T19:53:04.859Z'
+labels:
+  - manual
 milestone: m-0
 dependencies: []
 documentation:
