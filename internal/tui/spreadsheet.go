@@ -476,6 +476,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case mouseEvent:
 		if m.charts.mode == chartClosed && !m.pending && m.pdfPrompt == promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
 			if !m.editing && !m.find.active && m.showSheetTabs() && msg.Y == m.sheetTabRow() {
+				m.gridClicks.reset()
 				m.handleSheetTabClick(msg.X)
 				return m, nil
 			} else if m.editing {
@@ -1613,6 +1614,7 @@ func (m *spreadsheetModel) switchSheet(index int) {
 		return
 	}
 	m.sheet = min(max(index, 0), len(m.book.Sheets)-1)
+	m.gridClicks.reset()
 	m.selecting = false
 	m.row, m.column, m.rowOffset, m.columnOffset = 0, 0, 0, 0
 	m.syncSheetTabStart()
@@ -1676,6 +1678,9 @@ func (m *spreadsheetModel) computeSheetTabLayout(start int) sheetTabLayout {
 	}
 	if tabArea < 1 {
 		tabArea = 1
+	}
+	if !layout.overflow {
+		start = 0
 	}
 	fitWindow := func(from int) []int {
 		window := []int{from}

@@ -233,3 +233,48 @@ func TestSpreadsheetDeleteSheetLeavesCorrectTabActive(t *testing.T) {
 		t.Fatalf("tab row after last deletion: %q", line)
 	}
 }
+
+func TestSpreadsheetSheetTabSwitchResetsDoubleClickTracking(t *testing.T) {
+	m, service, _, path := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "first"}}})
+	addSheetsAndReload(t, m, service, path, "Second")
+
+	clickA1 := mouseEvent{X: m.rowHeaderWidth() + 3, Y: 4, Action: mousePress, Button: mouseLeft}
+	m.Update(clickA1)
+	if m.editing {
+		t.Fatal("single click unexpectedly started editing")
+	}
+	clickSheetTabHit(t, m, 1)
+	if m.sheet != 1 {
+		t.Fatalf("tab click expected sheet 1, got %d", m.sheet)
+	}
+	m.Update(clickA1)
+	if m.editing {
+		t.Fatal("clicking A1 after a mouse sheet switch was treated as a double-click on the old sheet")
+	}
+	if m.sheet != 1 || m.row != 0 || m.column != 0 {
+		t.Fatalf("second click should select A1 on sheet 1: sheet=%d row=%d col=%d", m.sheet, m.row, m.column)
+	}
+}
+
+func TestSpreadsheetSheetTabsResetWindowWhenWidened(t *testing.T) {
+	m, service, _, path := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "first"}}})
+	addSheetsAndReload(t, m, service, path, "Beta", "Gamma")
+	driveSheet(t, m, tea.WindowSizeMsg{Width: 20, Height: 20})
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.sheet != 2 || m.sheetTabStart != 2 {
+		t.Fatalf("narrow overflow should window to Gamma: sheet=%d start=%d", m.sheet, m.sheetTabStart)
+	}
+	driveSheet(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
+	if m.sheetTabStart != 0 {
+		t.Fatalf("widening to fit all tabs should reset the window start, got %d", m.sheetTabStart)
+	}
+	line := sheetTabLine(t, m)
+	if !strings.Contains(line, "  Sheet1  ") || !strings.Contains(line, "  Beta  ") || !strings.Contains(line, "[ Gamma ]") {
+		t.Fatalf("all tabs should render once they fit: %q", line)
+	}
+	clickSheetTabHit(t, m, 0)
+	if m.sheet != 0 {
+		t.Fatalf("Sheet1 should be reachable by mouse after widening, got sheet %d", m.sheet)
+	}
+}
