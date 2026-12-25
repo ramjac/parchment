@@ -265,12 +265,18 @@ type documentChangesState struct {
 
 // documentEditorState holds state for editing a document.
 type documentEditorState struct {
-	snapshot       document.Document
-	body           editor.Model
-	layout         document.Layout
-	images         []artifact.Image
-	workbook       spreadsheet.Workbook
-	original       editorDraft
+	snapshot document.Document
+	body     editor.Model
+	layout   document.Layout
+	// savedLayout is the layout recorded when the document was last loaded or
+	// saved; a differing layout means unsaved changes.
+	savedLayout document.Layout
+	images      []artifact.Image
+	workbook    spreadsheet.Workbook
+	// imagesDirty and workbookDirty track changes made by events the body
+	// editor does not see (image inserts, embedded workbook commits).
+	imagesDirty    bool
+	workbookDirty  bool
 	focus          editorFocus
 	toolbarIndex   int
 	prompt         promptKind
@@ -395,11 +401,6 @@ type editorDraft struct {
 	workbook     spreadsheet.Workbook
 }
 
-func (d editorDraft) equal(other editorDraft) bool {
-	return d.body == other.body && d.images == other.images && d.layout == other.layout &&
-		d.workbook.Equal(other.workbook)
-}
-
 func newDocumentEditorState(undoLimit int, theme Theme) documentEditorState {
 	body := editor.NewWithUndoLimit(undoLimit)
 	body.SetTheme(theme)
@@ -410,6 +411,7 @@ func newDocumentEditorState(undoLimit int, theme Theme) documentEditorState {
 		body:        body,
 		promptInput: prompt,
 		layout:      document.DefaultLayout(),
+		savedLayout: document.DefaultLayout(),
 	}
 }
 
@@ -497,6 +499,7 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		if msg, ok := message.(spreadsheetEmbeddedFinishedMsg); ok {
 			if msg.committed {
 				s.workbook = msg.workbook.Clone()
+				s.workbookDirty = !msg.workbook.Equal(s.snapshot.Workbook)
 				if msg.chartReferenceID != "" {
 					reference, err := spreadsheet.FormatReference(spreadsheet.Reference{
 						Kind: spreadsheet.ChartReferenceKind, ID: msg.chartReferenceID,
@@ -676,6 +679,7 @@ func (s *documentsScreen) documentReloaded(msg documentReloadedMsg) tea.Cmd {
 		}
 	} else {
 		s.snapshot = msg.document
+		s.setBodyBaseline(msg.document.Body)
 	}
 	var readerCmd tea.Cmd
 	if s.reading {
@@ -726,7 +730,11 @@ func (s *documentsScreen) imageLoaded(msg imageLoadedMsg) tea.Cmd {
 		return nil
 	}
 	s.errMessage = ""
-	s.images = document.WithImage(document.Document{Images: s.images}, msg.image).Images
+	updated := document.WithImage(document.Document{Images: s.images}, msg.image).Images
+	if !sameImages(updated, s.images) {
+		s.images = updated
+		s.imagesDirty = true
+	}
 	s.insertBlock(artifact.ImageMarkdown(msg.alt, msg.image.Name))
 	s.status = "Inserted image " + msg.image.Name
 	cmd := s.focusBody()
@@ -752,7 +760,7 @@ func (s *documentsScreen) exportPDF(path string, overwrite bool) tea.Cmd {
 	d := s.snapshot
 	tracked := len(s.snapshot.TrackedChanges) > 0 ||
 		(!s.reading && s.snapshot.Tracking &&
-			(s.body.Value() != s.original.body || !s.workbook.Equal(s.snapshot.Workbook)))
+			(!s.body.ContentEqualsSaved() || s.workbookDirty))
 	if !s.reading {
 		d = s.editorDocument()
 	}
@@ -939,15 +947,22 @@ func (s *documentsScreen) setChangeReviewContent() {
 	}
 	content := fmt.Sprintf("%s  ·  pending  ·  byte %d\n\n%s",
 		change.ID, change.Offset, sanitizeTerminalText(document.TrackingSummary(change)))
-	if change.Group != "" {
-		content += "\n\nLinked image move (reviewed together):"
-		for _, linked := range s.changes {
-			if linked.ID != change.ID && linked.Group == change.Group {
-				content += "\n\n" + sanitizeTerminalText(document.TrackingSummary(linked))
-			}
+	if change.Group == "" {
+		s.changeReview.SetContent(wrapReviewText(content, max(s.changeReview.Width(), 1)))
+		s.changeReview.GotoTop()
+		return
+	}
+	var builder strings.Builder
+	builder.Grow(len(content) + 64)
+	builder.WriteString(content)
+	builder.WriteString("\n\nLinked image move (reviewed together):")
+	for _, linked := range s.changes {
+		if linked.ID != change.ID && linked.Group == change.Group {
+			builder.WriteString("\n\n")
+			builder.WriteString(sanitizeTerminalText(document.TrackingSummary(linked)))
 		}
 	}
-	s.changeReview.SetContent(wrapReviewText(content, max(s.changeReview.Width(), 1)))
+	s.changeReview.SetContent(wrapReviewText(builder.String(), max(s.changeReview.Width(), 1)))
 	s.changeReview.GotoTop()
 }
 
@@ -1138,7 +1153,16 @@ func (s *documentsScreen) statusLine() string {
 }
 
 func (s *documentsScreen) dirty() bool {
-	return !s.reading && !s.currentDraft().equal(s.original)
+	if s.reading {
+		return false
+	}
+	if !s.body.ContentEqualsSaved() {
+		return true
+	}
+	if s.layout != s.savedLayout || s.imagesDirty || s.workbookDirty || s.embeddedRef != "" {
+		return true
+	}
+	return s.embeddedEditor != nil && s.embeddedEditor.dirty()
 }
 
 func (s *documentsScreen) currentDraft() editorDraft {

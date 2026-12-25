@@ -212,6 +212,16 @@ func (s *documentsScreen) loadDocument(d document.Document) bool {
 	return true
 }
 
+// setBodyBaseline records the saved body text as the content baseline the
+// editor compares against, mirroring how setDocumentBody loads it.
+func (s *documentsScreen) setBodyBaseline(body string) {
+	if strings.ContainsRune(body, '\r') {
+		s.body.SetSavedBaseline(notetext.Split(body))
+		return
+	}
+	s.body.SetSavedBaseline(notetext.Document{Text: body})
+}
+
 func (s *documentsScreen) loadReaderDocument(d document.Document) {
 	s.body.SetValue("")
 	s.snapshot, s.lastAutosave = d, nil
@@ -220,7 +230,9 @@ func (s *documentsScreen) loadReaderDocument(d document.Document) {
 		s.layout = document.DefaultLayout()
 	}
 	s.images, s.workbook = d.Images, d.Workbook
-	s.original = editorDraft{}
+	s.savedLayout = s.layout
+	s.imagesDirty, s.workbookDirty = false, false
+	s.body.MarkContentSaved()
 	s.discardWarning = false
 }
 
@@ -232,7 +244,9 @@ func (s *documentsScreen) markSaved(d document.Document) {
 	}
 	s.images = append([]artifact.Image(nil), d.Images...)
 	s.workbook = d.Workbook.Clone()
-	s.original = s.currentDraft()
+	s.savedLayout = s.layout
+	s.imagesDirty, s.workbookDirty = false, false
+	s.body.MarkContentSaved()
 	s.discardWarning = false
 }
 
@@ -276,11 +290,14 @@ func (s *documentsScreen) restoreRecovery(data documentRecoveryData) (tea.Cmd, b
 		s.errMessage = "Autosaved document contains text the editor cannot preserve"
 		return nil, false
 	}
+	s.setBodyBaseline(snapshot.Body)
 	s.draftStored = true
 	s.layout, s.images, s.workbook = draft.Layout, draft.Images, draft.Workbook.Clone()
 	if s.layout == (document.Layout{}) {
 		s.layout = document.DefaultLayout()
 	}
+	s.workbookDirty = !draft.Workbook.Equal(snapshot.Workbook)
+	s.imagesDirty = !sameImages(draft.Images, snapshot.Images)
 	s.status = "Recovered unsaved document draft"
 	return cmd, true
 }
@@ -1196,9 +1213,7 @@ func (s *documentsScreen) insertBlock(text string) {
 }
 
 func (s *documentsScreen) currentLineEmpty() bool {
-	lines := strings.Split(s.body.Value(), "\n")
-	row := s.body.Cursor.Line
-	return row < len(lines) && strings.TrimSpace(lines[row]) == ""
+	return strings.TrimSpace(s.body.LineText(s.body.Cursor.Line)) == ""
 }
 
 func (s *documentsScreen) editorView(header string) string {
@@ -1331,13 +1346,10 @@ func (s *documentsScreen) changeEditorOutlineSelection(step int) {
 		current = 0
 	}
 	next := current + step
-	if next < 0 {
-		next = 0
-	}
 	if next >= len(outline) {
 		next = len(outline) - 1
 	}
-	s.gotoEditorSection(next)
+	s.gotoEditorSection(max(next, 0))
 }
 
 func (s *documentsScreen) gotoEditorSection(index int) {

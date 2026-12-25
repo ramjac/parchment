@@ -312,10 +312,11 @@ func TestSpreadsheetAutosavesWorkbookAndActiveCellInput(t *testing.T) {
 	}
 
 	m.editing = false
-	m.book = cloneSpreadsheetState(m.baseline)
-	m.computeValues()
 	oldSession := m.autosaveSession
-	clearCmd := m.syncAutosave()
+	clearCmd := m.undo()
+	if m.dirty() {
+		t.Fatal("undo back to the baseline should report the workbook clean")
+	}
 	if clearCmd == nil || m.autosaveActive {
 		t.Fatal("reverting to the baseline did not stop autosaving and remove the draft")
 	}

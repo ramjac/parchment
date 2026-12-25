@@ -423,11 +423,17 @@ func TestNoteEditModeSeamlessUndoRedo(t *testing.T) {
 	if h.m.bodyInput.Value() != "" {
 		t.Fatalf("after undo: body = %q, want empty", h.m.bodyInput.Value())
 	}
+	if h.m.dirty() {
+		t.Fatal("undo back to the loaded state should report the note clean")
+	}
 
 	// Press Ctrl+R with unsaved edits - should redo "Hello" seamlessly
 	h.key("ctrl+r")
 	if h.m.bodyInput.Value() != "Hello" {
 		t.Fatalf("after redo: body = %q, want Hello", h.m.bodyInput.Value())
+	}
+	if !h.m.dirty() {
+		t.Fatal("redo back to the edited state should report the note dirty")
 	}
 }
 
@@ -546,16 +552,21 @@ func TestPendingSaveCancellationKeepsEditorOpen(t *testing.T) {
 
 func TestSmallTerminalQClosesOnlyCleanNote(t *testing.T) {
 	h := newHarness(t, artifact.NoteKind)
+	h.typeText("unsaved")
 	h.send(tea.WindowSizeMsg{Width: 30, Height: 8})
 	if view := h.m.View().Content; !strings.Contains(view, "too small") {
 		t.Fatalf("small terminal view = %q", view)
 	}
-	h.m.bodyInput.SetValue("unsaved")
 	h.key("q")
 	if h.quit {
 		t.Fatal("q quit with unsaved changes")
 	}
-	h.m.bodyInput.SetValue("")
+	h.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	h.key("ctrl+z")
+	if h.m.dirty() {
+		t.Fatal("undo back to the loaded state should report the note clean")
+	}
+	h.send(tea.WindowSizeMsg{Width: 30, Height: 8})
 	h.key("q")
 	if !h.quit {
 		t.Fatal("q did not quit a clean editor")
@@ -1186,12 +1197,12 @@ func TestRevertingNoteEditsRemovesAutosavedDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.NoteKind)
-	h.m.bodyInput.SetValue("Unsaved")
+	h.m.bodyInput.InsertString("Unsaved")
 	h.run(h.m.saveNoteRecovery(h.m.autosaveSession))
 	if !h.hasDraft() {
 		t.Fatal("autosave wrote no draft")
 	}
-	h.m.bodyInput.SetValue("Saved")
+	h.m.bodyInput.Undo()
 	h.run(h.m.saveNoteRecovery(h.m.autosaveSession))
 	if h.hasDraft() || h.m.draftStored {
 		t.Fatalf("reverted editor kept its draft (draftStored=%t)", h.m.draftStored)

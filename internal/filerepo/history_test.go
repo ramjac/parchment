@@ -372,11 +372,11 @@ func TestPersistentHistoryRecoversInterruptedTransition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := repo.reconstructHistorySnapshot(ctx, manifest.Entries[0].Snapshot)
+	before, err := repo.reconstructHistorySnapshot(manifest.Entries[0].Snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := repo.reconstructHistorySnapshot(ctx, manifest.Entries[1].Snapshot)
+	after, err := repo.reconstructHistorySnapshot(manifest.Entries[1].Snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,11 +426,11 @@ func TestPersistentHistoryRecoversStagedManifestAfterArtifactWrite(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := repo.reconstructHistorySnapshot(ctx, manifest.Entries[0].Snapshot)
+	before, err := repo.reconstructHistorySnapshot(manifest.Entries[0].Snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := repo.reconstructHistorySnapshot(ctx, manifest.Entries[1].Snapshot)
+	after, err := repo.reconstructHistorySnapshot(manifest.Entries[1].Snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -762,5 +762,70 @@ func TestPersistentHistoryAcrossArtifactServices(t *testing.T) {
 	}
 	if current, err := presentations.Get(ctx, presentationPath); err != nil || current.Source != "# Demo\n\n## First\n\n" {
 		t.Fatalf("presentation after undo = %q, %v; want original source", current.Source, err)
+	}
+}
+
+func TestPersistentHistoryByteBudgetTrimsOldestSnapshots(t *testing.T) {
+	ctx := context.Background()
+	state := t.TempDir()
+	repo, err := New(state, Options{UndoLimit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.historyByteBudget = 2048
+	path := filepath.Join(t.TempDir(), "budget.md")
+	service := note.NewService(repo, 5)
+	if _, err := service.Create(ctx, path, strings.Repeat("a", 400)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		if _, err := service.Update(ctx, path, strings.Repeat(string(rune('a'+i%26)), 400)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	canonical, dir, err := repo.historyPaths(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := repo.readHistoryManifest(dir, canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := int64(0)
+	for _, entry := range manifest.Entries {
+		total += entry.Snapshot.ByteSize
+	}
+	if total > 2048 {
+		t.Fatalf("summed snapshot bytes = %d; want <= 2048", total)
+	}
+	if len(manifest.Entries) < 2 || manifest.HeadIndex != len(manifest.Entries)-1 {
+		t.Fatalf("history after trim = %d entries at head %d; want >= 2 with head at end", len(manifest.Entries), manifest.HeadIndex)
+	}
+	if _, err := service.Undo(ctx); err != nil {
+		t.Fatalf("undo after byte trim: %v", err)
+	}
+	if current, err := service.Get(ctx, path); err != nil || len(current.Body) == 0 {
+		t.Fatalf("Get after undo = %#v, %v; want restored body", current, err)
+	}
+}
+
+func TestPersistentHistoryByteBudgetKeepsSingleEntry(t *testing.T) {
+	repo, err := New(t.TempDir(), Options{UndoLimit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.historyByteBudget = 16
+	manifest := history.Manifest{
+		UndoLimit: 5,
+		HeadIndex: 2,
+		Entries: []history.Entry{
+			{Snapshot: history.Snapshot{ByteSize: 100}},
+			{Snapshot: history.Snapshot{ByteSize: 100}},
+			{Snapshot: history.Snapshot{ByteSize: 100}},
+		},
+	}
+	repo.trimHistoryBytes(&manifest)
+	if len(manifest.Entries) != 1 || manifest.HeadIndex != 0 {
+		t.Fatalf("trim with tiny budget = %d entries at head %d; want 1 at 0", len(manifest.Entries), manifest.HeadIndex)
 	}
 }

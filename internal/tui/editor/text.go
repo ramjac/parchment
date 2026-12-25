@@ -30,6 +30,7 @@ func (m *Model) SetDocument(doc notetext.Document) error {
 	m.preserveEndings = true
 	m.endings = slices.Clone(doc.Endings)
 	m.normalizeEndings()
+	m.rebuildContent()
 	return nil
 }
 
@@ -59,6 +60,7 @@ func (m *Model) normalizeEndingAt(line int) {
 	if m.preserveEndings && line > 0 && line < len(m.endings) &&
 		m.endings[line-1] == notetext.CR && m.endings[line] == notetext.LF && len(m.Lines[line]) == 0 {
 		m.endings[line] = notetext.CRLF
+		m.content.setLine(line, m.lineValue(line))
 	}
 }
 

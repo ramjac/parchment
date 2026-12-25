@@ -346,8 +346,7 @@ func (b *odtBodyBuilder) parse(dec *xml.Decoder, warnings *[]error) error {
 					styleName := getAttr(t, "style-name")
 					parent := b.columnStack[len(b.columnStack)-1]
 					cols := parent
-					if strings.HasPrefix(b.styles[styleName], "SectionCols") {
-						numStr := strings.TrimPrefix(b.styles[styleName], "SectionCols")
+					if numStr, ok := strings.CutPrefix(b.styles[styleName], "SectionCols"); ok {
 						cols, _ = strconv.Atoi(numStr)
 					}
 					b.columnStack = append(b.columnStack, cols)
