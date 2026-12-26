@@ -1,22 +1,43 @@
 package editor
 
 import (
-	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ramjac/parchment/internal/notetext"
 )
 
+// allowInsertion checks only the inserted text and the current selection
+// against the incrementally maintained byte count, never rebuilding Value().
 func (m *Model) allowInsertion(text string) bool {
 	if err := notetext.ValidateText(text); err != nil {
 		m.inputErr = err
 		return false
 	}
-	removed := m.SelectedText()
-	if len(m.Value())-len(removed)+len(text) > notetext.MaxText ||
-		len(m.Lines)-strings.Count(removed, "\n")+strings.Count(text, "\n") > notetext.MaxLines {
-		m.inputErr = errors.New("note exceeds editor limits (1,000,000 UTF-8 bytes or 10,000 lines)")
+	removedBytes, removedLines := 0, 0
+	if start, end, ok := m.SelectedSpan(); ok {
+		removedLines = end.Line - start.Line
+		for line := start.Line; line <= end.Line; line++ {
+			from, to := 0, len(m.Lines[line])
+			if line == start.Line {
+				from = start.Col
+			}
+			if line == end.Line {
+				to = end.Col
+			}
+			for _, r := range m.Lines[line][from:to] {
+				removedBytes += utf8.RuneLen(r)
+			}
+			if line < end.Line {
+				removedBytes++
+			}
+		}
+	}
+	if m.byteCount-removedBytes+len(text) > notetext.MaxText ||
+		len(m.Lines)-removedLines+strings.Count(text, "\n") > notetext.MaxLines {
+		m.inputErr = fmt.Errorf("note exceeds editor limits (%d UTF-8 bytes or %d lines)", notetext.MaxText, notetext.MaxLines)
 		return false
 	}
 	return true

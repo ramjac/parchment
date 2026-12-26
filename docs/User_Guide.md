@@ -56,7 +56,7 @@ Parchment's supported upper file size limit is 32 MiB. Larger files are not
 guaranteed to work. Markdown artifacts and plain notes larger than 32 MiB
 cannot be opened or saved; an artifact's size includes its metadata and
 embedded data. Files between 16 MiB and 32 MiB open in Preview or read-only
-modes where the editor's separate 1,000,000-byte / 10,000-line limits apply.
+modes where the editor's separate 4 MiB / 100,000-line limits apply.
 Previously accepted larger files remain unchanged, but cannot be reopened
 until reduced in size. Back up files before upgrading.
 

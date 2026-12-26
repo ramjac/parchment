@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -90,10 +91,21 @@ const (
 	editOther
 )
 
-type editorSnapshot struct {
-	Lines   [][]rune
-	Cursor  Point
-	Endings []notetext.Ending
+// undoChange records only the line range an edit touched, plus the cursor
+// and selection before and after it, so undo/redo cost is proportional to
+// the change rather than the whole buffer.
+type undoChange struct {
+	start           int
+	removed         [][]rune
+	inserted        [][]rune
+	removedEndings  []notetext.Ending
+	insertedEndings []notetext.Ending
+	cursorBefore    Point
+	cursorAfter     Point
+	selBefore       Selection
+	selAfter        Selection
+	typing          bool
+	storedBytes     int
 }
 
 // Model is a line-based rune buffer text editor with micro-style visual selections.
@@ -132,10 +144,14 @@ type Model struct {
 	inputErr         error
 
 	// Undo/Redo history
-	undoStack    []editorSnapshot
-	redoStack    []editorSnapshot
+	undoStack    []undoChange
+	redoStack    []undoChange
 	undoLimit    int
+	historyBytes int
 	lastEditType editKind
+	// byteCount is the UTF-8 byte length of Value(), maintained
+	// incrementally by every mutation so insertion checks are O(change).
+	byteCount int
 
 	// Mouse click tracking for double/triple click detection
 	lastClickTime time.Time
@@ -145,6 +161,11 @@ type Model struct {
 }
 
 const defaultUndoLimit = 200
+
+// maxHistoryBytes bounds the total runes retained by undo/redo history, so a
+// long session of large pastes cannot grow memory without limit. The oldest
+// entries are dropped first; a single change larger than the budget is kept.
+const maxHistoryBytes = 8 << 20
 
 var internalClipboard string
 
@@ -467,24 +488,150 @@ func (m *Model) rebuildContent() {
 	m.content.rebuild(values)
 }
 
-func (m *Model) saveSnapshot() {
-	m.undoStack = append(m.undoStack, editorSnapshot{
-		Lines:   cloneLines(m.Lines),
-		Cursor:  m.Cursor,
-		Endings: slices.Clone(m.endings),
-	})
-	if len(m.undoStack) > m.undoLimit {
-		m.undoStack = append([]editorSnapshot(nil), m.undoStack[len(m.undoStack)-m.undoLimit:]...)
+func cloneLinesRange(lines [][]rune, start, count int) [][]rune {
+	out := make([][]rune, count)
+	for i := range count {
+		out[i] = append([]rune(nil), lines[start+i]...)
+	}
+	return out
+}
+
+func utf8LenAll(lines [][]rune) int {
+	n := 0
+	for _, line := range lines {
+		for _, r := range line {
+			n += utf8.RuneLen(r)
+		}
+	}
+	return n
+}
+
+func changeStoredBytes(removed, inserted [][]rune) int {
+	return utf8LenAll(removed) + utf8LenAll(inserted) + len(removed) + len(inserted)
+}
+
+// endingsSegment returns the line endings belonging to the count lines
+// starting at start: the ending after each such line, except that the last
+// line of the buffer has none.
+func (m *Model) endingsSegment(start, count int) []notetext.Ending {
+	if !m.preserveEndings || start >= len(m.endings) {
+		return nil
+	}
+	return slices.Clone(m.endings[start:min(start+count, len(m.endings))])
+}
+
+func normalizedSelection(sel Selection, cursor Point) Selection {
+	if !sel.Active {
+		return Selection{Anchor: cursor}
+	}
+	return sel
+}
+
+// beginChange captures the pre-edit state of the count lines starting at
+// start. Callers mutate the buffer, then call finishChange.
+func (m *Model) beginChange(start, count int) undoChange {
+	return undoChange{
+		start:          start,
+		removed:        cloneLinesRange(m.Lines, start, count),
+		removedEndings: m.endingsSegment(start, count),
+		cursorBefore:   m.Cursor,
+		selBefore:      normalizedSelection(m.Selection, m.Cursor),
+	}
+}
+
+// finishChange records a completed edit whose result occupies newCount lines
+// starting at the change's start, updates the incremental size and content
+// index, and clears redo. Typing runs coalesce into the previous entry when
+// coalesce is set and the previous entry is a contiguous typing insert.
+func (m *Model) finishChange(ch undoChange, newCount int, typing, coalesce bool) {
+	inserted := cloneLinesRange(m.Lines, ch.start, newCount)
+	ch.inserted = inserted
+	ch.insertedEndings = m.endingsSegment(ch.start, newCount)
+	ch.cursorAfter = m.Cursor
+	ch.selAfter = normalizedSelection(m.Selection, m.Cursor)
+	ch.typing = typing
+	m.byteCount += utf8LenAll(inserted) - utf8LenAll(ch.removed) + newCount - len(ch.removed)
+	values := make([][2]uint64, newCount)
+	for i := range newCount {
+		values[i] = m.lineValue(ch.start + i)
+	}
+	m.content.replaceRange(ch.start, len(ch.removed), values)
+	m.contentRevision++
+	m.ensureCursorVisible()
+	if coalesce && len(m.undoStack) > 0 && len(m.redoStack) == 0 {
+		top := &m.undoStack[len(m.undoStack)-1]
+		if top.typing && top.start == ch.start && len(top.inserted) == 1 && len(ch.removed) == 1 && top.cursorAfter == ch.cursorBefore {
+			newStored := changeStoredBytes(top.removed, inserted)
+			m.historyBytes += newStored - top.storedBytes
+			top.inserted, top.insertedEndings = inserted, ch.insertedEndings
+			top.cursorAfter, top.selAfter = m.Cursor, m.Selection
+			top.storedBytes = newStored
+			return
+		}
+	}
+	for _, redo := range m.redoStack {
+		m.historyBytes -= redo.storedBytes
 	}
 	m.redoStack = nil
+	ch.storedBytes = changeStoredBytes(ch.removed, inserted)
+	m.undoStack = append(m.undoStack, ch)
+	m.historyBytes += ch.storedBytes
+	limit := m.undoLimit
+	if limit < 1 {
+		limit = defaultUndoLimit
+	}
+	for len(m.undoStack) > 1 && (len(m.undoStack) > limit || m.historyBytes > maxHistoryBytes) {
+		m.historyBytes -= m.undoStack[0].storedBytes
+		m.undoStack = append([]undoChange(nil), m.undoStack[1:]...)
+	}
+}
+
+// applyChange replaces the from segment at start with to, restoring cursor
+// and selection.
+func (m *Model) applyChange(ch undoChange, from, to [][]rune, fromEndings, toEndings []notetext.Ending, cursor Point, sel Selection) {
+	m.byteCount += utf8LenAll(to) - utf8LenAll(from) + len(to) - len(from)
+	if len(to) == len(from) {
+		for i, line := range to {
+			m.Lines[ch.start+i] = append([]rune(nil), line...)
+		}
+	} else {
+		newLines := make([][]rune, 0, len(m.Lines)-len(from)+len(to))
+		newLines = append(newLines, m.Lines[:ch.start]...)
+		newLines = append(newLines, cloneLines(to)...)
+		newLines = append(newLines, m.Lines[ch.start+len(from):]...)
+		m.Lines = newLines
+	}
+	if m.preserveEndings {
+		if len(toEndings) == len(fromEndings) {
+			copy(m.endings[ch.start:], toEndings)
+		} else {
+			newEndings := make([]notetext.Ending, 0, len(m.endings)-len(fromEndings)+len(toEndings))
+			newEndings = append(newEndings, m.endings[:ch.start]...)
+			newEndings = append(newEndings, toEndings...)
+			newEndings = append(newEndings, m.endings[ch.start+len(fromEndings):]...)
+			m.endings = newEndings
+		}
+	}
+	values := make([][2]uint64, len(to))
+	for i := range len(to) {
+		values[i] = m.lineValue(ch.start + i)
+	}
+	m.content.replaceRange(ch.start, len(from), values)
+	m.Cursor = cursor
+	m.Selection = sel
+	m.updateStickyCol()
+	m.clampCursor()
+	m.ensureCursorVisible()
+	m.contentRevision++
+}
+
+func (m *Model) clearHistory() {
+	m.undoStack, m.redoStack, m.historyBytes = nil, nil, 0
+	m.lastEditType = editNone
 }
 
 // ResetHistory clears keystroke undo and redo history without changing the buffer.
-func (m *Model) ResetHistory() {
-	m.undoStack = nil
-	m.redoStack = nil
-	m.lastEditType = editNone
-}
+func (m *Model) ResetHistory() { m.clearHistory() }
 
 // CanUndo reports whether an undo operation is available.
 func (m Model) CanUndo() bool {
@@ -496,55 +643,29 @@ func (m Model) CanRedo() bool {
 	return len(m.redoStack) > 0
 }
 
-// Undo restores the buffer to the previous snapshot state.
+// Undo restores the buffer to the state before the most recent change.
 func (m *Model) Undo() bool {
 	if len(m.undoStack) == 0 {
 		return false
 	}
 	m.lastEditType = editNone
-	m.redoStack = append(m.redoStack, editorSnapshot{
-		Lines:   cloneLines(m.Lines),
-		Cursor:  m.Cursor,
-		Endings: slices.Clone(m.endings),
-	})
-	snap := m.undoStack[len(m.undoStack)-1]
+	ch := m.undoStack[len(m.undoStack)-1]
 	m.undoStack = m.undoStack[:len(m.undoStack)-1]
-
-	m.Lines = cloneLines(snap.Lines)
-	m.endings = slices.Clone(snap.Endings)
-	m.Cursor = snap.Cursor
-	m.rebuildContent()
-	m.updateStickyCol()
-	m.Selection = Selection{Anchor: m.Cursor, Active: false}
-	m.clampCursor()
-	m.ensureCursorVisible()
-	m.contentRevision++
+	m.redoStack = append(m.redoStack, ch)
+	m.applyChange(ch, ch.inserted, ch.removed, ch.insertedEndings, ch.removedEndings, ch.cursorBefore, ch.selBefore)
 	return true
 }
 
-// Redo reapplies the most recently undone edit state.
+// Redo reapplies the most recently undone change.
 func (m *Model) Redo() bool {
 	if len(m.redoStack) == 0 {
 		return false
 	}
 	m.lastEditType = editNone
-	m.undoStack = append(m.undoStack, editorSnapshot{
-		Lines:   cloneLines(m.Lines),
-		Cursor:  m.Cursor,
-		Endings: slices.Clone(m.endings),
-	})
-	snap := m.redoStack[len(m.redoStack)-1]
+	ch := m.redoStack[len(m.redoStack)-1]
 	m.redoStack = m.redoStack[:len(m.redoStack)-1]
-
-	m.Lines = cloneLines(snap.Lines)
-	m.endings = slices.Clone(snap.Endings)
-	m.Cursor = snap.Cursor
-	m.rebuildContent()
-	m.updateStickyCol()
-	m.Selection = Selection{Anchor: m.Cursor, Active: false}
-	m.clampCursor()
-	m.ensureCursorVisible()
-	m.contentRevision++
+	m.undoStack = append(m.undoStack, ch)
+	m.applyChange(ch, ch.removed, ch.inserted, ch.removedEndings, ch.insertedEndings, ch.cursorAfter, ch.selAfter)
 	return true
 }
 
@@ -562,9 +683,8 @@ func (m *Model) SetValue(text string) {
 	m.TopLine = 0
 	m.TopRowOffset = 0
 
-	m.undoStack = nil
-	m.redoStack = nil
-	m.lastEditType = editNone
+	m.clearHistory()
+	m.byteCount = len(text)
 	m.savedSet = false
 	m.rebuildContent()
 	m.contentRevision++
@@ -783,23 +903,14 @@ func (m Model) SelectedText() string {
 	return sb.String()
 }
 
-// DeleteSelection removes the selected range and collapses selection.
-func (m *Model) DeleteSelection() bool {
-	start, end, ok := m.SelectedSpan()
-	if !ok {
-		m.Selection.Active = false
-		return false
-	}
-	m.saveSnapshot()
-	m.lastEditType = editOther
-
+// deleteRange removes the range start..end (start <= end) without recording
+// history or updating the content index; callers finish the enclosing change.
+func (m *Model) deleteRange(start, end Point) {
 	if start.Line == end.Line {
 		m.Lines[start.Line] = append(m.Lines[start.Line][:start.Col], m.Lines[start.Line][end.Col:]...)
-		m.content.setLine(start.Line, m.lineValue(start.Line))
 	} else {
 		prefix := append([]rune{}, m.Lines[start.Line][:start.Col]...)
-		suffix := m.Lines[end.Line][end.Col:]
-		merged := append(prefix, suffix...)
+		merged := append(prefix, m.Lines[end.Line][end.Col:]...)
 		newLines := make([][]rune, 0, len(m.Lines)-(end.Line-start.Line))
 		newLines = append(newLines, m.Lines[:start.Line]...)
 		newLines = append(newLines, merged)
@@ -808,50 +919,54 @@ func (m *Model) DeleteSelection() bool {
 		if m.preserveEndings {
 			m.endings = slices.Delete(m.endings, start.Line, end.Line)
 		}
-		m.content.replaceRange(start.Line, end.Line-start.Line+1, [][2]uint64{m.lineValue(start.Line)})
 	}
 	m.normalizeEndingAt(start.Line)
 	m.Cursor = start
 	m.updateStickyCol()
 	m.Selection = Selection{Anchor: start, Active: false}
 	m.clampCursor()
-	m.contentRevision++
+}
+
+// DeleteSelection removes the selected range and collapses selection.
+func (m *Model) DeleteSelection() bool {
+	start, end, ok := m.SelectedSpan()
+	if !ok {
+		m.Selection.Active = false
+		return false
+	}
+	ch := m.beginChange(start.Line, end.Line-start.Line+1)
+	m.lastEditType = editOther
+	m.deleteRange(start, end)
+	m.finishChange(ch, 1, false, false)
 	return true
 }
 
 // InsertRune inserts a rune at cursor position, deleting selection first if active.
 func (m *Model) InsertRune(r rune) {
-	if m.preserveEndings {
-		if r == '\n' {
-			m.insertNewline()
-			return
-		}
-		if !m.allowInsertion(string(r)) {
-			return
-		}
+	if r == '\n' {
+		m.insertNewline()
+		return
 	}
-	if m.Selection.Active && m.Selection.Anchor != m.Cursor {
-		m.DeleteSelection()
+	if !m.allowInsertion(string(r)) {
+		return
+	}
+	start, end, hasSelection := m.SelectedSpan()
+	coalesce := false
+	var ch undoChange
+	if hasSelection {
+		ch = m.beginChange(start.Line, end.Line-start.Line+1)
+		m.deleteRange(start, end)
 	} else {
-		if m.lastEditType != editTyping || unicode.IsSpace(r) || unicode.IsPunct(r) {
-			m.saveSnapshot()
-		}
-		m.lastEditType = editTyping
-		if unicode.IsSpace(r) || unicode.IsPunct(r) {
-			m.lastEditType = editNone
-		}
+		coalesce = m.lastEditType == editTyping && !unicode.IsSpace(r) && !unicode.IsPunct(r)
+		ch = m.beginChange(m.Cursor.Line, 1)
 	}
-	line := m.Lines[m.Cursor.Line]
-	col := m.Cursor.Col
-	line = append(line[:col], append([]rune{r}, line[col:]...)...)
-	m.Lines[m.Cursor.Line] = line
-	m.content.setLine(m.Cursor.Line, m.lineValue(m.Cursor.Line))
-	m.Cursor.Col++
-	m.updateStickyCol()
-	m.Selection = Selection{Anchor: m.Cursor, Active: false}
+	m.lastEditType = editTyping
+	if unicode.IsSpace(r) || unicode.IsPunct(r) {
+		m.lastEditType = editNone
+	}
+	m.insertRuneWithoutSnapshot(r)
 	m.normalizeEndingAt(m.Cursor.Line)
-	m.ensureCursorVisible()
-	m.contentRevision++
+	m.finishChange(ch, 1, true, coalesce)
 }
 
 // InsertString inserts multiple lines/characters at cursor position.
@@ -859,23 +974,35 @@ func (m *Model) InsertString(s string) {
 	if strings.ContainsRune(s, '\r') {
 		s = notetext.Split(s).Text
 	}
-	if m.preserveEndings {
-		if !m.allowInsertion(s) {
-			return
-		}
-	} else if err := notetext.ValidateText(s); err != nil {
-		m.inputErr = err
+	if !m.allowInsertion(s) {
 		return
 	}
-	if m.Selection.Active && m.Selection.Anchor != m.Cursor {
-		m.DeleteSelection()
+	start, end, hasSelection := m.SelectedSpan()
+	var ch undoChange
+	if hasSelection {
+		ch = m.beginChange(start.Line, end.Line-start.Line+1)
+		m.deleteRange(start, end)
 	} else {
-		m.saveSnapshot()
-		m.lastEditType = editOther
+		ch = m.beginChange(m.Cursor.Line, 1)
 	}
-	runes := []rune(s)
+	m.lastEditType = editOther
+	if !strings.ContainsRune(s, '\n') {
+		runes := []rune(s)
+		line := m.Lines[m.Cursor.Line]
+		merged := make([]rune, 0, len(line)+len(runes))
+		merged = append(merged, line[:m.Cursor.Col]...)
+		merged = append(merged, runes...)
+		merged = append(merged, line[m.Cursor.Col:]...)
+		m.Lines[m.Cursor.Line] = merged
+		m.Cursor.Col += len(runes)
+		m.updateStickyCol()
+		m.Selection = Selection{Anchor: m.Cursor, Active: false}
+		m.normalizeEndingAt(m.Cursor.Line)
+		m.finishChange(ch, 1, false, false)
+		return
+	}
 	ending := m.nearestEnding()
-	for _, r := range runes {
+	for _, r := range []rune(s) {
 		if r == '\n' {
 			m.insertNewlineWithoutSnapshot(ending)
 		} else {
@@ -883,19 +1010,16 @@ func (m *Model) InsertString(s string) {
 		}
 	}
 	m.normalizeEndingAt(m.Cursor.Line)
+	m.finishChange(ch, m.Cursor.Line-ch.start+1, false, false)
 }
 
 func (m *Model) insertRuneWithoutSnapshot(r rune) {
 	line := m.Lines[m.Cursor.Line]
 	col := m.Cursor.Col
-	line = append(line[:col], append([]rune{r}, line[col:]...)...)
-	m.Lines[m.Cursor.Line] = line
-	m.content.setLine(m.Cursor.Line, m.lineValue(m.Cursor.Line))
+	m.Lines[m.Cursor.Line] = append(line[:col], append([]rune{r}, line[col:]...)...)
 	m.Cursor.Col++
 	m.updateStickyCol()
 	m.Selection = Selection{Anchor: m.Cursor, Active: false}
-	m.ensureCursorVisible()
-	m.contentRevision++
 }
 
 func (m *Model) insertNewlineWithoutSnapshot(ending notetext.Ending) {
@@ -905,36 +1029,33 @@ func (m *Model) insertNewlineWithoutSnapshot(ending notetext.Ending) {
 	current := m.Lines[m.Cursor.Line]
 	left := append([]rune{}, current[:m.Cursor.Col]...)
 	right := append([]rune{}, current[m.Cursor.Col:]...)
-
 	m.Lines[m.Cursor.Line] = left
 	newLines := make([][]rune, 0, len(m.Lines)+1)
 	newLines = append(newLines, m.Lines[:m.Cursor.Line+1]...)
 	newLines = append(newLines, right)
 	newLines = append(newLines, m.Lines[m.Cursor.Line+1:]...)
 	m.Lines = newLines
-
-	m.content.replaceRange(m.Cursor.Line, 1, [][2]uint64{m.lineValue(m.Cursor.Line), m.lineValue(m.Cursor.Line + 1)})
-
 	m.Cursor.Line++
 	m.Cursor.Col = 0
 	m.StickyCol = 0
 	m.Selection = Selection{Anchor: m.Cursor, Active: false}
-	m.normalizeEndingAt(m.Cursor.Line)
-	m.ensureCursorVisible()
-	m.contentRevision++
 }
 
 func (m *Model) insertNewline() {
-	if m.preserveEndings && !m.allowInsertion("\n") {
+	if !m.allowInsertion("\n") {
 		return
 	}
-	if m.Selection.Active && m.Selection.Anchor != m.Cursor {
-		m.DeleteSelection()
+	start, end, hasSelection := m.SelectedSpan()
+	var ch undoChange
+	if hasSelection {
+		ch = m.beginChange(start.Line, end.Line-start.Line+1)
+		m.deleteRange(start, end)
 	} else {
-		m.saveSnapshot()
-		m.lastEditType = editOther
+		ch = m.beginChange(m.Cursor.Line, 1)
 	}
+	m.lastEditType = editOther
 	m.insertNewlineWithoutSnapshot(m.nearestEnding())
+	m.finishChange(ch, 2, false, false)
 }
 
 func (m *Model) clampCursor() {
@@ -974,28 +1095,24 @@ func (m *Model) ensureCursorVisible() {
 		visibleHeight = 1
 	}
 
-	for {
-		rowsBetween := 0
-		line := m.TopLine
-		offset := m.TopRowOffset
-
-		for line < m.Cursor.Line || (line == m.Cursor.Line && offset < cursorRowIdx) {
-			rowsBetween++
-			offset++
-			if offset >= len(m.getVisualRows(line)) {
-				line++
-				offset = 0
-			}
+	rowsBetween := 0
+	if m.TopLine == m.Cursor.Line {
+		rowsBetween = cursorRowIdx - m.TopRowOffset
+	} else {
+		rowsBetween = len(m.getVisualRows(m.TopLine)) - m.TopRowOffset + cursorRowIdx
+		for line := m.TopLine + 1; line < m.Cursor.Line; line++ {
+			rowsBetween += len(m.getVisualRows(line))
 		}
-
-		if rowsBetween < visibleHeight {
-			break
-		}
-
-		m.TopRowOffset++
-		if m.TopRowOffset >= len(m.getVisualRows(m.TopLine)) {
+	}
+	topRows := len(m.getVisualRows(m.TopLine))
+	for rowsBetween >= visibleHeight {
+		rowsBetween--
+		if m.TopRowOffset+1 < topRows {
+			m.TopRowOffset++
+		} else {
 			m.TopLine++
 			m.TopRowOffset = 0
+			topRows = len(m.getVisualRows(m.TopLine))
 		}
 	}
 }
@@ -1372,65 +1489,73 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 
 	case "ctrl+backspace":
 		if !m.DeleteSelection() {
-			m.saveSnapshot()
-			m.lastEditType = editOther
-			m.Selection = Selection{Anchor: m.Cursor, Active: true}
+			orig, origSel := m.Cursor, m.Selection
+			m.Selection = Selection{Anchor: orig, Active: true}
 			m.moveWordLeft()
-			m.DeleteSelection()
+			if start, end, ok := m.SelectedSpan(); ok {
+				ch := m.beginChange(start.Line, end.Line-start.Line+1)
+				ch.cursorBefore, ch.selBefore = orig, origSel
+				m.lastEditType = editOther
+				m.deleteRange(start, end)
+				m.finishChange(ch, 1, false, false)
+			}
 		}
 
 	case "ctrl+delete":
 		if !m.DeleteSelection() {
-			m.saveSnapshot()
-			m.lastEditType = editOther
-			m.Selection = Selection{Anchor: m.Cursor, Active: true}
+			orig, origSel := m.Cursor, m.Selection
+			m.Selection = Selection{Anchor: orig, Active: true}
 			m.moveWordRight()
-			m.DeleteSelection()
+			if start, end, ok := m.SelectedSpan(); ok {
+				ch := m.beginChange(start.Line, end.Line-start.Line+1)
+				ch.cursorBefore, ch.selBefore = orig, origSel
+				m.lastEditType = editOther
+				m.deleteRange(start, end)
+				m.finishChange(ch, 1, false, false)
+			}
 		}
 
 	case "backspace":
 		if !m.DeleteSelection() {
-			m.saveSnapshot()
 			m.lastEditType = editOther
 			if m.Cursor.Col > 0 {
+				ch := m.beginChange(m.Cursor.Line, 1)
 				line := m.Lines[m.Cursor.Line]
 				m.Lines[m.Cursor.Line] = append(line[:m.Cursor.Col-1], line[m.Cursor.Col:]...)
-				m.content.setLine(m.Cursor.Line, m.lineValue(m.Cursor.Line))
 				m.Cursor.Col--
 				m.updateStickyCol()
-				m.contentRevision++
+				m.finishChange(ch, 1, false, false)
 			} else if m.Cursor.Line > 0 {
+				ch := m.beginChange(m.Cursor.Line-1, 2)
 				prevLen := len(m.Lines[m.Cursor.Line-1])
 				m.Lines[m.Cursor.Line-1] = append(m.Lines[m.Cursor.Line-1], m.Lines[m.Cursor.Line]...)
 				m.Lines = append(m.Lines[:m.Cursor.Line], m.Lines[m.Cursor.Line+1:]...)
 				if m.preserveEndings {
 					m.endings = slices.Delete(m.endings, m.Cursor.Line-1, m.Cursor.Line)
 				}
-				m.content.replaceRange(m.Cursor.Line-1, 2, [][2]uint64{m.lineValue(m.Cursor.Line - 1)})
 				m.Cursor.Line--
 				m.Cursor.Col = prevLen
 				m.updateStickyCol()
-				m.contentRevision++
+				m.finishChange(ch, 1, false, false)
 			}
 		}
 
 	case "delete":
 		if !m.DeleteSelection() {
-			m.saveSnapshot()
 			m.lastEditType = editOther
 			line := m.Lines[m.Cursor.Line]
 			if m.Cursor.Col < len(line) {
+				ch := m.beginChange(m.Cursor.Line, 1)
 				m.Lines[m.Cursor.Line] = append(line[:m.Cursor.Col], line[m.Cursor.Col+1:]...)
-				m.content.setLine(m.Cursor.Line, m.lineValue(m.Cursor.Line))
-				m.contentRevision++
+				m.finishChange(ch, 1, false, false)
 			} else if m.Cursor.Line < len(m.Lines)-1 {
+				ch := m.beginChange(m.Cursor.Line, 2)
 				m.Lines[m.Cursor.Line] = append(m.Lines[m.Cursor.Line], m.Lines[m.Cursor.Line+1]...)
 				m.Lines = append(m.Lines[:m.Cursor.Line+1], m.Lines[m.Cursor.Line+2:]...)
 				if m.preserveEndings {
 					m.endings = slices.Delete(m.endings, m.Cursor.Line, m.Cursor.Line+1)
 				}
-				m.content.replaceRange(m.Cursor.Line, 2, [][2]uint64{m.lineValue(m.Cursor.Line)})
-				m.contentRevision++
+				m.finishChange(ch, 1, false, false)
 			}
 		}
 
@@ -1441,15 +1566,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) {
 		m.InsertString("  ")
 
 	default:
-		if msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && msg.Text != "" {
-			if m.preserveEndings {
-				if !m.allowInsertion(msg.Text) {
-					return
-				}
-			} else if err := notetext.ValidateText(msg.Text); err != nil {
-				m.inputErr = err
-				return
-			}
+		if msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && msg.Text != "" && !m.allowInsertion(msg.Text) {
+			return
 		}
 		if msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && msg.Text != "" && !unicode.IsControl([]rune(msg.Text)[0]) {
 			for _, r := range msg.Text {

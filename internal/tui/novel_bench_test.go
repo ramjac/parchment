@@ -346,21 +346,21 @@ func BenchmarkNovelDocumentScreen(b *testing.B) {
 	if err := notetext.ValidateText(excerpt.Body); err != nil {
 		b.Fatal(err)
 	}
-	b.Run("EditorRefusal", func(b *testing.B) {
+	b.Run("EditorOpen", func(b *testing.B) {
 		screen := newDocumentsScreen(nil, "", nil, Theme{}, 10)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			if _, ok := screen.startEdit(doc); ok {
-				b.Fatal("oversized novel unexpectedly entered the editor")
+			if _, ok := screen.startEdit(doc); !ok {
+				b.Fatal("novel within raised editor limits did not enter the editor")
 			}
 		}
 		b.StopTimer()
-		if screen.errMessage == "" || doc.Body != source {
-			b.Fatal("editor refusal did not preserve the source and report an error")
+		if screen.body.Value() != source {
+			b.Fatal("editor load did not preserve the source")
 		}
 	})
-	b.Run("ScrolledReaderEditorRefusal", func(b *testing.B) {
+	b.Run("ScrolledReaderEditorOpen", func(b *testing.B) {
 		screen := newDocumentsScreen(nil, "", nil, Theme{}, 10)
 		screen.reading = true
 		screen.snapshot = doc
@@ -373,8 +373,8 @@ func BenchmarkNovelDocumentScreen(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			screen.updateReaderKey(tea.KeyPressMsg{Code: 'e', Text: "e"})
 		}
-		if !screen.reading || screen.reader.YOffset() != 1 || screen.errMessage == "" {
-			b.Fatal("oversized document was not refused at its reader position")
+		if screen.reading || screen.body.Value() != source {
+			b.Fatal("novel was not opened in the editor from its reader position")
 		}
 	})
 	b.Run("ScrolledReaderEditorRefusalPrevious", func(b *testing.B) {

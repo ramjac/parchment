@@ -95,6 +95,24 @@ func TestEncodeRejectsLossAndInvalidBoundaries(t *testing.T) {
 	}
 }
 
+func TestOversizedInputRefused(t *testing.T) {
+	if err := ValidateText(strings.Repeat("x", MaxText+1)); err == nil {
+		t.Fatal("text above MaxText was accepted")
+	}
+	if err := ValidateText(strings.Repeat("\n", MaxLines)); err == nil {
+		t.Fatal("text above MaxLines was accepted")
+	}
+	if _, _, err := Decode(make([]byte, MaxText*4+1), UTF8); err == nil {
+		t.Fatal("oversized raw input was accepted")
+	}
+	if err := ValidateText(strings.Repeat("x", MaxText)); err != nil {
+		t.Fatalf("text at MaxText was refused: %v", err)
+	}
+	if err := ValidateText(strings.Repeat("\n", MaxLines-1)); err != nil {
+		t.Fatalf("text at MaxLines was refused: %v", err)
+	}
+}
+
 func TestSplitPreservesEmptyAndFinalLines(t *testing.T) {
 	for _, source := range []string{"", "\r\n", "a", "a\n\n", "\r\r\n\n", "a\r\nb\rc\n"} {
 		doc := Split(source)

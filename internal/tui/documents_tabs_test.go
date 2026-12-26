@@ -10,6 +10,7 @@ import (
 
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/filerepo"
+	"github.com/ramjac/parchment/internal/notetext"
 	"github.com/ramjac/parchment/internal/presentation"
 	"github.com/ramjac/parchment/internal/tui/editor"
 )
@@ -70,7 +71,7 @@ func TestDocumentPagesLazyCancellableAndUnavailable(t *testing.T) {
 func TestDocumentPagesUnavailableForOversized(t *testing.T) {
 	s := newDocumentsScreen(nil, "", nil, Theme{}, 10)
 	s.width, s.height = 80, 24
-	doc := document.Document{Body: strings.Repeat("word ", 300000), Layout: document.DefaultLayout()}
+	doc := document.Document{Body: strings.Repeat("x", notetext.MaxText+1), Layout: document.DefaultLayout()}
 	if _, ok := s.startEdit(doc); ok {
 		t.Fatal("oversized document entered Edit")
 	}
@@ -136,12 +137,11 @@ func TestFixtureDocumentsOpenInHomeTab(t *testing.T) {
 	warAndPeace := loadFixtureDocument(t, "war-and-peace.md")
 	s2 := newDocumentsScreen(nil, "", nil, Theme{}, 10)
 	s2.width, s2.height = 80, 24
-	if _, ok := s2.startEdit(warAndPeace); ok {
-		t.Fatal("war-and-peace unexpectedly entered Edit")
+	if _, ok := s2.startEdit(warAndPeace); !ok {
+		t.Fatalf("war-and-peace did not open in Edit within raised limits: %q", s2.errMessage)
 	}
-	s2.startReading(warAndPeace)
-	if !s2.reading || s2.editUnavailable == "" {
-		t.Fatal("war-and-peace did not open in Preview with Edit unavailable")
+	if s2.reading || s2.body.Value() != warAndPeace.Body {
+		t.Fatal("war-and-peace did not load into the editor")
 	}
 }
 
