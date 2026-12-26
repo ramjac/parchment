@@ -141,9 +141,12 @@ func TestDocumentPrintPDFCLI(t *testing.T) {
 	c := newCLI(t)
 	c.must("document", "create", "pdf.md", "--body", "# Printable\n\nPDF output.")
 
-	pdf := c.must("document", "print", "pdf.md", "--format", "pdf")
-	if !strings.HasPrefix(pdf, "%PDF-") {
-		t.Fatal("PDF print output is missing the PDF signature")
+	if _, err := c.run("document", "print", "pdf.md", "--format", "pdf"); err == nil || !strings.Contains(err.Error(), "requires an output file") {
+		t.Fatalf("PDF without -o = %v", err)
+	}
+	c.must("document", "print", "pdf.md", "--format", "pdf", "-o", "stdout.pdf")
+	if data, err := os.ReadFile("stdout.pdf"); err != nil || !strings.HasPrefix(string(data), "%PDF-") {
+		t.Fatalf("PDF print output is missing the PDF signature: %v", err)
 	}
 	if _, err := c.run("document", "print", "pdf.md", "--format", "invalid"); err == nil {
 		t.Fatal("unsupported print format was accepted")
@@ -242,9 +245,9 @@ func TestPrintExampleDocumentPDF(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newCLI(t)
-	pdf := c.must("document", "print", example, "--format", "pdf")
-	if !strings.HasPrefix(pdf, "%PDF-") {
-		t.Fatal("example document output is missing the PDF signature")
+	c.must("document", "print", example, "--format", "pdf", "-o", "example.pdf")
+	if data, err := os.ReadFile("example.pdf"); err != nil || !strings.HasPrefix(string(data), "%PDF-") {
+		t.Fatalf("example document output is missing the PDF signature: %v", err)
 	}
 	printed := c.must("document", "print", example)
 	if !strings.Contains(printed, "Planned and completed work") ||
@@ -453,7 +456,7 @@ func TestDocumentOutputsWarnAboutPendingTracking(t *testing.T) {
 	for _, args := range [][]string{
 		{"document", "show", "doc.md"},
 		{"document", "print", "doc.md"},
-		{"document", "print", "doc.md", "--format", "pdf"},
+		{"document", "print", "doc.md", "--format", "pdf", "-o", "doc.pdf"},
 		{"document", "export", "doc.md", "-o", "doc.odt"},
 	} {
 		out, warning, err := c.runWithStderr(args...)

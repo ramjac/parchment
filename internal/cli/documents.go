@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ramjac/parchment/internal/artifact"
+	"github.com/ramjac/parchment/internal/artifactfile"
 	"github.com/ramjac/parchment/internal/docinterop"
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/note"
@@ -484,8 +485,7 @@ func newDocumentImageExtractCmd(streams output) *cobra.Command {
 
 			outPath, _ := cmd.Flags().GetString("output")
 			if outPath == "" {
-				_, err = streams.out.Write(imgData)
-				return err
+				return errors.New("image extraction requires an output file (-o/--output)")
 			}
 
 			force, _ := cmd.Flags().GetBool("force")
@@ -508,7 +508,7 @@ func newDocumentImageExtractCmd(streams output) *cobra.Command {
 			return f.Close()
 		},
 	}
-	cmd.Flags().StringP("output", "o", "", "write to a file instead of standard output")
+	cmd.Flags().StringP("output", "o", "", "output file (required for images)")
 	cmd.Flags().Bool("force", false, "overwrite output file if it exists")
 	return cmd
 }
@@ -578,6 +578,11 @@ func newPrintCmd(kind artifact.Kind, streams output) *cobra.Command {
 				return fmt.Errorf("unsupported print kind %q", kind)
 			}
 			format, _ := cmd.Flags().GetString("format")
+			if format == "pdf" {
+				if output, _ := cmd.Flags().GetString("output"); output == "" {
+					return errors.New("PDF output requires an output file (-o/--output)")
+				}
+			}
 			if kind == artifact.DocumentKind {
 				var referenceErrors []error
 				if format == "pdf" {
@@ -686,7 +691,7 @@ func newPrintCmd(kind artifact.Kind, streams output) *cobra.Command {
 		},
 	}
 	cmd.Flags().String("format", "text", "output format: text or pdf")
-	cmd.Flags().StringP("output", "o", "", "write to a file instead of standard output")
+	cmd.Flags().StringP("output", "o", "", "write to a file instead of standard output (required for --format pdf)")
 	cmd.Flags().Bool("force", false, "overwrite output file if it exists")
 	if kind == artifact.PresentationKind {
 		cmd.Flags().Int("slides-per-page", 1, "slides per page: 1 (landscape) or 2 (portrait)")
@@ -724,24 +729,57 @@ func addBodyFlags(cmd *cobra.Command) {
 }
 
 // bodyFromFlags returns the body supplied by --body or --body-file, and
-// whether either flag was used.
+// whether either flag was used. Stdin is read only when --body-file is
+// exactly "-"; the destination remains the explicit positional path.
 func bodyFromFlags(cmd *cobra.Command) (string, bool, error) {
 	if cmd.Flags().Changed("body") {
 		body, _ := cmd.Flags().GetString("body")
+		if len(body) > artifactfile.MaxFileSize {
+			return "", true, fmt.Errorf("body is larger than %d MiB", artifactfile.MaxFileSize>>20)
+		}
 		return body, true, nil
 	}
 	path, _ := cmd.Flags().GetString("body-file")
 	if path == "" {
 		return "", false, nil
 	}
-	var data []byte
-	var err error
-	if path == "-" {
-		data, err = io.ReadAll(cmd.InOrStdin())
-	} else {
-		data, err = os.ReadFile(path)
+	data, err := readLimitedInput(cmd, path, "body")
+	if err != nil {
+		return "", true, err
 	}
-	return string(data), true, err
+	return string(data), true, nil
+}
+
+// readLimitedInput reads a --body-file/--csv-file-style flag value: "-"
+// reads stdin, anything else reads a file. Either source is capped at the
+// 16 MiB artifact limit so oversized input fails before any write.
+func readLimitedInput(cmd *cobra.Command, path, label string) ([]byte, error) {
+	if path == "-" {
+		data, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), artifactfile.MaxFileSize+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > artifactfile.MaxFileSize {
+			return nil, fmt.Errorf("%s input is larger than %d MiB", label, artifactfile.MaxFileSize>>20)
+		}
+		return data, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, artifactfile.MaxFileSize+1))
+	closeErr := file.Close()
+	if readErr != nil {
+		return nil, errors.Join(readErr, closeErr)
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if len(data) > artifactfile.MaxFileSize {
+		return nil, fmt.Errorf("%s input is larger than %d MiB", label, artifactfile.MaxFileSize>>20)
+	}
+	return data, nil
 }
 
 func addLayoutFlags(cmd *cobra.Command) {

@@ -72,6 +72,30 @@ parchment presentation create ~/Documents/tour.md
 Create commands refuse to overwrite existing files. Run
 `parchment <command> --help` for command-specific options.
 
+### Piped input and output
+
+`note`, `document`, and `presentation` create/edit accept `--body-file -`,
+and `spreadsheet create` accepts `--csv-file -`, to read content from
+standard input:
+
+```sh
+printf '# Ideas\n\nFirst thought.\n' | parchment note create ~/Documents/ideas.md --body-file -
+cat budget.csv | parchment spreadsheet create ~/Documents/budget.md --csv-file -
+```
+
+Stdin is read only when `-` is given explicitly; the destination path is
+always the explicit positional argument, and create commands still refuse
+to overwrite existing files. `--body` and `--body-file` are mutually
+exclusive. Input from stdin or a file is capped at the 16 MiB artifact
+limit, and oversized input fails before any file is written.
+
+Text output goes to stdout by default: `show`, `preview`, text `print`,
+CSV export, and SVG chart export. Binary output requires an explicit
+output path with `-o`/`--output`: PDF `print` and chart export, image
+extraction, and DOCX/ODF document export. Spreadsheet `show` already
+emits the workbook as JSON; there is no `--json` flag or JSON input
+format for spreadsheets, and piped content does not open a TUI draft.
+
 To turn an existing plain Markdown file into a typed artifact in place, use
 `convert`:
 
