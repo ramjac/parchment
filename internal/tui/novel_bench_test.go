@@ -518,7 +518,9 @@ func BenchmarkNovelDocumentScreen(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			if cmd := screen.searchReader(screen.find.query()); cmd != nil {
-				screen.update(cmd())
+				if msg := firstCmdMsg(cmd); msg != nil {
+					screen.update(msg)
+				}
 			}
 			_ = screen.view("")
 		}

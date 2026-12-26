@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -218,6 +219,56 @@ func TestReaderCheckpointWindowsMatchCompletedRender(t *testing.T) {
 			cancel()
 			if _, err := source.lines(ctx, 0, 10); !errors.Is(err, context.Canceled) {
 				t.Fatalf("canceled window error = %v", err)
+			}
+		})
+	}
+}
+
+// TestReaderCheckpointWindowsCrossMarkdownBoundaries checks every
+// 16-row window start, so windows routinely begin inside a list, inside a
+// fenced block, or before a reference definition that appears only at the
+// end of the document. Reconstruction must match the completed render.
+func TestReaderCheckpointWindowsCrossMarkdownBoundaries(t *testing.T) {
+	var list, fence strings.Builder
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&list, "- item %d with a needle\n", i)
+	}
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&fence, "code line %d needle\n", i)
+	}
+	body := "# Start\n\nA [reference][late] and an [inline](#start) link.\n\n" +
+		list.String() + "\n```go\n" + fence.String() + "```\n\n" +
+		strings.Repeat("Padding paragraph with some extra words to reach the streaming threshold.\n\n", 4000) +
+		"[late]: https://example.com\n"
+	doc := document.Document{Body: body, Layout: document.DefaultLayout()}
+	for _, width := range []int{20, 80} {
+		t.Run(strconv.Itoa(width), func(t *testing.T) {
+			screen := &documentsScreen{theme: resolveTheme(config.Theme{Mode: "dark"})}
+			screen.readerProgress = func([]string) bool { return true }
+			lines, _, _, _, err := screen.renderReaderDocumentContext(context.Background(), doc, width)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := screen.readerSource
+			if source == nil || len(source.points) == 0 || len(source.points) > maxReaderCheckpoints {
+				t.Fatal("reader did not produce bounded checkpoints")
+			}
+			for start := 0; start < len(lines); start += 16 {
+				end := min(start+32, len(lines))
+				got, err := source.lines(context.Background(), start, end)
+				if err != nil || !slices.Equal(got, lines[start:end]) {
+					t.Fatalf("window %d:%d differs from completed rendering: %v", start, end, err)
+				}
+			}
+			for _, query := range []string{"needle", "reference"} {
+				got, err := source.matches(context.Background(), query, len(lines), maxReaderSearchMatches)
+				want, wantErr := renderedReaderMatchesContext(context.Background(), lines, query, maxReaderSearchMatches)
+				if err != nil || wantErr != nil || !slices.Equal(got, want) {
+					t.Fatalf("search %q differs from completed rendering: %v / %v", query, err, wantErr)
+				}
+			}
+			if doc.Body != body {
+				t.Fatal("rendering changed the source")
 			}
 		})
 	}
