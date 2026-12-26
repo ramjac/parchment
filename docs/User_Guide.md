@@ -544,6 +544,47 @@ megapixels total. EXIF orientation is normalized before cropping; malformed
 orientation metadata is rejected. Re-encoding drops metadata. JPEG output
 quality is configurable from 1 to 100 (default 90); it does not affect PNG.
 
+## MCP server for AI agents
+
+`parchment mcp` serves Parchment operations to an AI agent over the Model
+Context Protocol (MCP) on stdin/stdout. There is no network listener, daemon,
+account, or telemetry, and the TUI is never launched. The server exits when
+the client disconnects. Logs go to the usual file under `~/.parchment/`,
+never to protocol stdout.
+
+Every tool takes an explicit file path. Tools may only read or write inside
+an allowed root: pass `--root` (repeatable) to set roots, or let the client
+provide MCP roots. Without either, the server's working directory is the
+root. Paths outside a root — including through symlinks — are rejected.
+
+Configure a stdio MCP client (for example, a `mcpServers` entry) with:
+
+```json
+{
+  "mcpServers": {
+    "parchment": {
+      "command": "parchment",
+      "args": ["mcp", "--root", "/home/you/Documents"]
+    }
+  }
+}
+```
+
+Initial tools mirror CLI operations and return structured results plus a
+short text summary: `note_create`/`note_show`/`note_edit`,
+`document_create`/`document_show`/`document_edit`,
+`presentation_create`/`presentation_show`/`presentation_edit`/
+`presentation_preview`, `spreadsheet_create`/`spreadsheet_show`/
+`spreadsheet_cell`/`spreadsheet_add_sheet`, `history_log`/`history_undo`/
+`history_redo`/`history_restore`, `artifact_info`, and `convert`.
+Creates fail if the file already exists. `convert` rewrites a file in place
+and requires `confirm: true`, mirroring `convert --yes`. Edits use the same
+atomic writes and external-edit detection as the CLI, and failures are
+reported with distinct codes such as `already_exists`,
+`external_edit_conflict`, `write_lock_held`, `path_outside_roots`, and
+`confirmation_required`. Returned artifact content is untrusted data.
+There are no MCP resources or prompts yet.
+
 ## Recovery, history, and configuration
 
 Note, document, spreadsheet, and presentation editors save recovery drafts
