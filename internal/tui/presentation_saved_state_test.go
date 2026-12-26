@@ -11,9 +11,9 @@ import (
 	"github.com/ramjac/parchment/internal/tui/editor"
 )
 
-func TestPresentationDiscardRestoresWorkbookBaseline(t *testing.T) {
+func TestPresentationTabSwitchRetainsWorkbookEdits(t *testing.T) {
 	m, _, _ := newPresentationTestModel(t)
-	m.editing = true
+	m.editing, m.editLoaded = true, true
 	m.editor.SetValue(m.item.Source)
 	noteLine := -1
 	for index, line := range m.editor.Lines {
@@ -46,26 +46,22 @@ func TestPresentationDiscardRestoresWorkbookBaseline(t *testing.T) {
 		t.Fatal("expected dirty = true after committing an embedded sheet")
 	}
 
-	// Esc twice: first shows the discard warning, second discards.
+	// Esc switches to Preview, retaining the workbook draft; Esc again
+	// asks for close confirmation instead of discarding.
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
+	if m.editing || !m.workbookDirty || !m.dirty() {
+		t.Fatalf("tab switch lost workbook edits: editing=%v workbookDirty=%v dirty=%v", m.editing, m.workbookDirty, m.dirty())
+	}
 	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if !m.discardWarning {
-		t.Fatal("first esc did not raise the discard warning")
+		t.Fatal("Esc in Preview did not ask for close confirmation")
 	}
-	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
-	if m.editing {
-		t.Fatal("second esc did not leave the editor")
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyF5})
+	if !m.editing || !m.workbookDirty {
+		t.Fatal("returning to Edit lost the workbook draft")
 	}
-	if m.workbookDirty {
-		t.Fatal("workbookDirty should be false after discarding")
-	}
-	if m.dirty() {
-		t.Fatal("discarded edit should report clean")
-	}
-	if !m.workbook.Equal(m.item.Workbook) {
-		t.Fatal("workbook was not restored to the saved item after discard")
-	}
-	if _, err := spreadsheet.SheetIndexByID(m.workbook, embeddedSheetID); err == nil {
-		t.Fatal("discarded embedded sheet is still present in the workbook")
+	if _, err := spreadsheet.SheetIndexByID(m.workbook, embeddedSheetID); err != nil {
+		t.Fatal("embedded sheet missing from the retained workbook draft")
 	}
 }
 

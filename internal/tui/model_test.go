@@ -595,8 +595,12 @@ func TestViewSanitizesTerminalControlSequences(t *testing.T) {
 		t.Fatalf("preview = %q", view)
 	}
 	h.key("q")
-	if h.m.previewing {
-		t.Fatal("q did not exit preview mode")
+	if h.quit || !h.m.discardWarning {
+		t.Fatalf("q in dirty Preview should ask for confirmation: quit=%v warning=%v", h.quit, h.m.discardWarning)
+	}
+	h.key("q")
+	if !h.quit {
+		t.Fatal("second q did not close from Preview")
 	}
 }
 

@@ -237,8 +237,15 @@ func TestPresentationEditorTerminalPaste(t *testing.T) {
 	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	drivePresentation(t, m, tea.PasteMsg{Content: " more"})
 	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
-	if !m.editing || !m.discardWarning {
-		t.Fatal("paste did not reset the discard confirmation")
+	if m.editing || !m.discardWarning {
+		t.Fatal("Esc from Edit should switch to Preview retaining the draft, then Esc should warn")
+	}
+	if !strings.Contains(m.editor.Value(), "pasted") {
+		t.Fatal("tab switch lost the pasted draft")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyF5})
+	if !m.editing || m.discardWarning {
+		t.Fatal("F5 should return to Edit and clear the close confirmation")
 	}
 	after := m.editor.Value()
 	m.pending = true
@@ -1029,14 +1036,19 @@ func TestPresentationEditRejectsInvalidSourceAndConfirmsDiscard(t *testing.T) {
 		t.Fatal("invalid source was saved")
 	}
 	drivePresentation(t, m, sheetKey("esc"))
-	if !m.editing || !m.discardWarning {
-		t.Fatal("dirty esc did not warn")
+	if m.editing || !m.dirty() || m.editor.Value() != "not a presentation" {
+		t.Fatalf("Esc should switch to Preview retaining the draft: editing=%v dirty=%v value=%q", m.editing, m.dirty(), m.editor.Value())
 	}
 	drivePresentation(t, m, sheetKey("esc"))
-	if m.editing || m.item.Source != original {
-		t.Fatal("second esc did not discard draft")
+	if !m.discardWarning {
+		t.Fatal("Esc in Preview (home tab) did not ask for close confirmation")
 	}
-	drivePresentation(t, m, sheetKey("e"))
+	drivePresentation(t, m, sheetKey("f5"))
+	if !m.editing || m.editor.Value() != "not a presentation" {
+		t.Fatal("F5 did not restore the draft in Edit")
+	}
+	m.editor.SetValue(m.item.Source)
+	m.editor.MarkContentSaved()
 	drivePresentation(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if m.editing || m.status != "No changes" {
 		t.Fatalf("unchanged save state: editing %t status %q", m.editing, m.status)
@@ -1218,7 +1230,7 @@ func TestPresentationView(t *testing.T) {
 
 		mNoPath := newPresentationModel(service, "", Theme{})
 		mNoPath.width, mNoPath.height = 80, 20
-		if viewNoPath := mNoPath.View().Content; !strings.HasPrefix(viewNoPath, "Presentation\n") {
+		if viewNoPath := mNoPath.View().Content; !strings.HasPrefix(viewNoPath, "Presentation  ·  Edit [Preview]") {
 			t.Fatalf("unloaded model without path view wrong:\n%s", viewNoPath)
 		}
 	})
@@ -1318,7 +1330,7 @@ func TestPresentationView(t *testing.T) {
 		if !strings.Contains(view, "— editing source") {
 			t.Fatalf("edit mode header missing '— editing source':\n%s", view)
 		}
-		if !strings.Contains(view, "ctrl+s save • esc cancel • ctrl+c quit") {
+		if !strings.Contains(view, "ctrl+s save • F5 Preview • esc Preview • ctrl+c quit") {
 			t.Fatalf("edit mode help text missing:\n%s", view)
 		}
 	})
@@ -1358,7 +1370,7 @@ func TestPresentationViewUnloadedAndErrorStates(t *testing.T) {
 	// Model without path
 	mNoPath := newPresentationModel(service, "", Theme{})
 	mNoPath.width, mNoPath.height = 80, 20
-	if viewNoPath := mNoPath.View().Content; !strings.HasPrefix(viewNoPath, "Presentation\n") {
+	if viewNoPath := mNoPath.View().Content; !strings.HasPrefix(viewNoPath, "Presentation  ·  Edit [Preview]") {
 		t.Fatalf("unloaded model without path view wrong:\n%s", viewNoPath)
 	}
 }
@@ -1374,7 +1386,7 @@ func TestPresentationViewEditMode(t *testing.T) {
 	if !strings.Contains(view, "— editing source") {
 		t.Fatalf("edit mode header missing '— editing source':\n%s", view)
 	}
-	if !strings.Contains(view, "ctrl+s save • esc cancel • ctrl+c quit") {
+	if !strings.Contains(view, "ctrl+s save • F5 Preview • esc Preview • ctrl+c quit") {
 		t.Fatalf("edit mode help text missing:\n%s", view)
 	}
 }
@@ -1827,15 +1839,21 @@ func TestPresentationUpdateEscWhilePendingInBrowseMode(t *testing.T) {
 		t.Fatal("expected tea.QuitMsg for 'ctrl+c' in browse mode")
 	}
 
-	// 'ctrl+c' in edit mode without active selection quits
-	m.editing = true
+	// 'ctrl+c' in edit mode without active selection goes through Close
+	// confirmation when the draft is dirty.
+	m.editing, m.editLoaded = true, true
+	m.editor.SetValue(m.item.Source)
 	m.pending = true
 	_, cmd = m.Update(sheetKey("ctrl+c"))
+	if cmd != nil || !m.discardWarning {
+		t.Fatalf("expected close confirmation for dirty 'ctrl+c' in edit mode: cmd=%v warning=%v", cmd, m.discardWarning)
+	}
+	_, cmd = m.Update(sheetKey("ctrl+c"))
 	if cmd == nil {
-		t.Fatal("expected quit cmd for 'ctrl+c' in edit mode without selection")
+		t.Fatal("expected quit cmd for second 'ctrl+c' in edit mode")
 	}
 	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Fatal("expected tea.QuitMsg for 'ctrl+c' in edit mode")
+		t.Fatal("expected tea.QuitMsg for second 'ctrl+c' in edit mode")
 	}
 }
 
