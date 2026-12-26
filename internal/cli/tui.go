@@ -82,7 +82,7 @@ func runTUI(cmd *cobra.Command, arg string, requested artifact.Kind, edit bool) 
 	}
 	lastPDFPath, err := repo.LastPDFPath(cmd.Context())
 	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v\n", err)
+		printWarning(cmd.ErrOrStderr(), err.Error())
 	}
 	err = tui.Run(cmd.Context(), tui.Config{
 		Path:          path,
@@ -101,7 +101,7 @@ func runTUI(cmd *cobra.Command, arg string, requested artifact.Kind, edit bool) 
 		NoteEncoding:  encoding,
 	})
 	for _, w := range repo.Warnings() {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v\n", w)
+		printWarning(cmd.ErrOrStderr(), w.Error())
 	}
 	return err
 }

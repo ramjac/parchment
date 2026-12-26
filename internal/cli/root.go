@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"log/slog"
 
@@ -25,8 +28,52 @@ type output struct {
 	err io.Writer
 }
 
+// lastCommand and lastFlagError record which command failed and whether
+// the failure came from flag parsing, so Run can format the error with
+// the relevant --help hint. They are reset by New and updated by the
+// root's flag-error hook and persistent pre-run hook.
+var lastCommand *cobra.Command
+var lastFlagError bool
+
+// Run builds the command tree, executes it, and formats any error
+// through the shared error formatter. It returns the execution error.
+func Run(stdout, stderr io.Writer) error {
+	root := New(stdout, stderr)
+	err := root.Execute()
+	if err != nil {
+		reportError(stderr, err)
+	}
+	return err
+}
+
+func reportError(w io.Writer, err error) {
+	if err == nil || errors.Is(err, pflag.ErrHelp) {
+		return
+	}
+	if lastFlagError || isUsageError(err) {
+		path := "parchment"
+		if lastCommand != nil {
+			path = lastCommand.CommandPath()
+		}
+		printError(w, err.Error(), fmt.Sprintf("Run '%s --help' for usage.", path))
+		return
+	}
+	printError(w, err.Error())
+}
+
+func isUsageError(err error) bool {
+	message := err.Error()
+	for _, marker := range []string{"unknown command", "unknown flag", "unknown shorthand", "flag needs an argument", "accepts ", "requires at least", "requires at most", "invalid argument"} {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // New creates the parchment command tree.
 func New(stdout, stderr io.Writer) *cobra.Command {
+	lastCommand, lastFlagError = nil, false
 	streams := output{out: stdout, err: stderr}
 	root := &cobra.Command{
 		Use:   "parchment [file]",
@@ -40,6 +87,10 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 		Args:          cobra.MaximumNArgs(1),
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			lastCommand, lastFlagError = cmd, false
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return cmd.Help()
@@ -47,6 +98,18 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 			return runTUI(cmd, args[0], "", false)
 		},
 	}
+	root.AddGroup(
+		&cobra.Group{ID: "artifacts", Title: "Artifacts"},
+		&cobra.Group{ID: "utilities", Title: "Utilities"},
+	)
+	root.SetHelpFunc(func(cmd *cobra.Command, _ []string) {
+		out := cmd.OutOrStdout()
+		renderHelp(out, cmd, outputWidth(out), outputColorEnabled(out))
+	})
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		lastCommand, lastFlagError = cmd, true
+		return err
+	})
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	addEncodingFlag(root)
@@ -120,7 +183,43 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newConvertCmd(streams))
 	root.AddCommand(newHistoryCmd())
 	root.AddCommand(tuiCommand())
+	styleCommandTree(root)
 	return root
+}
+
+// styleCommandTree silences per-command usage/error printing (Run
+// formats errors instead), assigns root command groups, and fills in
+// Long descriptions and examples supplied centrally.
+func styleCommandTree(root *cobra.Command) {
+	groups := map[string]string{
+		"note": "artifacts", "document": "artifacts", "spreadsheet": "artifacts",
+		"presentation": "artifacts", "image": "artifacts",
+		"convert": "utilities", "history": "utilities", "tui": "utilities",
+	}
+	var walk func(*cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		if cmd.Parent() == root {
+			if group, ok := groups[cmd.Name()]; ok {
+				cmd.GroupID = group
+			}
+		}
+		if cmd.Long == "" {
+			if long, ok := commandLongs[cmd.CommandPath()]; ok {
+				cmd.Long = long
+			}
+		}
+		if cmd.Example == "" {
+			if example, ok := commandExamples[cmd.CommandPath()]; ok {
+				cmd.Example = example
+			}
+		}
+		for _, child := range cmd.Commands() {
+			walk(child)
+		}
+	}
+	walk(root)
 }
 
 func open(cmd *cobra.Command) (*filerepo.Repository, *note.Service, error) {
@@ -224,6 +323,6 @@ func drainWarnings(repo *filerepo.Repository, streams output) {
 		return
 	}
 	for _, w := range repo.Warnings() {
-		fmt.Fprintf(streams.err, "warning: %v\n", w)
+		printWarning(streams.err, w.Error())
 	}
 }
