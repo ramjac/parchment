@@ -106,10 +106,10 @@ func (f *findBar) view(matches, current, width int) string {
 	if matches > 0 {
 		summary = fmt.Sprintf("%d/%d", current+1, matches)
 	}
-	help := "  Enter/↓ next · ↑/Shift+Tab prev · Esc close"
+	help := glyphText("  Enter/↓ next · ↑/Shift+Tab prev · Esc close")
 	suffix := "  " + summary + help
 	f.input.SetWidth(max(width-runewidth.StringWidth(suffix)-2, 1))
-	return ansi.Truncate(f.input.View()+suffix, max(width, 1), "…")
+	return ansi.Truncate(f.input.View()+suffix, max(width, 1), ellipsis())
 }
 
 type textMatcher struct {

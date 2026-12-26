@@ -1521,13 +1521,13 @@ func columnName(column int) string {
 }
 
 func fitCell(value string, width int) string {
-	value = runewidth.Truncate(sanitizeTerminalLine(value), width, "…")
+	value = runewidth.Truncate(sanitizeTerminalLine(value), width, ellipsis())
 	return runewidth.FillRight(value, width)
 }
 
 func (m *spreadsheetModel) renderHeader() string {
 	if m.path != "" && !m.embedded {
-		return m.theme.Chrome.Render(runewidth.Truncate("parchment  ·  "+sanitizeTerminalLine(m.path), m.width, "…"))
+		return m.theme.Chrome.Render(runewidth.Truncate(glyphText("parchment  ·  "+sanitizeTerminalLine(m.path)), m.width, ellipsis()))
 	}
 	return m.theme.Chrome.Render("Spreadsheet")
 }
@@ -1537,7 +1537,7 @@ func (m *spreadsheetModel) spreadsheetFrameSpec() frameSpec {
 	if m.loaded {
 		title = m.book.Title
 		if len(m.book.Sheets) > 1 || m.book.Sheets[m.sheet].Name != "Sheet1" {
-			title += " — " + m.book.Sheets[m.sheet].Name
+			title += glyphText(" — ") + m.book.Sheets[m.sheet].Name
 		}
 		if m.charts.mode == chartForm {
 			title = "Chart " + spreadsheet.CellName(m.row+1, m.column+1)
@@ -1551,11 +1551,11 @@ func (m *spreadsheetModel) renderFormulaBar() string {
 	if m.editing {
 		return reference + " > " + m.input.View()
 	}
-	line := reference + " │ " + sanitizeTerminalLine(cellDraft(m.cell(m.row, m.column)))
+	line := reference + glyphText(" │ ") + sanitizeTerminalLine(cellDraft(m.cell(m.row, m.column)))
 	if m.find.visible && m.find.query() != "" {
 		line = highlightLine(line, m.find.query(), m.theme)
 	}
-	return ansi.Truncate(line, m.width, "…")
+	return ansi.Truncate(line, m.width, ellipsis())
 }
 
 func (m *spreadsheetModel) renderColumnHeader(rowWidth, columns int) string {
@@ -1794,12 +1794,12 @@ func (m *spreadsheetModel) renderSheetTabs() string {
 	}
 	for i, hit := range layout.hits {
 		if i > 0 {
-			line.WriteString("│")
+			line.WriteString(glyphText("│"))
 		}
 		name := sanitizeTerminalLine(m.book.Sheets[hit.index].Name)
 		width := hit.end - hit.start
 		if width <= 4 {
-			text := runewidth.Truncate(name, width, "…")
+			text := runewidth.Truncate(name, width, ellipsis())
 			if hit.index == m.sheet {
 				line.WriteString(m.theme.Selection.Render(text))
 			} else {
@@ -1807,7 +1807,7 @@ func (m *spreadsheetModel) renderSheetTabs() string {
 			}
 			continue
 		}
-		label := runewidth.Truncate(name, width-4, "…")
+		label := runewidth.Truncate(name, width-4, ellipsis())
 		if hit.index == m.sheet {
 			line.WriteString(m.theme.Selection.Render("[ " + label + " ]"))
 		} else {
@@ -1846,19 +1846,19 @@ func (m *spreadsheetModel) handleSheetTabClick(x int) bool {
 
 func (m *spreadsheetModel) renderStatus() string {
 	if view := m.activity.View(); view != "" {
-		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
+		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, ellipsis())
 	}
 	status := m.status
 	if m.errMessage != "" {
 		status = "Error: " + m.errMessage
 	} else if status == "" && m.loaded {
-		dimensions := fmt.Sprintf("%d×%d", len(m.book.Sheets[m.sheet].Rows), len(m.book.Sheets[m.sheet].Rows[0]))
+		dimensions := glyphText(fmt.Sprintf("%d×%d", len(m.book.Sheets[m.sheet].Rows), len(m.book.Sheets[m.sheet].Rows[0])))
 		status = dimensions
 		if info := m.gridChartInfo[[2]int{m.row, m.column}]; info != "" {
-			status += " • " + sanitizeTerminalLine(info)
+			status += glyphText(" • ") + sanitizeTerminalLine(info)
 		}
 	}
-	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, "…")
+	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, ellipsis())
 }
 
 func (m *spreadsheetModel) chartTargetError(row, column int) error {

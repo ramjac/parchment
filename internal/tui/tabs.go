@@ -18,9 +18,9 @@ func editPreviewTabLabel(editing bool) string {
 // withEditPreviewTabs appends the tabs to a header line, truncating the
 // header so the tabs stay visible in narrow terminals.
 func withEditPreviewTabs(header string, width int, editing bool) string {
-	tabs := "  ·  " + editPreviewTabLabel(editing)
+	tabs := glyphText("  ·  ") + editPreviewTabLabel(editing)
 	if width > 0 && ansi.StringWidth(header)+ansi.StringWidth(tabs) > width {
-		header = ansi.Truncate(header, max(width-ansi.StringWidth(tabs), 1), "…")
+		header = ansi.Truncate(header, max(width-ansi.StringWidth(tabs), 1), ellipsis())
 	}
 	return header + tabs
 }
@@ -33,7 +33,7 @@ func editPreviewTabHit(x, width int, header string, editing bool) (wantEdit bool
 		return false, false
 	}
 	label := editPreviewTabLabel(editing)
-	separator := "  ·  "
+	separator := glyphText("  ·  ")
 	start := ansi.StringWidth(header)
 	if start+ansi.StringWidth(separator)+ansi.StringWidth(label) > width {
 		start = max(width-ansi.StringWidth(separator)-ansi.StringWidth(label), 0)

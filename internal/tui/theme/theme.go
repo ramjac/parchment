@@ -33,16 +33,22 @@ type Theme struct {
 	FocusBorder     color.Color
 	UnfocusedBorder color.Color
 	Markdown        ansi.StyleConfig
+	// ASCII reports the Ascii color profile, whose markdown prefixes and
+	// rules use ASCII equivalents.
+	ASCII bool
 }
 
 // Resolve maps configured colors and the selected background mode to shared
 // Lip Gloss and Glamour styles.
-func Resolve(c config.Theme) Theme {
+func Resolve(c config.Theme) Theme { return ResolveASCII(c, false) }
+
+// ResolveASCII resolves the theme for a terminal on the Ascii profile.
+func ResolveASCII(c config.Theme, ascii bool) Theme {
 	dark := c.Mode == "dark"
 	if c.Mode == "auto" || c.Mode == "" {
 		dark = AutoDark()
 	}
-	return resolve(c, dark)
+	return resolve(c, dark, ascii)
 }
 
 // AutoDark provides a nonblocking initial palette until the terminal replies.
@@ -65,13 +71,18 @@ func AutoDark() bool {
 
 // ResolveBackground applies an asynchronously detected background to auto mode.
 func ResolveBackground(c config.Theme, dark bool) Theme {
-	if c.Mode != "" && c.Mode != "auto" {
-		return Resolve(c)
-	}
-	return resolve(c, dark)
+	return ResolveBackgroundASCII(c, dark, false)
 }
 
-func resolve(c config.Theme, dark bool) Theme {
+// ResolveBackgroundASCII is ResolveBackground for the Ascii profile.
+func ResolveBackgroundASCII(c config.Theme, dark, ascii bool) Theme {
+	if c.Mode != "" && c.Mode != "auto" {
+		return ResolveASCII(c, ascii)
+	}
+	return resolve(c, dark, ascii)
+}
+
+func resolve(c config.Theme, dark bool, ascii bool) Theme {
 	colors := palette{
 		accent:      terminalColor(c.Primary, "#805500", "#f2c66d", dark),
 		chrome:      terminalColor("", "#3e796d", "#72bfb0", dark),
@@ -117,7 +128,8 @@ func resolve(c config.Theme, dark bool) Theme {
 		BorderColor:     colors.border,
 		FocusBorder:     colors.focusBorder,
 		UnfocusedBorder: colors.border,
-		Markdown: markdownStyles(dark, markdownPalette{
+		ASCII:           ascii,
+		Markdown: markdownStyles(dark, ascii, markdownPalette{
 			heading: accentHex, border: borderHex, muted: mutedHex,
 			code: codeHex, codeBackground: codeBackgroundHex,
 			link: linkHex, image: imageHex, list: listHex,
@@ -156,7 +168,7 @@ type markdownPalette struct {
 	heading, border, muted, code, codeBackground, link, image, list string
 }
 
-func markdownStyles(dark bool, colors markdownPalette) ansi.StyleConfig {
+func markdownStyles(dark bool, ascii bool, colors markdownPalette) ansi.StyleConfig {
 	config := glamourstyles.LightStyleConfig
 	if dark {
 		config = glamourstyles.DarkStyleConfig
@@ -164,6 +176,9 @@ func markdownStyles(dark bool, colors markdownPalette) ansi.StyleConfig {
 
 	setColor(&config.Heading.StylePrimitive, colors.heading)
 	headingPrefixes := []string{"◆ ", "▌ ", "┃ ", "│ ", "┆ ", "┊ "}
+	if ascii {
+		headingPrefixes = []string{"* ", "> ", "- ", "+ ", "| ", ">> "}
+	}
 	for i, heading := range []*ansi.StyleBlock{
 		&config.H1, &config.H2, &config.H3, &config.H4, &config.H5, &config.H6,
 	} {
@@ -197,7 +212,11 @@ func markdownStyles(dark bool, colors markdownPalette) ansi.StyleConfig {
 		config.CodeBlock.Theme = "monokai"
 	}
 	setColor(&config.HorizontalRule, colors.border)
-	config.HorizontalRule.Format = "\n────────\n"
+	if ascii {
+		config.HorizontalRule.Format = "\n--------\n"
+	} else {
+		config.HorizontalRule.Format = "\n────────\n"
+	}
 	return config
 }
 

@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 
@@ -28,7 +27,7 @@ func focusedFrame(title, state, counter string) frameSpec {
 
 func unsavedState(dirty bool) string {
 	if dirty {
-		return "● Unsaved"
+		return glyphText("● Unsaved")
 	}
 	return ""
 }
@@ -41,9 +40,9 @@ func unsavedState(dirty bool) string {
 // any text.
 func renderFrame(content string, width, height int, spec frameSpec, th tuitheme.Theme) string {
 	if width < 4 || height < 2 {
-		return ansi.Truncate(content, max(width, 0), "…")
+		return ansi.Truncate(content, max(width, 0), ellipsis())
 	}
-	ascii := terminalColorProfile == colorprofile.Ascii
+	ascii := asciiProfile()
 	topLeft, topRight, bottomLeft, bottomRight, horizontal, vertical := "┌", "┐", "└", "┘", "─", "│"
 	if ascii {
 		topLeft, topRight, bottomLeft, bottomRight, horizontal, vertical = "+", "+", "+", "+", "-", "|"
@@ -72,7 +71,7 @@ func renderFrame(content string, width, height int, spec frameSpec, th tuitheme.
 		right = ""
 	}
 	if runewidth.StringWidth(left) > inner-1 {
-		left = " " + runewidth.Truncate(sanitizeTerminalLine(spec.title), max(inner-3, 0), "…") + " "
+		left = " " + runewidth.Truncate(sanitizeTerminalLine(spec.title), max(inner-3, 0), ellipsis()) + " "
 	}
 	fill := inner - runewidth.StringWidth(left) - runewidth.StringWidth(right)
 	if fill < 1 {
@@ -93,7 +92,7 @@ func renderFrame(content string, width, height int, spec frameSpec, th tuitheme.
 	if c := sanitizeTerminalLine(spec.counter); c != "" {
 		counter = c + " "
 		if runewidth.StringWidth(counter) > inner-1 {
-			counter = runewidth.Truncate(c, max(inner-2, 0), "…") + " "
+			counter = runewidth.Truncate(c, max(inner-2, 0), ellipsis()) + " "
 		}
 	}
 	bottomFill := inner - runewidth.StringWidth(counter)
@@ -116,7 +115,7 @@ func renderFrame(content string, width, height int, spec frameSpec, th tuitheme.
 		if i < len(rows) {
 			row = rows[i]
 		}
-		row = ansi.Truncate(row, inner-2, "…")
+		row = ansi.Truncate(row, inner-2, ellipsis())
 		if pad := inner - 2 - ansi.StringWidth(row); pad > 0 {
 			row += strings.Repeat(" ", pad)
 		}

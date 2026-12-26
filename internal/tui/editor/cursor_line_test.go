@@ -152,3 +152,15 @@ func TestSetThemeAppliesCursorLineAndFocusBarStyles(t *testing.T) {
 		t.Fatalf("FocusBarStyle not applied from theme")
 	}
 }
+
+func TestAsciiThemeUsesASCIIFocusBar(t *testing.T) {
+	ed, _ := themedEditor(t)
+	styles := theme.ResolveASCII(config.Theme{Mode: "dark"}, true)
+	ed.SetTheme(styles)
+	ed.SetWidth(40)
+	ed.SetHeight(3)
+	ed.SetValue("one\ntwo")
+	if view := ansi.Strip(ed.View()); strings.Contains(view, "▌") || !strings.HasPrefix(strings.Split(view, "\n")[0], "| one") {
+		t.Errorf("ASCII editor focus bar = %q", view)
+	}
+}
