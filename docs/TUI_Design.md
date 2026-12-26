@@ -270,6 +270,119 @@ and page layout:
 **Notes** use their rendered Markdown preview as Preview. **Presentations**
 use the slide view as Preview and the source editor as Edit.
 
+### Hidden and modal interactions (TASK-12 proposal — pending agreement)
+
+This section is a spike result, not yet a contract. No behaviour has been
+changed and **no shortcut has been removed**: the alternatives below are
+proposals to agree before any implementation, and the first implementation
+pass must keep every key listed here working as an accelerator. The
+[Modeless](#design-direction) rule already requires a pending multi-key
+shortcut to show its state and continuations and to be available from a
+visible control; this section records where that is not yet true.
+
+#### Inventory
+
+**Spreadsheet** (`internal/tui/spreadsheet_help.go`,
+`internal/tui/spreadsheet.go`):
+
+| Trigger | Continuations / effect | On screen today |
+| --- | --- | --- |
+| `d` (`pendingShortcut`) | `r` delete row, `c` delete column, `s` delete sheet | Strip switches to the Delete bindings and the status line reads `Delete (r)ow, (c)olumn, or (s)heet?`. No menu, dialog, or mouse target. `Esc` cancels; any other key cancels too (status `Cancelled`). |
+| `i` (`pendingShortcut`) | `r` insert row, `c` insert column before the selection | As for `d`: strip switches to the Insert bindings, status asks `Insert (r)ow or (c)olumn…?`. Same cancel behaviour. |
+| `v` (`selecting`) | Anchor at the cursor, arrows extend the range; `Enter` edits/spans, `g` charts, `m` spans, `y` copies; `Esc` or `v` cancels | Range cells use the same selection styling as the cursor, so the anchor is not distinguished. Entry shows one status line naming the keys. Mouse clicks only move the cursor; there is no drag selection. `m` without a range only reports `Select a range with v…`. |
+| Single letters | `f` formulas, `m`/`M` span/split, `g` chart, `y` copy, `p`/`P` paste/paste text, `u` undo, `r` reload, `n`/`N` next/previous match (only while Find is open) | Listed in the strip/help overlay. The `f` state itself is shown nowhere except in the cell values. |
+
+**Document reader and breaks** (`internal/tui/documents_help.go`,
+`internal/tui/documents_reader.go`, `internal/tui/documents_editor.go`):
+
+| Trigger | Continuations / effect | On screen today |
+| --- | --- | --- |
+| `Alt+S` / toolbar **Break** | Picker: Page break `p`, Next column `cb`, Continuous break `1c`–`4c` | The picker itself is visible, with accelerators shown and arrows/`Enter`/`Esc` working. But pressing `c` sets a hidden `choicePending`; the picker view does not change, `b`/`1`–`4` then select, `Esc` closes the whole picker, and any other key (including arrows) is silently swallowed. The picker's multi-character accelerators (`cb`, `1c`) can never arrive as one key press. |
+| `Alt+P` | Page break directly | Toolbar **Break** and help label `line break` for `Alt+S` do not match what `Alt+S` opens (a break picker). |
+| Reader letters | `e`/`F5` Edit, `p` Pages, `{`/`}` previous/next section, `g`/`G` first/last, `v`/`F4` review changes, `u` undo, `n`/`N` next/previous match (only while Find is open) | Strip and help overlay only. No clickable Pages or section controls; the outline is the only visible navigation, and only when wide. |
+| Pages mode | `p` back to continuous, `[`/`]` or arrows previous/next page, `n` next page (next match while Find is open) | `pagesPending` shows `Laying out pages… Esc cancels` in the status area; `p` also cancels a pending layout. |
+| Rendering in progress | Keys are queued and replayed after render; only scroll, `home`/`g`/`end`/`G`, `{`, `}`, targets and wheel are applied provisionally; `q`/`Esc` act immediately only when the queue holds navigation only, and `e` only when the queue is empty | Status shows `Rendering document… some navigation pending`, `Loading… preview may change`, `Loading… link styling pending`, or `Loading section…`, but never how many inputs are queued or that they will replay. |
+| Legacy `promptBreak` | Free-text break codes (`p`, `cb`, `1c`–`4c`) via `finishPrompt` | Unreachable: no code opens `promptBreak`; only `layoutEditor`, `finishPrompt`, and tests reference it. |
+
+**Presentation** (`internal/tui/presentation_help.go`,
+`internal/tui/presentation.go`):
+
+| Trigger | Effect | On screen today |
+| --- | --- | --- |
+| `→`/`l`/`n`/`Space`/`PgDn`, `←`/`h`/`p`/`PgUp` | Next / previous slide | No multi-key pending state exists. The frame counter shows `Slide X/N`. No clickable prev/next controls; mouse only switches the header Edit/Preview tabs or double-clicks into Edit. |
+| `g`/`G`/`Home`/`End` | First / last slide | Strip/help only. |
+| `j`/`k`/`↑`/`↓` | Scroll within the slide | Strip/help only. |
+| `s` | Toggle speaker notes | State is visible only because the notes appear or disappear; nothing labels it on/off. |
+| `f` | Cycle font (courier → helvetica → times) and save immediately | The current font is not shown in the browse view. |
+| `n`/`N` | Next slide, or next/previous match while Find is open | The meaning of `n` depends on whether Find is open; the strip does not say so. |
+| `e`/`F5`, `r`, `u`, `Ctrl+P` | Edit, reload, undo, PDF | Header tabs cover Edit/Preview by mouse; the rest are strip/help only. |
+
+#### Proposed visible alternatives
+
+1. **Spreadsheet `d`/`i` → labelled picker.** Replace the bare
+   `pendingShortcut` state with the existing picker pattern (as used for
+   Document breaks): `Delete: Row / Column / Sheet` and `Insert: Row /
+   Column (before selection)`, arrow/`Enter` to choose, `Esc` to cancel,
+   and `r`/`c`/`s` kept as accelerators inside the picker. An invalid key
+   stays in the picker instead of silently cancelling. Whether deleting a
+   whole sheet additionally needs a confirmation is an open decision (row
+   and column deletes stay undoable as today).
+2. **Spreadsheet `v` → visible range state.** While selecting, show a
+   range line in the formula/status area, e.g. `Range A1:C3 — Span (m) ·
+   Chart (g) · Copy (y) · Edit (Enter) · Esc cancel`, mark the anchor
+   distinctly from the active cell, and offer the same actions as
+   clickable buttons in that row. `Shift+Arrow` and mouse-drag selection
+   are proposed as additional entry points; `v` and `Esc` stay. The `m`
+   error path disappears because Span is only offered once a range exists.
+3. **Spreadsheet single letters stay.** No toolbar is proposed for the
+   grid (it would cost rows the grid needs at scale). The only addition
+   is a `Formulas` indicator in the formula bar while `f` is on.
+4. **Document break `c` → visible continuation.** Preferred: a two-step
+   picker — first step `Page break / Next column / Continuous…`, second
+   step `1 / 2 / 3 / 4 columns` — so no hidden prefix exists. If the
+   single picker is kept instead, pressing `c` must change the picker
+   (title or a `c…` continuation line naming `b`, `1`–`4`, `Esc`), and
+   arrows/`Enter` must keep working while it is pending. Keep `cb` and
+   `1c`–`4c` working as accelerators either way, rename the `Alt+S` help
+   label to `Insert break`, and remove the unreachable `promptBreak`
+   path only after agreement.
+5. **Document reader → visible Pages and section controls.** A labelled
+   `Pages` control in the Preview header area showing its current state
+   (and the unavailability reason when it cannot run, instead of only a
+   transient status line), plus clickable previous/next-section controls
+   when the outline pane is hidden. Keep `p`, `{`, `}`, `g`, `G`, `e`,
+   `v` as accelerators. While rendering, the status line should say how
+   many inputs are queued and that they will replay, e.g. `Rendering…
+   3 inputs queued`.
+6. **Presentation → visible transport and state.** Decide between (a) a
+   slim `‹ Prev · Next › · First · Last · Notes ●/○ · Font: <name> ▾`
+   row in Preview, (b) clickable `‹`/`›` markers at the frame edges with
+   Notes/Font state in the frame's upper-right, or (c) keyboard-only
+   navigation with Notes/Font state shown in the frame. In all options
+   `f` becomes a font picker showing the current font (keeping `f` as a
+   cycle accelerator) and the strip states `n`'s Find-dependent meaning.
+   All navigation letters stay.
+
+Pending states needing on-screen continuations, in order of priority:
+spreadsheet `d`/`i` and `v`, Document break `c`, Document `pagesPending`
+and the rendering queue, and Presentation Notes/Font state. Operations
+already covered by the activity indicator (save, load, PDF) are not
+proposed for change.
+
+#### Decisions needed before implementation
+
+1. Approve the `d`/`i` picker and whether sheet deletion needs confirmation.
+2. Approve the range-action row and `Shift+Arrow`/drag entry for `v`.
+3. Approve the two-step break picker (or the pending-`c` display) and
+   removal of the dead `promptBreak` path.
+4. Approve the Preview Pages/section controls and queued-input wording.
+5. Choose the Presentation transport option (a, b, or c) and the font
+   picker's save timing.
+6. Confirm retention: no key in the inventory above is removed in the
+   first implementation pass; any removal needs its own explicit agreement.
+7. State the small-terminal behaviour for each new row or control
+   (hide, truncate, or scroll) before building it.
+
 ## Controls and forms
 
 - **Visible targets.** Every clickable element shows its full extent with a
