@@ -78,6 +78,7 @@ type imageModel struct {
 	frame               uint64
 	protocol            termimg.GraphicsProtocol
 	graphicsUsed        bool
+	helpState           helpOverlay
 	preview             string
 	previewRows         int
 	previewGraphics     bool
@@ -188,6 +189,9 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	if m.helpState.handleKey(msg, m.prompt == imageBrowse && len(m.fields) == 0) {
+		return nil
+	}
 	if m.pending {
 		if key == "ctrl+c" && m.cancelOperation != nil {
 			m.cancelOperation()
@@ -203,40 +207,44 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.prompt == imageConfirmSave || m.prompt == imageConfirmQuit {
-		switch key {
-		case "y", "Y":
-			if m.prompt == imageConfirmQuit {
-				return m.quit()
+		if id, ok := matchHelpID(msg, imageConfirmBindings()); ok {
+			switch id {
+			case "confirm":
+				if m.prompt == imageConfirmQuit {
+					return m.quit()
+				}
+				return m.save()
+			case "cancel":
+				m.prepared = imagePreparedMsg{}
+				return m.closePrompt()
 			}
-			return m.save()
-		case "n", "N", "enter", "esc", "ctrl+c", "q":
-			m.prepared = imagePreparedMsg{}
-			return m.closePrompt()
 		}
 		return nil
 	}
 	if len(m.fields) > 0 {
-		switch key {
-		case "esc", "ctrl+c":
-			m.err = ""
-			return m.closePrompt()
-		case "tab", "shift+tab":
-			m.fields[m.focus].Blur()
-			step := 1
-			if key == "shift+tab" {
-				step = len(m.fields) - 1
+		if id, ok := matchHelpID(msg, imageFormBindings()); ok {
+			switch id {
+			case "cancel":
+				m.err = ""
+				return m.closePrompt()
+			case "fieldNext", "fieldPrev":
+				m.fields[m.focus].Blur()
+				step := 1
+				if id == "fieldPrev" {
+					step = len(m.fields) - 1
+				}
+				m.focus = (m.focus + step) % len(m.fields)
+				return m.fields[m.focus].Focus()
+			case "submit":
+				return m.submit()
 			}
-			m.focus = (m.focus + step) % len(m.fields)
-			return m.fields[m.focus].Focus()
-		case "enter":
-			return m.submit()
-		default:
-			var cmd tea.Cmd
-			m.fields[m.focus], cmd = m.fields[m.focus].Update(msg)
-			return cmd
+			return nil
 		}
+		var cmd tea.Cmd
+		m.fields[m.focus], cmd = m.fields[m.focus].Update(msg)
+		return cmd
 	}
-	if key == "q" || key == "esc" || key == "ctrl+c" {
+	if _, ok := matchHelpID(msg, filterHelp(imageBrowseBindings(), "quit")); ok {
 		if m.session.Dirty() {
 			m.prompt = imageConfirmQuit
 			return m.renderPreview()
@@ -247,34 +255,36 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	m.err = ""
-	switch key {
-	case "c":
-		b := m.session.Image().Bounds()
-		return m.openForm(imageCrop, "0", "0", strconv.Itoa(b.Dx()), strconv.Itoa(b.Dy()))
-	case "r":
-		return m.openForm(imageResize, "", "")
-	case "s":
-		return m.openForm(imageSaveAs, "")
-	case "ctrl+s":
-		if !m.session.Dirty() {
-			m.status = "No unsaved changes"
-			return nil
+	if id, ok := matchHelpID(msg, imageBrowseBindings()); ok {
+		switch id {
+		case "crop":
+			b := m.session.Image().Bounds()
+			return m.openForm(imageCrop, "0", "0", strconv.Itoa(b.Dx()), strconv.Itoa(b.Dy()))
+		case "resize":
+			return m.openForm(imageResize, "", "")
+		case "saveAs":
+			return m.openForm(imageSaveAs, "")
+		case "save":
+			if !m.session.Dirty() {
+				m.status = "No unsaved changes"
+				return nil
+			}
+			return m.prepareSave("", true)
+		case "undo", "redo":
+			var err error
+			if id == "undo" {
+				err = m.session.Undo()
+				m.status = "Undid image edit"
+			} else {
+				err = m.session.Redo()
+				m.status = "Redid image edit"
+			}
+			if err != nil {
+				m.err = err.Error()
+				return nil
+			}
+			return m.renderPreview()
 		}
-		return m.prepareSave("", true)
-	case "u", "ctrl+r":
-		var err error
-		if key == "u" {
-			err = m.session.Undo()
-			m.status = "Undid image edit"
-		} else {
-			err = m.session.Redo()
-			m.status = "Redid image edit"
-		}
-		if err != nil {
-			m.err = err.Error()
-			return nil
-		}
-		return m.renderPreview()
 	}
 	return nil
 }
@@ -530,11 +540,15 @@ func (m *imageModel) viewContent() string {
 		dirty = " * unsaved"
 	}
 	header := m.theme.Chrome.Render(ansi.Truncate("parchment image"+dirty+"  "+sanitizeTerminalLine(img.Path()), m.width, "..."))
-	help := "c crop  r resize  u undo  Ctrl+R redo  Ctrl+S save  s save-as  q quit"
-	if m.prompt != imageBrowse {
-		help = "Tab/Shift+Tab fields  Enter submit (confirm: y/N)  Esc cancel"
+	if m.helpState.open {
+		title, defs := m.imageBindings()
+		view := chromeLayout(m.width, m.height, header, m.imageStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), m.theme.Muted.Render(ansi.Truncate(sanitizeTerminalLine(m.status), m.width, "...")), m.theme.BorderColor)
+		if m.graphicsUsed {
+			view = repaintImageFrame(view, m.frame)
+		}
+		return clear + view
 	}
-	help = m.theme.Muted.Render(ansi.Truncate(help, m.width, "..."))
+	help := m.imageStrip()
 	metadata := fmt.Sprintf("%dx%d  %s  saved file: %d bytes", b.Dx(), b.Dy(), strings.ToUpper(img.Format()), img.FileSize())
 	content := []string{m.theme.Image.Render(ansi.Truncate(metadata, m.width-4, "..."))}
 	for _, line := range m.formLines() {

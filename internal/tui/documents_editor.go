@@ -456,51 +456,53 @@ func (s *documentsScreen) updatePagesKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	key := msg.String()
 	if s.find.visible {
-		switch key {
-		case "n":
-			s.movePreviewMatch(1)
+		if id, ok := matchHelpID(msg, filterHelp(documentPagesBindings(), "nextMatch", "prevMatch")); ok {
+			if id == "nextMatch" {
+				s.movePreviewMatch(1)
+			} else {
+				s.movePreviewMatch(-1)
+			}
 			return nil
-		case "N":
-			s.movePreviewMatch(-1)
-			return nil
-		case "esc":
+		}
+		if key == "esc" {
 			s.find.close()
 			s.searchPreview("")
 			return nil
 		}
 	}
-	if key == "/" || key == "ctrl+f" {
+	if _, ok := matchHelpID(msg, filterHelp(documentPagesBindings(), "find")); ok {
 		s.searchPreview(s.find.query())
 		return s.find.open(s.width)
 	}
-	switch key {
-	case "esc":
-		if s.homeIsPreview() {
-			return s.requestClose("Esc")
+	if id, ok := matchHelpID(msg, documentPagesBindings()); ok {
+		switch id {
+		case "edit":
+			if key == "esc" && s.homeIsPreview() {
+				return s.requestClose("Esc")
+			}
+			return s.enterEdit()
+		case "quit":
+			return s.requestClose("q")
+		case "continuous":
+			s.pagesMode = false
+		case "nextPage":
+			s.editPage, s.editPageLine = min(s.editPage+1, len(s.editPages)-1), 0
+		case "prevPage":
+			s.editPage, s.editPageLine = max(s.editPage-1, 0), 0
+		case "scrollDown":
+			s.editPageLine++
+		case "scrollUp":
+			s.editPageLine--
+		case "firstLine":
+			s.editPageLine = 0
+		case "lastLine":
+			s.editPageLine = len(s.previewPage().Lines)
+		case "pdf":
+			return s.openPDFPrompt()
 		}
-		return s.enterEdit()
-	case "f5":
-		return s.enterEdit()
-	case "q", "ctrl+c":
-		return s.requestClose("q")
-	case "p":
-		s.pagesMode = false
-	case "right", "pgdown", "n", "]":
-		s.editPage, s.editPageLine = min(s.editPage+1, len(s.editPages)-1), 0
-	case "left", "pgup", "[":
-		s.editPage, s.editPageLine = max(s.editPage-1, 0), 0
-	case "down", "j":
-		s.editPageLine++
-	case "up", "k":
-		s.editPageLine--
-	case "home", "g":
-		s.editPageLine = 0
-	case "end", "G":
-		s.editPageLine = len(s.previewPage().Lines)
-	case "ctrl+p":
-		return s.openPDFPrompt()
+		s.clampPreviewLine()
+		return nil
 	}
-	s.clampPreviewLine()
 	return nil
 }
 
@@ -572,53 +574,52 @@ func (s *documentsScreen) updatePreviewFindKey(msg tea.Msg) tea.Cmd {
 }
 
 func (s *documentsScreen) updateEditorShortcuts(msg tea.KeyPressMsg, key string) (tea.Cmd, bool) {
-	switch key {
-	case "ctrl+s":
-		return s.save(), true
-	case "ctrl+shift+e":
-		return s.openEmbeddedSpreadsheet(), true
-	case "f3":
-		return s.toggleTracking(), true
-	case "f4":
-		return s.loadChanges(), true
-	case "f5":
-		return s.toggleTab(), true
-	case "ctrl+p":
-		return s.openPDFPrompt(), true
-	case "f6":
-		s.focusOutline()
-		return nil, true
-	case "ctrl+o":
-		s.outlineVisible = !s.outlineVisible
-		return nil, true
-	case "ctrl+z", "ctrl+r", "ctrl+y", "ctrl+shift+z":
-		if key == "ctrl+z" && s.body.CanUndo() {
-			s.body.Undo()
+	if id, ok := matchHelpID(msg, filterHelp(documentEditorBindings(), "save", "sheet", "tracking", "changes", "preview", "pdf", "outline", "toggleOutline", "undo", "redo", "quit", "toolbar")); ok {
+		switch id {
+		case "save":
+			return s.save(), true
+		case "sheet":
+			return s.openEmbeddedSpreadsheet(), true
+		case "tracking":
+			return s.toggleTracking(), true
+		case "changes":
+			return s.loadChanges(), true
+		case "preview":
+			return s.toggleTab(), true
+		case "pdf":
+			return s.openPDFPrompt(), true
+		case "outline":
+			s.focusOutline()
+			return nil, true
+		case "toggleOutline":
+			s.outlineVisible = !s.outlineVisible
+			return nil, true
+		case "undo":
+			if s.body.CanUndo() {
+				s.body.Undo()
+				return nil, true
+			}
+			return s.history(true), true
+		case "redo":
+			if s.body.CanRedo() {
+				s.body.Redo()
+				return nil, true
+			}
+			return s.history(false), true
+		case "quit":
+			if key == "ctrl+c" && s.body.Selection.Active {
+				var cmd tea.Cmd
+				s.body, cmd = s.body.Update(msg)
+				return cmd, true
+			}
+			if key == "esc" && s.focus == focusToolbar {
+				return s.focusBody(), true
+			}
+			return s.requestClose("Esc"), true
+		case "toolbar":
+			s.focusToolbar()
 			return nil, true
 		}
-		if (key == "ctrl+r" || key == "ctrl+y" || key == "ctrl+shift+z") && s.body.CanRedo() {
-			s.body.Redo()
-			return nil, true
-		}
-		return s.history(key == "ctrl+z"), true
-	case "ctrl+c":
-		if s.body.Selection.Active {
-			var cmd tea.Cmd
-			s.body, cmd = s.body.Update(msg)
-			return cmd, true
-		}
-		return s.requestClose("Esc"), true
-	case "esc":
-		if s.focus == focusToolbar {
-			return s.focusBody(), true
-		}
-		return s.requestClose("Esc"), true
-	case "tab":
-		// if in body, it falls through to insert spaces
-		return nil, false
-	case "f2":
-		s.focusToolbar()
-		return nil, true
 	}
 	return nil, false
 }
@@ -643,20 +644,24 @@ func (s *documentsScreen) updateEditorKey(msg tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 	if s.focus == focusOutline {
-		switch key {
-		case "up", "k":
-			s.changeEditorOutlineSelection(-1)
-		case "down", "j":
-			s.changeEditorOutlineSelection(1)
-		case "enter":
-			s.jumpToEditorOutlineSelection()
-		case "tab":
+		if id, ok := matchHelpID(msg, filterHelp(documentEditorBindings(), "outlineUp", "outlineDown", "outlineJump")); ok {
+			switch id {
+			case "outlineUp":
+				s.changeEditorOutlineSelection(-1)
+			case "outlineDown":
+				s.changeEditorOutlineSelection(1)
+			case "outlineJump":
+				s.jumpToEditorOutlineSelection()
+			}
+			return nil
+		}
+		if key == "tab" {
 			return s.focusBody()
 		}
 		return nil
 	}
-	if action, ok := altActions[key]; ok {
-		return s.act(action)
+	if id, ok := matchHelpID(msg, filterHelp(documentEditorBindings(), "bold", "italic", "code", "h1", "h2", "h3", "bullets", "numbers", "quote", "link", "image", "pagebreak", "break")); ok {
+		return s.act(id)
 	}
 	if s.focus == focusToolbar {
 		return s.updateToolbarKey(key)
@@ -685,25 +690,21 @@ func (s *documentsScreen) updateFindKey(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-var altActions = map[string]string{
-	"alt+b": "bold", "alt+i": "italic", "alt+c": "code", "alt+1": "h1", "alt+2": "h2", "alt+3": "h3",
-	"alt+l": "bullets", "alt+n": "numbers", "alt+q": "quote", "alt+k": "link", "alt+m": "image",
-	"alt+p": "pagebreak", "alt+s": "break",
-}
-
 func (s *documentsScreen) updateToolbarKey(key string) tea.Cmd {
 	count := len(s.toolbarButtons())
-	switch key {
-	case "left", "shift+tab", "up":
-		s.toolbarIndex = (s.toolbarIndex + count - 1) % count
-	case "right", "down":
-		s.toolbarIndex = (s.toolbarIndex + 1) % count
-	case "home":
-		s.toolbarIndex = 0
-	case "end":
-		s.toolbarIndex = count - 1
-	case "enter", "space":
-		return s.act(s.toolbarButtons()[s.toolbarIndex].action)
+	if id, ok := matchHelpKey(key, filterHelp(documentEditorBindings(), "toolbarPrev", "toolbarNext", "toolbarHome", "toolbarEnd", "toolbarActivate")); ok {
+		switch id {
+		case "toolbarPrev":
+			s.toolbarIndex = (s.toolbarIndex + count - 1) % count
+		case "toolbarNext":
+			s.toolbarIndex = (s.toolbarIndex + 1) % count
+		case "toolbarHome":
+			s.toolbarIndex = 0
+		case "toolbarEnd":
+			s.toolbarIndex = count - 1
+		case "toolbarActivate":
+			return s.act(s.toolbarButtons()[s.toolbarIndex].action)
+		}
 	}
 	return nil
 }
@@ -1204,22 +1205,13 @@ func (s *documentsScreen) currentLineEmpty() bool {
 
 func (s *documentsScreen) editorView(header string) string {
 	header = ansi.Truncate(header, max(s.width, 1), "…")
-	state := "Editing document"
-	if s.dirty() {
-		state += " • unsaved"
-	}
-	tracking := "off"
-	if s.snapshot.Tracking {
-		tracking = "on"
-	}
-	state += "  ·  Ctrl+F find  ·  Ctrl+P exports PDF  ·  F2 toolbar  ·  F6 outline  ·  Ctrl+S saves  ·  F3 tracking " + tracking + "  ·  F4 changes  ·  Esc closes"
 	var content strings.Builder
 	if s.prompt != promptNone {
 		content.WriteString(s.promptInput.View() + "\n")
 	}
 	content.WriteString(s.body.View())
 
-	shortcuts := ansi.Truncate(state, max(s.width, 1), "…") + "\n" + s.toolbarView()
+	shortcuts := s.documentStrip() + "\n" + s.toolbarView()
 
 	var renderedPane string
 	if s.outlineVisible && s.wideReader() {

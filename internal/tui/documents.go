@@ -406,6 +406,7 @@ type documentsScreen struct {
 	// lastAutosave is the state most recently written as a recovery draft.
 	lastAutosave      *documentAutosaveState
 	autosaveScheduler func(uint64) tea.Cmd
+	helpState         helpOverlay
 
 	documentChangesState
 	documentEditorState
@@ -840,6 +841,9 @@ func (s *documentsScreen) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if s.helpState.handleKey(msg, (s.reading || s.showChanges) && s.prompt == promptNone && !s.find.active) {
+		return nil
+	}
 	if s.pending {
 		if key == "ctrl+c" {
 			s.cancelPending()
@@ -912,52 +916,56 @@ func (s *documentsScreen) reload(showChanges bool, run func(context.Context) (st
 func (s *documentsScreen) updateChangesKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	if s.reviewing {
-		switch key {
-		case "esc", "left", "q":
-			s.reviewing = false
-		case "up", "down", "j", "k", "pgup", "pgdown", "home", "end":
-			s.changeReview, _ = s.changeReview.Update(msg)
-		case "a", "r":
+		if id, ok := matchHelpID(msg, filterHelp(documentChangesBindings(), "accept", "reject")); ok {
 			change, ok := s.selectedChangeValue()
 			if !ok {
-				break
+				return nil
 			}
 			if s.dirty() {
 				s.status = "Save or discard your edits before reviewing changes"
 				return nil
 			}
-			return s.resolveTracked(change.ID, key == "a")
+			return s.resolveTracked(change.ID, id == "accept")
+		}
+		if _, ok := matchHelpID(msg, filterHelp(documentChangesBindings(), "reviewScroll")); ok {
+			s.changeReview, _ = s.changeReview.Update(msg)
+			return nil
+		}
+		if key == "esc" || key == "left" || key == "q" {
+			s.reviewing = false
 		}
 		return nil
 	}
-	switch key {
-	case "esc", "left", "f4", "v", "q":
-		s.showChanges = false
-		if s.reading {
-			return nil
+	if id, ok := matchHelpID(msg, documentChangesBindings()); ok {
+		switch id {
+		case "back":
+			s.showChanges = false
+			if s.reading {
+				return nil
+			}
+			return s.focusBody()
+		case "up":
+			if s.selectedChange > 0 {
+				s.selectedChange--
+			}
+		case "down":
+			if s.selectedChange+1 < len(s.changes) {
+				s.selectedChange++
+			}
+		case "review":
+			if _, ok := s.selectedChangeValue(); ok {
+				s.reviewing = true
+				s.setChangeReviewContent()
+			}
+		case "acceptAll", "rejectAll":
+			if s.dirty() {
+				s.status = "Save or discard your edits before reviewing changes"
+				return nil
+			}
+			return s.resolveTracked("", id == "acceptAll")
 		}
-		return s.focusBody()
-	case "up", "k":
-		if s.selectedChange > 0 {
-			s.selectedChange--
-		}
-	case "down", "j":
-		if s.selectedChange+1 < len(s.changes) {
-			s.selectedChange++
-		}
-	case "enter":
-		if _, ok := s.selectedChangeValue(); ok {
-			s.reviewing = true
-			s.setChangeReviewContent()
-		}
-	case "A", "R":
-		if s.dirty() {
-			s.status = "Save or discard your edits before reviewing changes"
-			return nil
-		}
-		return s.resolveTracked("", key == "A")
+		return nil
 	}
-
 	return nil
 }
 
@@ -1137,6 +1145,11 @@ func (s *documentsScreen) view(header string) string {
 }
 
 func (s *documentsScreen) documentView(header string) string {
+	if s.helpState.open {
+		title, defs := s.documentBindings()
+		status := ansi.Truncate(s.statusLine(), max(s.width, 1), "…")
+		return chromeLayout(s.width, s.height, s.withTabs(header), s.documentStrip(), s.helpState.view(defs, title, s.width, s.height, s.theme), status, s.theme.BorderColor)
+	}
 	if s.showChanges {
 		return s.viewChanges(header)
 	}

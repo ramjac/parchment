@@ -1153,7 +1153,7 @@ func TestSpreadsheetViewEditingAndHelp(t *testing.T) {
 	if !strings.Contains(view, "A1 >") {
 		t.Fatalf("editing formula bar missing prompt:\n%s", view)
 	}
-	if !strings.Contains(view, "enter stage • ctrl+s save • esc cancel • =formula • 'literal") {
+	if !strings.Contains(view, "Enter stage cell") {
 		t.Fatalf("editing help string missing:\n%s", view)
 	}
 }
@@ -1166,7 +1166,7 @@ func TestSpreadsheetViewUnloadedAndError(t *testing.T) {
 	if !strings.Contains(view, "Spreadsheet") {
 		t.Fatalf("unloaded title missing 'Spreadsheet':\n%s", view)
 	}
-	if !strings.Contains(view, "r retry • esc/q quit") {
+	if !strings.Contains(view, "r reload") {
 		t.Fatalf("unloaded help string missing:\n%s", view)
 	}
 
@@ -1440,7 +1440,7 @@ func TestSpreadsheetView_EditingAndHelp(t *testing.T) {
 
 	// Browsing help message
 	viewBrowsing := m.View().Content
-	if !strings.Contains(viewBrowsing, "arrows move • enter edit • ctrl+s save • del clear") {
+	if !strings.Contains(viewBrowsing, "Enter edit cell") {
 		t.Fatalf("expected browsing help text, got:\n%s", viewBrowsing)
 	}
 
@@ -1453,7 +1453,7 @@ func TestSpreadsheetView_EditingAndHelp(t *testing.T) {
 	if !strings.Contains(viewEditing, "A1 >") {
 		t.Fatalf("expected editing formula bar prompt 'A1 >', got:\n%s", viewEditing)
 	}
-	if !strings.Contains(viewEditing, "enter stage • ctrl+s save • esc cancel • =formula • 'literal") {
+	if !strings.Contains(viewEditing, "Enter stage cell") {
 		t.Fatalf("expected editing help text, got:\n%s", viewEditing)
 	}
 	driveSheet(t, m, sheetKey("esc"))
@@ -1463,7 +1463,7 @@ func TestSpreadsheetView_EditingAndHelp(t *testing.T) {
 	mUnloaded := newSpreadsheetModel(spreadsheet.NewService(repo, 10), "missing.md", Theme{}, 10)
 	mUnloaded.width, mUnloaded.height = 80, 20
 	viewUnloaded := mUnloaded.View().Content
-	if !strings.Contains(viewUnloaded, "r retry • esc/q quit") {
+	if !strings.Contains(viewUnloaded, "r reload") {
 		t.Fatalf("expected unloaded help text, got:\n%s", viewUnloaded)
 	}
 }
