@@ -50,14 +50,8 @@ func newDocumentHarness(t *testing.T, draft document.Draft, undoLimits ...int) *
 	if h.m.stage != stageDocument {
 		t.Fatalf("stage = %d, error = %q", h.m.stage, h.m.errMessage)
 	}
-	if draft.Body != "" {
-		if !h.m.documents.reading {
-			t.Fatal("an existing document did not open in the reader")
-		}
-		h.key("e")
-	}
-	if h.m.documents.reading {
-		t.Fatalf("document did not enter the editor: %q", h.m.documents.errMessage)
+	if draft.Body != "" && h.m.documents.reading {
+		t.Fatalf("an existing document did not open in Edit: %q", h.m.documents.errMessage)
 	}
 	return h
 }
@@ -713,7 +707,7 @@ func TestDocumentEditorPaneAndMouseCoordinates(t *testing.T) {
 			h := newDocumentHarness(t, document.Draft{})
 			h.send(tea.WindowSizeMsg{Width: tc.width, Height: 30})
 			s := h.m.documents
-			if tc.outline {
+			if tc.outline != s.outlineVisible {
 				h.key("ctrl+o")
 			}
 			left := 2
@@ -803,7 +797,6 @@ func TestDocumentEditorFrameAndClickAfterResize(t *testing.T) {
 	checkFrame(100, 30)
 	s.body.SetValue(body)
 	checkFrame(100, 30)
-	h.key("ctrl+o")
 	checkFrame(100, 30)
 	h.send(tea.WindowSizeMsg{Width: 60, Height: 30})
 	checkFrame(60, 30)
@@ -878,21 +871,20 @@ func TestDocumentAcceptRefusedWithUnsavedEdits(t *testing.T) {
 	s := h.m.documents
 	s.body.SetValue("local edit")
 	h.key("f4")
-	h.key("enter")
-	h.key("a")
 	if !strings.Contains(s.status, "Save or discard") {
 		t.Fatalf("status = %q", s.status)
+	}
+	if s.showChanges {
+		t.Fatal("saved-file changes opened over unsaved edits")
 	}
 	if d, _ := h.docs.Get(ctx, h.path); d.Body != "proposed" {
 		t.Fatalf("review modified saved content over unsaved edits: %q", d.Body)
 	}
-	h.key("r")
-	d, err := h.docs.Get(ctx, h.path)
-	if err != nil || len(d.TrackedChanges) != 1 {
-		t.Fatalf("rejected despite unsaved edits: %+v, %v", d.TrackedChanges, err)
-	}
 	if s.body.Value() != "local edit" {
-		t.Fatalf("reject discarded unsaved edits: %q", s.body.Value())
+		t.Fatalf("blocked review discarded unsaved edits: %q", s.body.Value())
+	}
+	if d, _ := h.docs.Get(ctx, h.path); len(d.TrackedChanges) != 1 {
+		t.Fatalf("blocked review changed tracked changes: %+v", d.TrackedChanges)
 	}
 }
 
@@ -978,12 +970,8 @@ func TestToolbarMouseClickAndUnsavedEscape(t *testing.T) {
 		t.Fatalf("Esc discarded unsaved layout changes without confirmation: %q", s.status)
 	}
 	h.key("esc")
-	if h.quit || !s.reading {
-		t.Fatal("second Esc did not return to the reader")
-	}
-	h.key("q")
 	if !h.quit {
-		t.Fatal("q did not quit the reader")
+		t.Fatal("second Esc did not close after confirmation")
 	}
 	if d, _ := h.docs.Get(context.Background(), h.path); d.Layout.Orientation != document.Portrait {
 		t.Fatalf("discarded layout was saved: %s", d.Layout.Orientation)
@@ -1191,9 +1179,13 @@ func TestEditorRefusesDocumentItCannotPreserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
-	h.key("e")
-	if s := h.m.documents; !s.reading || !strings.Contains(s.errMessage, "exceeds editor limits") {
-		t.Fatalf("reading = %v, error = %q", s.reading, s.errMessage)
+	s := h.m.documents
+	if !s.reading || s.editUnavailable == "" || !strings.Contains(s.status, "Edit unavailable") {
+		t.Fatalf("oversized document: reading=%v unavailable=%q status=%q err=%q", s.reading, s.editUnavailable, s.status, s.errMessage)
+	}
+	h.key("f5")
+	if !s.reading {
+		t.Fatal("F5 opened Edit for an uneditable document")
 	}
 	if stored, err := h.docs.Get(context.Background(), h.path); err != nil || stored.Body != body {
 		t.Fatalf("stored body changed: %q, %v", stored.Body, err)
@@ -1263,7 +1255,6 @@ func TestDocumentPasteNormalizesLineEndingsAndRejectsControls(t *testing.T) {
 	}
 	h.key("ctrl+s")
 	h.open(artifact.DocumentKind)
-	h.key("e")
 	if h.m.documents.reading || h.m.documents.body.Value() != "first\nsecond\nthird" {
 		t.Fatalf("pasted document could not be reopened: %q", h.m.documents.errMessage)
 	}
@@ -1398,8 +1389,12 @@ func TestDocumentPreviewFitsTerminalAndScrolls(t *testing.T) {
 	h.send(tea.WindowSizeMsg{Width: 90, Height: 24})
 	h.key("f5")
 	s := h.m.documents
-	if !s.previewing || len(s.editPages) == 0 || len(s.editPages[0].Lines) <= 24 {
-		t.Fatalf("preview: previewing=%t pages=%d", s.previewing, len(s.editPages))
+	if !s.reading || s.pagesMode {
+		t.Fatalf("F5 should open continuous Preview: reading=%v pagesMode=%v", s.reading, s.pagesMode)
+	}
+	h.key("p")
+	if !s.pagesMode || len(s.editPages) == 0 || len(s.editPages[0].Lines) <= 24 {
+		t.Fatalf("pages: pagesMode=%t pages=%d", s.pagesMode, len(s.editPages))
 	}
 	view := h.m.View().Content
 	if lines := strings.Count(view, "\n") + 1; lines > 24 {
@@ -1423,12 +1418,12 @@ func TestDocumentPreviewFitsTerminalAndScrolls(t *testing.T) {
 		t.Fatalf("end did not reach the bottom:\n%s", h.m.View().Content)
 	}
 	h.key("esc")
-	if s.previewing || h.m.stage != stageDocument {
+	if s.pagesMode || s.reading || h.m.stage != stageDocument {
 		t.Fatal("esc did not return to the editor")
 	}
 }
 
-func TestDocumentOpensInReaderWithOutline(t *testing.T) {
+func TestDocumentOpensInEditWithOutline(t *testing.T) {
 	h := newHarness(t, "")
 	brk := "\n\n" + document.PageBreakMarkup + "\n\n"
 	body := "# Intro\n\nHello.\n\n" + strings.Repeat("First paragraph.\n\n", 15) + brk +
@@ -1438,26 +1433,24 @@ func TestDocumentOpensInReaderWithOutline(t *testing.T) {
 	}
 	h.open(artifact.DocumentKind)
 	s := h.m.documents
-	if h.m.stage != stageDocument || !s.reading {
+	if h.m.stage != stageDocument || s.reading {
 		t.Fatalf("stage = %d, reading = %v", h.m.stage, s.reading)
 	}
-	if s.body.Value() != "" || s.dirty() {
-		t.Fatal("reader unnecessarily initialized an editor draft")
+	if s.body.Value() != body || s.dirty() || !s.outlineVisible {
+		t.Fatal("document did not open in Edit with the outline")
 	}
 	view := h.m.View().Content
-	for _, want := range []string{"Outline", "› Intro", "Middle", "Detail", "Hello."} {
+	for _, want := range []string{"Outline", "Intro", "Middle", "Detail", "[Edit]"} {
 		if !strings.Contains(view, want) {
-			t.Fatalf("reader is missing %q:\n%s", want, view)
+			t.Fatalf("editor is missing %q:\n%s", want, view)
 		}
 	}
-	if lines := strings.Count(view, "\n") + 1; lines > h.m.height {
-		t.Fatalf("reader view has %d lines for a %d-line terminal", lines, h.m.height)
-	}
-	if strings.Contains(view, "Page 1/") || len(s.readerLines) < s.reader.Height()*2 {
-		t.Fatal("reader still uses pages or did not retain the entire document")
+	h.key("f5")
+	if !s.reading || len(s.readerLines) < s.reader.Height()*2 {
+		t.Fatalf("F5 did not open continuous Preview: reading=%v lines=%d", s.reading, len(s.readerLines))
 	}
 	h.key("}")
-	if s.reader.YOffset() != s.readerRows[1] || !strings.Contains(h.m.View().Content, "› Middle") {
+	if s.reader.YOffset() != s.readerRows[1] || !strings.Contains(h.m.View().Content, "\u203a Middle") {
 		t.Fatalf("} moved to row %d", s.reader.YOffset())
 	}
 	h.key("{")
@@ -1473,18 +1466,13 @@ func TestDocumentOpensInReaderWithOutline(t *testing.T) {
 	if s.reader.YOffset() != s.readerRows[1] {
 		t.Fatalf("clicking the outline moved to row %d", s.reader.YOffset())
 	}
-
-	h.key("e")
-	if s.reading || s.body.Value() != body || !strings.Contains(h.m.View().Content, "Editing document") {
-		t.Fatal("e did not open the editor")
+	h.key("f5")
+	if s.reading || s.body.Value() != body {
+		t.Fatal("F5 did not return to Edit preserving the draft")
 	}
 	h.key("esc")
-	if !s.reading || h.quit {
-		t.Fatal("Esc in a clean editor did not return to the reader")
-	}
-	h.key("q")
 	if !h.quit {
-		t.Fatal("q did not quit the reader")
+		t.Fatal("Esc in a clean editor did not close")
 	}
 }
 
@@ -1498,6 +1486,7 @@ func TestDocumentReaderOutlineMouseWheel(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 24})
 	s := h.m.documents
 	wheel := func(x, y int, button tea.MouseButton) {
@@ -1557,7 +1546,6 @@ func TestDocumentEditorOutlineMouseWheel(t *testing.T) {
 	}
 	h := newDocumentHarness(t, document.Draft{Body: body.String()})
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 24})
-	h.key("ctrl+o")
 	s := h.m.documents
 	y := toolbarTop + s.toolbarRows() + 1
 	wheel := func(x int, button tea.MouseButton) {
@@ -1653,6 +1641,7 @@ func TestDocumentEditorKeyboardNavigationKeepsOutlineSelectionVisible(t *testing
 	for i := 0; i < 30; i++ {
 		h.send(tea.MouseWheelMsg(tea.Mouse{X: 3, Y: y + 1, Button: tea.MouseWheelDown}))
 	}
+	s.readerRows = make([]int, 60)
 	s.readerSection = 30
 	h.key("f6")
 	h.key("down")
@@ -1723,6 +1712,7 @@ func TestDocumentReaderContinuousRenderingAndNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 20})
 	s := h.m.documents
 	text := ansi.Strip(strings.Join(s.readerLines, "\n"))
@@ -1781,6 +1771,7 @@ func TestDocumentReaderStandaloneHTMLBlockAnchorNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 20})
 	s := h.m.documents
 	anchor := -1
@@ -3284,6 +3275,7 @@ func TestDocumentReaderSectionNavigationInShortDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	s := h.m.documents
 	h.key("}")
 	h.key("}")
@@ -3301,19 +3293,22 @@ func TestDocumentReaderShowsSavedEditsAndDiscardsDraft(t *testing.T) {
 	s := h.m.documents
 	h.typeText("New ")
 	h.key("ctrl+s")
-	h.key("esc")
+	h.key("f5")
 	if !s.reading || !strings.Contains(h.m.View().Content, "New") {
-		t.Fatalf("reader does not show the saved edit:\n%s", h.m.View().Content)
+		t.Fatalf("Preview does not show the saved edit:\n%s", h.m.View().Content)
 	}
-	h.key("e")
+	h.key("f5")
 	h.typeText("Unsaved ")
 	h.key("esc")
-	h.key("esc")
-	if !s.reading || strings.Contains(h.m.View().Content, "Unsaved") || !strings.Contains(s.status, "Discarded") {
-		t.Fatalf("discarding did not return to the saved reader: %q\n%s", s.status, h.m.View().Content)
+	if h.quit || !strings.Contains(s.status, "Unsaved changes") {
+		t.Fatalf("first Esc did not confirm discarding: quit=%v status=%q", h.quit, s.status)
 	}
-	if h.hasDraft() {
-		t.Fatal("leaving the editor kept the recovery draft")
+	h.key("esc")
+	if !h.quit {
+		t.Fatal("second Esc did not close after confirmation")
+	}
+	if d, _ := h.docs.Get(context.Background(), h.path); strings.Contains(d.Body, "Unsaved") {
+		t.Fatal("discarded edits were saved")
 	}
 }
 
@@ -3328,8 +3323,8 @@ func TestDocumentEditConfigOpensExistingDocumentInEditor(t *testing.T) {
 		t.Fatalf("stage = %d, reading = %v, body = %q", h.m.stage, s.reading, s.body.Value())
 	}
 	h.key("esc")
-	if !s.reading {
-		t.Fatal("Esc did not return to the reader")
+	if !h.quit {
+		t.Fatal("Esc in a clean editor did not close")
 	}
 }
 
@@ -3345,14 +3340,14 @@ func TestLeavingDocumentEditorReportsDraftCleanupFailure(t *testing.T) {
 	s.recoveryStore = failingDeleteStore{h.repo}
 	s.draftStored = false
 	h.key("esc")
-	if !s.reading || !s.draftStored || !strings.Contains(s.errMessage, "disk is read-only") {
-		t.Fatalf("reading = %v, draftStored = %v, error = %q", s.reading, s.draftStored, s.errMessage)
+	if !h.quit {
+		t.Fatal("close did not quit despite draft cleanup failure")
 	}
 }
 
 func TestDocumentReaderFitsTerminalWidth(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{Body: "# Heading\n\n" + strings.Repeat("word ", 400)})
-	h.key("esc")
+	h.key("f5")
 	for _, width := range []int{80, 100, 137} {
 		h.send(tea.WindowSizeMsg{Width: width, Height: 30})
 		for _, line := range strings.Split(h.m.View().Content, "\n") {

@@ -573,22 +573,19 @@ func (m *Model) enterEditor() tea.Cmd {
 		_, cmd := m.deck.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
 		return cmd
 	case artifact.DocumentKind:
-		// Existing documents open in the reader unless editing was requested;
-		// new ones start in the editor.
+		// Documents open in Edit; one the editor cannot preserve opens in
+		// Preview with a notice instead of failing.
 		if !m.sizeKnown {
 			m.width, m.height = 80, 24
 			m.documents.resize(m.width, m.height)
 		}
 		m.stage = stageDocument
-		if !m.opened.created && !m.edit {
-			cmd := m.documents.startReading(m.opened.document)
-			m.documents.status = m.status
-			return cmd
-		}
 		cmd, ok := m.documents.startEdit(m.opened.document)
 		if !ok {
-			m.stage, m.errMessage = stageFailed, m.documents.errMessage
-			return nil
+			cmd := m.documents.startReading(m.opened.document)
+			m.documents.errMessage = ""
+			m.documents.status = "Edit unavailable: " + m.documents.editUnavailable
+			return cmd
 		}
 		m.documents.status = m.status
 		return cmd
@@ -858,9 +855,12 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 				s.showReaderPreamble()
 			}
 			cmds = append(cmds, s.refreshReader())
-		case s.previewing:
+		case s.pagesMode:
 			page, line := s.editPage, s.editPageLine
-			s.openPreview()
+			s.pagesMode = false
+			if cmd := s.togglePages(); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
 			s.editPage, s.editPageLine = max(min(page, len(s.editPages)-1), 0), line
 			s.clampPreviewLine()
 		}

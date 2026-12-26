@@ -112,6 +112,13 @@ type documentReaderWindowMsg struct {
 	lines   []string
 	err     error
 }
+type documentPagesMsg struct {
+	session uint64
+	pages   []document.Page
+	links   []linkHitBox
+	images  documentImageState
+	err     error
+}
 
 // documentDraftDiscardedMsg reports deleting the recovery draft after leaving
 // the editor.
@@ -229,6 +236,7 @@ func (documentReaderPreviewMsg) isDocumentMessage()    {}
 func (documentReaderEarlyMsg) isDocumentMessage()      {}
 func (documentReaderRenderMsg) isDocumentMessage()     {}
 func (documentReaderWindowMsg) isDocumentMessage()     {}
+func (documentPagesMsg) isDocumentMessage()            {}
 func (documentAutosaveFinishedMsg) isDocumentMessage() {}
 func (documentDraftDiscardedMsg) isDocumentMessage()   {}
 
@@ -275,18 +283,26 @@ type documentEditorState struct {
 	workbook    spreadsheet.Workbook
 	// imagesDirty and workbookDirty track changes made by events the body
 	// editor does not see (image inserts, embedded workbook commits).
-	imagesDirty    bool
-	workbookDirty  bool
-	focus          editorFocus
-	toolbarIndex   int
-	prompt         promptKind
-	promptInput    textinput.Model
-	previewing     bool
-	editPages      []document.Page
-	editLinks      []linkHitBox
-	editPage       int
-	previewMatches []renderedMatch
-	previewMatch   int
+	imagesDirty      bool
+	workbookDirty    bool
+	focus            editorFocus
+	toolbarIndex     int
+	prompt           promptKind
+	promptInput      textinput.Model
+	pagesMode        bool
+	pagesPending     bool
+	pagesSession     uint64
+	pagesCancel      context.CancelFunc
+	pagesStale       bool
+	editLoaded       bool
+	editUnavailable  string
+	previewSource    document.Document
+	previewSourceSet bool
+	editPages        []document.Page
+	editLinks        []linkHitBox
+	editPage         int
+	previewMatches   []renderedMatch
+	previewMatch     int
 	// editPageLine is the first page line shown by the print preview.
 	editPageLine               int
 	discardWarning             bool
@@ -464,11 +480,8 @@ func (s *documentsScreen) resize(width, height int) tea.Cmd {
 	return cmd
 }
 
-// resumeAutosave restarts autosave when the editor is open.
+// resumeAutosave restarts autosave; it runs from either tab.
 func (s *documentsScreen) resumeAutosave() tea.Cmd {
-	if s.reading {
-		return nil
-	}
 	s.startDocumentAutosaveSession()
 	return s.scheduleDocumentAutosave(s.autosaveSession)
 }
@@ -548,6 +561,8 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 	case documentReaderWindowMsg:
 		s.readerWindowFinished(msg)
 		return nil
+	case documentPagesMsg:
+		return s.pagesFinished(msg)
 	case documentSavedMsg:
 		return s.documentSaved(msg)
 	case documentReloadedMsg:
@@ -580,7 +595,7 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 			s.promptInput, cmd = s.promptInput.Update(msg)
 			return cmd
 		}
-		if s.prompt != promptNone || s.pending || s.reading || s.previewing || s.showChanges {
+		if s.prompt != promptNone || s.pending || s.reading || s.pagesMode || s.showChanges {
 			return nil
 		}
 		s.discardWarning = false
@@ -605,10 +620,10 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 	}
 	if s.find.active && s.prompt == promptNone {
 		switch {
+		case s.pagesMode:
+			return s.updatePreviewFindKey(message)
 		case s.reading:
 			return s.updateReaderFindKey(message)
-		case s.previewing:
-			return s.updatePreviewFindKey(message)
 		default:
 			return s.updateFindKey(message)
 		}
@@ -758,12 +773,11 @@ func (s *documentsScreen) exportPDF(path string, overwrite bool) tea.Cmd {
 		return nil
 	}
 	d := s.snapshot
-	tracked := len(s.snapshot.TrackedChanges) > 0 ||
-		(!s.reading && s.snapshot.Tracking &&
-			(!s.body.ContentEqualsSaved() || s.workbookDirty))
-	if !s.reading {
+	if s.editLoaded {
 		d = s.editorDocument()
 	}
+	tracked := len(s.snapshot.TrackedChanges) > 0 ||
+		(s.snapshot.Tracking && (!s.body.ContentEqualsSaved() || s.workbookDirty))
 	ctx := s.startOperation()
 	s.pending = true
 	s.status, s.errMessage = "Exporting PDF…", ""
@@ -824,8 +838,13 @@ func (s *documentsScreen) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	return s.updateEditorKey(msg)
 }
 
-// loadChanges opens the list of pending tracked changes.
+// loadChanges opens the list of pending tracked changes. Saved-file actions
+// are unavailable while the draft has unsaved edits.
 func (s *documentsScreen) loadChanges() tea.Cmd {
+	if s.dirty() {
+		s.status = "Save or discard your edits before viewing saved-file changes"
+		return nil
+	}
 	s.pending = true
 	ctx := s.startOperation()
 	service, path := s.service, s.path
@@ -1026,6 +1045,10 @@ func (s *documentsScreen) selectedChangeValue() (document.TrackedChange, bool) {
 }
 
 func (s *documentsScreen) history(undo bool) tea.Cmd {
+	if s.dirty() {
+		s.status = "Save or discard your edits before undoing or redoing saved-file history"
+		return nil
+	}
 	service := s.service
 	return s.reload(false, func(ctx context.Context) (string, error) {
 		run, prefix := service.Redo, "Redid "
@@ -1093,10 +1116,13 @@ func (s *documentsScreen) documentView(header string) string {
 	if s.showChanges {
 		return s.viewChanges(header)
 	}
-	if s.reading {
-		return s.readerView(header)
+	if s.reading && s.pagesMode {
+		return s.pagesView(s.withTabs(header))
 	}
-	return s.editorView(header)
+	if s.reading {
+		return s.readerView(s.withTabs(header))
+	}
+	return s.editorView(s.withTabs(header))
 }
 
 func (s *documentsScreen) viewChanges(header string) string {
@@ -1153,7 +1179,7 @@ func (s *documentsScreen) statusLine() string {
 }
 
 func (s *documentsScreen) dirty() bool {
-	if s.reading {
+	if !s.editLoaded {
 		return false
 	}
 	if !s.body.ContentEqualsSaved() {

@@ -1116,7 +1116,7 @@ func (s *documentsScreen) clearDocumentImages() string {
 }
 
 func (s *documentsScreen) documentImagesVisible() bool {
-	return s.imageState.graphicsUsed && !s.showChanges && (s.reading || s.previewing)
+	return s.imageState.graphicsUsed && !s.showChanges && (s.reading || s.pagesMode)
 }
 
 func (s *documentsScreen) documentImageFrame() []documentImagePlacement {
