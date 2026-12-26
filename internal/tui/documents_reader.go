@@ -1789,7 +1789,7 @@ func (s *documentsScreen) readerView(header string) string {
 	}
 	if !s.wideReader() {
 		shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
-		return chromeLayout(s.width, s.height, header, shortcuts, readerContent, s.readerStatus(), s.theme.BorderColor)
+		return chromeLayout(s.width, s.height, header, shortcuts, readerContent, s.readerStatus(), s.documentFrameSpec(), s.theme)
 	}
 	outlineWidth, previewWidth := s.readerPaneWidths()
 	lines, _ := s.outlineLines()
@@ -1800,7 +1800,7 @@ func (s *documentsScreen) readerView(header string) string {
 	left := lipgloss.NewStyle().
 		Width(outlineWidth-2).
 		Border(lipgloss.NormalBorder(), false, true, false, false).
-		BorderForeground(s.theme.BorderColor).
+		BorderForeground(s.theme.UnfocusedBorder).
 		PaddingRight(1).
 		Render(strings.Join(lines, "\n"))
 
@@ -1814,7 +1814,7 @@ func (s *documentsScreen) readerView(header string) string {
 		shortcuts = "click outline to jump  " + shortcuts
 	}
 	shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
-	return chromeLayout(s.width, s.height, header, shortcuts, content, s.readerStatus(), s.theme.BorderColor)
+	return chromeLayout(s.width, s.height, header, shortcuts, content, s.readerStatus(), s.documentFrameSpec(), s.theme)
 }
 
 // readerActiveOrdinal returns the active match's ordinal within the visible

@@ -15,20 +15,22 @@ import (
 
 // Theme contains semantic styles shared by TUI screens, editors, and Markdown.
 type Theme struct {
-	Accent      lipgloss.Style
-	Chrome      lipgloss.Style
-	Muted       lipgloss.Style
-	Error       lipgloss.Style
-	Selection   lipgloss.Style
-	Match       lipgloss.Style
-	ActiveMatch lipgloss.Style
-	Heading     lipgloss.Style
-	Link        lipgloss.Style
-	Image       lipgloss.Style
-	Code        lipgloss.Style
-	Cursor      lipgloss.Style
-	BorderColor color.Color
-	Markdown    ansi.StyleConfig
+	Accent          lipgloss.Style
+	Chrome          lipgloss.Style
+	Muted           lipgloss.Style
+	Error           lipgloss.Style
+	Selection       lipgloss.Style
+	Match           lipgloss.Style
+	ActiveMatch     lipgloss.Style
+	Heading         lipgloss.Style
+	Link            lipgloss.Style
+	Image           lipgloss.Style
+	Code            lipgloss.Style
+	Cursor          lipgloss.Style
+	BorderColor     color.Color
+	FocusBorder     color.Color
+	UnfocusedBorder color.Color
+	Markdown        ansi.StyleConfig
 }
 
 // Resolve maps configured colors and the selected background mode to shared
@@ -69,19 +71,20 @@ func ResolveBackground(c config.Theme, dark bool) Theme {
 
 func resolve(c config.Theme, dark bool) Theme {
 	colors := palette{
-		accent:    terminalColor(c.Primary, "#805500", "#f2c66d", dark),
-		chrome:    terminalColor("", "#3e796d", "#72bfb0", dark),
-		border:    terminalColor(c.Border, "#4f8277", "#64a99a", dark),
-		err:       terminalColor(c.Error, "#b42318", "#f87171", dark),
-		selection: terminalColor(c.Selection, "#b7d9cf", "#15564d", dark),
-		match:     terminalColor(c.Match, "#fde68a", "#854d0e", dark),
-		muted:     terminalColor("", "#626a67", "#adb8b3", dark),
-		link:      terminalColor("", "#6941a5", "#ae81ff", dark),
-		image:     terminalColor("", "#b31961", "#f779b0", dark),
-		code:      terminalColor("", "#a63d00", "#fd971f", dark),
-		codeBG:    terminalColor("", "#f7f3e8", "#2d2b24", dark),
-		selectFG:  terminalColor("", "#17332d", "#ffffff", dark),
-		matchFG:   terminalColor("", "#241f35", "#ffffff", dark),
+		accent:      terminalColor(c.Primary, "#805500", "#f2c66d", dark),
+		chrome:      terminalColor("", "#3e796d", "#72bfb0", dark),
+		border:      terminalColor(c.Border, "#4f8277", "#64a99a", dark),
+		focusBorder: terminalColor("", "#2e6b5f", "#8fd8c9", dark),
+		err:         terminalColor(c.Error, "#b42318", "#f87171", dark),
+		selection:   terminalColor(c.Selection, "#b7d9cf", "#15564d", dark),
+		match:       terminalColor(c.Match, "#fde68a", "#854d0e", dark),
+		muted:       terminalColor("", "#626a67", "#adb8b3", dark),
+		link:        terminalColor("", "#6941a5", "#ae81ff", dark),
+		image:       terminalColor("", "#b31961", "#f779b0", dark),
+		code:        terminalColor("", "#a63d00", "#fd971f", dark),
+		codeBG:      terminalColor("", "#f7f3e8", "#2d2b24", dark),
+		selectFG:    terminalColor("", "#17332d", "#ffffff", dark),
+		matchFG:     terminalColor("", "#241f35", "#ffffff", dark),
 	}
 
 	accentHex := resolvedHex(c.Primary, "#805500", "#f2c66d", dark)
@@ -94,19 +97,21 @@ func resolve(c config.Theme, dark bool) Theme {
 	listHex := resolvedHex("", "#446c10", "#a6e22e", dark)
 
 	return Theme{
-		Accent:      lipgloss.NewStyle().Foreground(colors.accent),
-		Chrome:      lipgloss.NewStyle().Foreground(colors.chrome).Bold(true),
-		Muted:       lipgloss.NewStyle().Foreground(colors.muted),
-		Error:       lipgloss.NewStyle().Foreground(colors.err).Bold(true),
-		Selection:   lipgloss.NewStyle().Foreground(colors.selectFG).Background(colors.selection).Bold(true),
-		Match:       lipgloss.NewStyle().Foreground(colors.matchFG).Background(colors.match).Bold(true).Underline(true),
-		ActiveMatch: lipgloss.NewStyle().Foreground(colors.matchFG).Background(colors.match).Bold(true).Reverse(true),
-		Heading:     lipgloss.NewStyle().Foreground(colors.accent).Bold(true),
-		Link:        lipgloss.NewStyle().Foreground(colors.link).Underline(true),
-		Image:       lipgloss.NewStyle().Foreground(colors.image),
-		Code:        lipgloss.NewStyle().Foreground(colors.code).Background(colors.codeBG),
-		Cursor:      lipgloss.NewStyle().Reverse(true),
-		BorderColor: colors.border,
+		Accent:          lipgloss.NewStyle().Foreground(colors.accent),
+		Chrome:          lipgloss.NewStyle().Foreground(colors.chrome).Bold(true),
+		Muted:           lipgloss.NewStyle().Foreground(colors.muted),
+		Error:           lipgloss.NewStyle().Foreground(colors.err).Bold(true),
+		Selection:       lipgloss.NewStyle().Foreground(colors.selectFG).Background(colors.selection).Bold(true),
+		Match:           lipgloss.NewStyle().Foreground(colors.matchFG).Background(colors.match).Bold(true).Underline(true),
+		ActiveMatch:     lipgloss.NewStyle().Foreground(colors.matchFG).Background(colors.match).Bold(true).Reverse(true),
+		Heading:         lipgloss.NewStyle().Foreground(colors.accent).Bold(true),
+		Link:            lipgloss.NewStyle().Foreground(colors.link).Underline(true),
+		Image:           lipgloss.NewStyle().Foreground(colors.image),
+		Code:            lipgloss.NewStyle().Foreground(colors.code).Background(colors.codeBG),
+		Cursor:          lipgloss.NewStyle().Reverse(true),
+		BorderColor:     colors.border,
+		FocusBorder:     colors.focusBorder,
+		UnfocusedBorder: colors.border,
 		Markdown: markdownStyles(dark, markdownPalette{
 			heading: accentHex, border: borderHex, muted: mutedHex,
 			code: codeHex, codeBackground: codeBackgroundHex,
@@ -117,6 +122,7 @@ func resolve(c config.Theme, dark bool) Theme {
 
 type palette struct {
 	accent, border, err, selection, match          color.Color
+	focusBorder                                    color.Color
 	chrome, muted, code, codeBG, selectFG, matchFG color.Color
 	link, image                                    color.Color
 }

@@ -406,7 +406,7 @@ func storedPresentation(t *testing.T, path string) presentation.Presentation {
 func TestPresentationViewNavigatesSlidesAndNotes(t *testing.T) {
 	m, _, _ := newPresentationTestModel(t)
 	view := m.View().Content
-	for _, want := range []string{"Parchment: work with files, not a vault", "A local-first terminal workspace", "Title page"} {
+	for _, want := range []string{"Parchment: work with files, not a vault", "A local-first terminal workspace", "Slide 0/"} {
 		if !strings.Contains(ansi.Strip(view), want) {
 			t.Fatalf("title page missing %q:\n%s", want, view)
 		}
@@ -416,7 +416,7 @@ func TestPresentationViewNavigatesSlidesAndNotes(t *testing.T) {
 	}
 	drivePresentation(t, m, sheetKey("right"))
 	view = m.View().Content
-	if !strings.Contains(ansi.Strip(view), "Start with a path") || !strings.Contains(ansi.Strip(view), "Slide 1 of") {
+	if !strings.Contains(ansi.Strip(view), "Start with a path") || !strings.Contains(ansi.Strip(view), "Slide 1/") {
 		t.Fatalf("first slide not shown:\n%s", view)
 	}
 	withNotes := -1
@@ -737,7 +737,9 @@ func TestPresentationImagesRendererUpdates(t *testing.T) {
 			}
 			drivePresentation(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 			m.path = "fixtures/example.md"
-			nextStatus := fmt.Sprintf("Slide %d of %d", m.page+1, len(m.deck.Slides))
+			// The diff renderer resends only the changed digit in the frame counter,
+			// so wait for the new slide number rather than the whole counter.
+			nextStatus := fmt.Sprintf("Slide %d", m.page+1)
 			prefix := map[string]string{"kitty": "\x1b_Ga=T", "iterm": "\x1b]1337;File=", "sixel": "\x1bP0;1;0q"}[protocol]
 			view := m.View().Content
 			paintAt := strings.Index(view, prefix)
@@ -1242,9 +1244,9 @@ func TestPresentationView(t *testing.T) {
 		// Title page (page 0)
 		view := m.View().Content
 		slideCount := len(m.deck.Slides)
-		wantTitleHeader := fmt.Sprintf("0/%d", slideCount)
-		wantTitleStatus := fmt.Sprintf("Title page • %d slides", slideCount)
-		if !strings.Contains(view, wantTitleHeader) || !strings.Contains(view, wantTitleStatus) {
+		wantTitleCounter := fmt.Sprintf("Slide 0/%d", slideCount)
+		wantTitleStatus := "Ready"
+		if !strings.Contains(view, wantTitleCounter) || !strings.Contains(view, wantTitleStatus) {
 			t.Fatalf("title page status missing expected strings:\n%s", view)
 		}
 		if !strings.Contains(view, m.deck.Title) {
@@ -1254,9 +1256,9 @@ func TestPresentationView(t *testing.T) {
 		// Navigate to Slide 1
 		drivePresentation(t, m, sheetKey("right"))
 		view = m.View().Content
-		wantSlideHeader := fmt.Sprintf("1/%d", slideCount)
-		wantSlideStatus := fmt.Sprintf("Slide 1 of %d", slideCount)
-		if !strings.Contains(view, wantSlideHeader) || !strings.Contains(view, wantSlideStatus) {
+		wantSlideCounter := fmt.Sprintf("Slide 1/%d", slideCount)
+		wantSlideStatus := "Ready"
+		if !strings.Contains(view, wantSlideCounter) || !strings.Contains(view, wantSlideStatus) {
 			t.Fatalf("slide 1 status missing expected strings:\n%s", view)
 		}
 		if !strings.Contains(view, m.deck.Slides[0].Title) {
@@ -1305,7 +1307,7 @@ func TestPresentationView(t *testing.T) {
 		// Custom status overrides default status
 		m.status = "Saved successfully"
 		viewStatus := m.View().Content
-		if !strings.Contains(viewStatus, "Saved successfully") || strings.Contains(viewStatus, "Slide 1 of") {
+		if !strings.Contains(viewStatus, "Saved successfully") {
 			t.Fatalf("custom status did not override default status:\n%s", viewStatus)
 		}
 
@@ -1327,8 +1329,8 @@ func TestPresentationView(t *testing.T) {
 		}
 
 		view := m.View().Content
-		if !strings.Contains(view, "— editing source") {
-			t.Fatalf("edit mode header missing '— editing source':\n%s", view)
+		if !strings.Contains(view, "Line ") {
+			t.Fatalf("edit mode frame missing line counter:\n%s", view)
 		}
 		if !strings.Contains(view, "Ctrl+S save") {
 			t.Fatalf("edit mode help text missing:\n%s", view)
@@ -1383,8 +1385,8 @@ func TestPresentationViewEditMode(t *testing.T) {
 	}
 
 	view := m.View().Content
-	if !strings.Contains(view, "— editing source") {
-		t.Fatalf("edit mode header missing '— editing source':\n%s", view)
+	if !strings.Contains(view, "Line ") {
+		t.Fatalf("edit mode frame missing line counter:\n%s", view)
 	}
 	if !strings.Contains(view, "Ctrl+S save") || !strings.Contains(view, "F5 Preview") || !strings.Contains(view, "F1 help") {
 		t.Fatalf("edit mode help text missing:\n%s", view)
@@ -1398,8 +1400,8 @@ func TestPresentationViewBrowseModeAndScrolling(t *testing.T) {
 	// Title page (page 0)
 	view := m.View().Content
 	slideCount := len(m.deck.Slides)
-	wantTitleCounter := fmt.Sprintf("0/%d", slideCount)
-	wantTitleStatus := fmt.Sprintf("Title page • %d slides", slideCount)
+	wantTitleCounter := fmt.Sprintf("Slide 0/%d", slideCount)
+	wantTitleStatus := "Ready"
 	if !strings.Contains(view, wantTitleCounter) || !strings.Contains(view, wantTitleStatus) {
 		t.Fatalf("title page status missing expected strings:\n%s", view)
 	}
@@ -1407,8 +1409,8 @@ func TestPresentationViewBrowseModeAndScrolling(t *testing.T) {
 	// Go to Slide 1
 	drivePresentation(t, m, sheetKey("right"))
 	view = m.View().Content
-	wantSlideCounter := fmt.Sprintf("1/%d", slideCount)
-	wantSlideStatus := fmt.Sprintf("Slide 1 of %d", slideCount)
+	wantSlideCounter := fmt.Sprintf("Slide 1/%d", slideCount)
+	wantSlideStatus := "Ready"
 	if !strings.Contains(view, wantSlideCounter) || !strings.Contains(view, wantSlideStatus) {
 		t.Fatalf("slide 1 status missing expected strings:\n%s", view)
 	}
@@ -1422,7 +1424,7 @@ func TestPresentationViewBrowseModeAndScrolling(t *testing.T) {
 
 	// Custom status overrides default slide status
 	m.status = "Saved"
-	if view := m.View().Content; !strings.Contains(view, "Saved") || strings.Contains(view, "Slide 1 of 2") {
+	if view := m.View().Content; !strings.Contains(view, "Saved") {
 		t.Fatalf("custom status 'Saved' not displayed properly:\n%s", view)
 	}
 

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/filerepo"
@@ -1418,20 +1417,17 @@ func TestSpreadsheetView_HeaderAndStatus(t *testing.T) {
 		t.Fatalf("multi-sheet workbook should append sheet suffix '— Sheet1', view:\n%s", viewMulti)
 	}
 	viewLines := strings.Split(viewMulti, "\n")
-	statusLine := viewLines[len(viewLines)-1]
-	indicator := "Sheet 1/2"
-	if index := strings.Index(statusLine, indicator); index < 0 ||
-		ansi.StringWidth(statusLine[:index]) != (m.width-len(indicator))/2 {
-		t.Fatalf("sheet indicator is not centered:\n%s", statusLine)
+	if !strings.Contains(viewLines[3], "— Sheet1") {
+		t.Fatalf("multi-sheet frame title missing sheet suffix: %q", viewLines[3])
 	}
+	statusLine := viewLines[len(viewLines)-1]
 	if !strings.Contains(statusLine, "2×2") {
-		t.Fatalf("sheet dimensions missing beside centered indicator: %q", statusLine)
+		t.Fatalf("sheet dimensions missing from status: %q", statusLine)
 	}
 	driveSheet(t, m, sheetKey("tab"))
 	viewLines = strings.Split(m.View().Content, "\n")
-	statusLine = viewLines[len(viewLines)-1]
-	if !strings.Contains(statusLine, "Sheet 2/2") {
-		t.Fatalf("sheet indicator did not follow active sheet: %q", statusLine)
+	if !strings.Contains(viewLines[3], "— Sheet2") {
+		t.Fatalf("frame title did not follow active sheet: %q", viewLines[3])
 	}
 }
 

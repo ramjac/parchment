@@ -1526,6 +1526,13 @@ func fitCell(value string, width int) string {
 }
 
 func (m *spreadsheetModel) renderHeader() string {
+	if m.path != "" && !m.embedded {
+		return m.theme.Chrome.Render(runewidth.Truncate("parchment  ·  "+sanitizeTerminalLine(m.path), m.width, "…"))
+	}
+	return m.theme.Chrome.Render("Spreadsheet")
+}
+
+func (m *spreadsheetModel) spreadsheetFrameSpec() frameSpec {
 	title := "Spreadsheet"
 	if m.loaded {
 		title = m.book.Title
@@ -1533,14 +1540,10 @@ func (m *spreadsheetModel) renderHeader() string {
 			title += " — " + m.book.Sheets[m.sheet].Name
 		}
 		if m.charts.mode == chartForm {
-			title += " — Chart " + spreadsheet.CellName(m.row+1, m.column+1)
+			title = "Chart " + spreadsheet.CellName(m.row+1, m.column+1)
 		}
 	}
-	header := sanitizeTerminalLine(title)
-	if m.path != "" && !m.embedded {
-		header += "  " + sanitizeTerminalLine(m.path)
-	}
-	return m.theme.Chrome.Render(runewidth.Truncate(header, m.width, "…"))
+	return focusedFrame(title, unsavedState(m.dirty()), spreadsheet.CellName(m.row+1, m.column+1))
 }
 
 func (m *spreadsheetModel) renderFormulaBar() string {
@@ -1850,31 +1853,12 @@ func (m *spreadsheetModel) renderStatus() string {
 		status = "Error: " + m.errMessage
 	} else if status == "" && m.loaded {
 		dimensions := fmt.Sprintf("%d×%d", len(m.book.Sheets[m.sheet].Rows), len(m.book.Sheets[m.sheet].Rows[0]))
-		if m.dirty() {
-			status = "Unsaved changes • " + dimensions
-		} else {
-			status = dimensions
-		}
+		status = dimensions
 		if info := m.gridChartInfo[[2]int{m.row, m.column}]; info != "" {
 			status += " • " + sanitizeTerminalLine(info)
 		}
 	}
 	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, "…")
-}
-
-func (m *spreadsheetModel) centerSheetIndicator(status string) string {
-	if !m.loaded || len(m.book.Sheets) < 2 {
-		return status
-	}
-	indicator := fmt.Sprintf("Sheet %d/%d", m.sheet+1, len(m.book.Sheets))
-	indicatorWidth := runewidth.StringWidth(indicator)
-	indicatorStart := (m.width - indicatorWidth) / 2
-	if indicatorStart < 0 {
-		return ansi.Truncate(indicator, m.width, "…")
-	}
-	left := ansi.Truncate(status, max(indicatorStart-1, 0), "…")
-	padding := max(indicatorStart-ansi.StringWidth(left), 0)
-	return left + strings.Repeat(" ", padding) + indicator
 }
 
 func (m *spreadsheetModel) chartTargetError(row, column int) error {
@@ -1982,8 +1966,7 @@ func (m *spreadsheetModel) viewContent() string {
 		if m.find.visible {
 			status = m.find.view(len(m.searchMatches), m.searchMatch, m.width)
 		}
-		status = m.centerSheetIndicator(status)
-		return chromeLayout(m.width, m.height, m.renderHeader(), m.spreadsheetStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.theme.BorderColor)
+		return chromeLayout(m.width, m.height, m.renderHeader(), m.spreadsheetStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.spreadsheetFrameSpec(), m.theme)
 	}
 	shortcuts := m.spreadsheetStrip() + "\n" + m.renderFormulaBar()
 	content := m.renderGrid()
@@ -1997,7 +1980,6 @@ func (m *spreadsheetModel) viewContent() string {
 	if m.find.visible {
 		status = m.find.view(len(m.searchMatches), m.searchMatch, m.width)
 	}
-	status = m.centerSheetIndicator(status)
-	output := chromeLayout(m.width, m.height, m.renderHeader(), shortcuts, content, status, m.theme.BorderColor)
+	output := chromeLayout(m.width, m.height, m.renderHeader(), shortcuts, content, status, m.spreadsheetFrameSpec(), m.theme)
 	return output
 }
