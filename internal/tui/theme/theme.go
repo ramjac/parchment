@@ -27,6 +27,8 @@ type Theme struct {
 	Image           lipgloss.Style
 	Code            lipgloss.Style
 	Cursor          lipgloss.Style
+	CursorLine      lipgloss.Style
+	FocusBar        lipgloss.Style
 	BorderColor     color.Color
 	FocusBorder     color.Color
 	UnfocusedBorder color.Color
@@ -83,6 +85,7 @@ func resolve(c config.Theme, dark bool) Theme {
 		image:       terminalColor("", "#b31961", "#f779b0", dark),
 		code:        terminalColor("", "#a63d00", "#fd971f", dark),
 		codeBG:      terminalColor("", "#f7f3e8", "#2d2b24", dark),
+		cursorLine:  terminalColor("", "#eceae4", "#2e3433", dark),
 		selectFG:    terminalColor("", "#17332d", "#ffffff", dark),
 		matchFG:     terminalColor("", "#241f35", "#ffffff", dark),
 	}
@@ -109,6 +112,8 @@ func resolve(c config.Theme, dark bool) Theme {
 		Image:           lipgloss.NewStyle().Foreground(colors.image),
 		Code:            lipgloss.NewStyle().Foreground(colors.code).Background(colors.codeBG),
 		Cursor:          lipgloss.NewStyle().Reverse(true),
+		CursorLine:      lipgloss.NewStyle().Background(colors.cursorLine),
+		FocusBar:        lipgloss.NewStyle().Foreground(colors.focusBorder).Bold(true),
 		BorderColor:     colors.border,
 		FocusBorder:     colors.focusBorder,
 		UnfocusedBorder: colors.border,
@@ -124,7 +129,7 @@ type palette struct {
 	accent, border, err, selection, match          color.Color
 	focusBorder                                    color.Color
 	chrome, muted, code, codeBG, selectFG, matchFG color.Color
-	link, image                                    color.Color
+	link, image, cursorLine                        color.Color
 }
 
 func terminalColor(override, light, dark string, darkBackground bool) color.Color {

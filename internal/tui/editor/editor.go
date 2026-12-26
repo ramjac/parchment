@@ -112,6 +112,8 @@ type Model struct {
 	Style            lipgloss.Style
 	SelectStyle      lipgloss.Style
 	CursorStyle      lipgloss.Style
+	CursorLineStyle  lipgloss.Style
+	FocusBarStyle    lipgloss.Style
 	MatchStyle       lipgloss.Style
 	ActiveMatchStyle lipgloss.Style
 	markdown         markdownPalette
@@ -150,6 +152,25 @@ type visualRow struct {
 	endCol   int
 }
 
+// gutterColumns is the width reserved for the left gutter when the editor
+// is focused. The gutter is drawn inside the editor width, so wrapping
+// uses the remaining text width.
+const gutterColumnsWidth = 2
+
+func (m Model) gutterColumns() int {
+	if m.Focused && m.Width > gutterColumnsWidth {
+		return gutterColumnsWidth
+	}
+	return 0
+}
+
+func (m Model) textWidth() int {
+	if width := m.Width - m.gutterColumns(); width >= 1 {
+		return width
+	}
+	return 1
+}
+
 func runeDisplayWidth(r rune, currentX int) int {
 	if r == '\t' {
 		return 4 - (currentX % 4)
@@ -169,10 +190,11 @@ func (m Model) getVisualRows(lineIdx int) []visualRow {
 	var rows []visualRow
 	start := 0
 	w := 0
+	width := m.textWidth()
 
 	for i, r := range line {
 		rw := runeDisplayWidth(r, w)
-		if w > 0 && w+rw > m.Width {
+		if w > 0 && w+rw > width {
 			rows = append(rows, visualRow{start, i})
 			start = i
 			w = 0
@@ -180,7 +202,7 @@ func (m Model) getVisualRows(lineIdx int) []visualRow {
 		w += runeDisplayWidth(r, w)
 	}
 	rows = append(rows, visualRow{start, len(line)})
-	if w >= m.Width {
+	if w >= width {
 		rows = append(rows, visualRow{len(line), len(line)})
 	}
 	return rows
@@ -266,7 +288,7 @@ func (m Model) pointFromVisual(x, y int) Point {
 		}
 	}
 
-	col := m.colFromVisualX(lineIdx, rowOffset, x)
+	col := m.colFromVisualX(lineIdx, rowOffset, max(x-m.gutterColumns(), 0))
 	return Point{lineIdx, col}
 }
 
@@ -287,6 +309,8 @@ func NewWithUndoLimit(limit int) Model {
 		Focused:          true,
 		SelectStyle:      lipgloss.NewStyle().Reverse(true),
 		CursorStyle:      lipgloss.NewStyle().Reverse(true),
+		CursorLineStyle:  lipgloss.NewStyle(),
+		FocusBarStyle:    lipgloss.NewStyle().Bold(true),
 		MatchStyle:       lipgloss.NewStyle().Reverse(true),
 		ActiveMatchStyle: lipgloss.NewStyle().Reverse(true).Bold(true),
 		activeMatch:      -1,
@@ -301,6 +325,8 @@ func (m *Model) SetTheme(theme theme.Theme) {
 	m.Style = theme.Muted
 	m.SelectStyle = theme.Selection
 	m.CursorStyle = theme.Cursor
+	m.CursorLineStyle = theme.CursorLine
+	m.FocusBarStyle = theme.FocusBar
 	m.MatchStyle = theme.Match
 	m.ActiveMatchStyle = theme.ActiveMatch
 	m.markdown = editorMarkdownPalette(theme)
@@ -1473,6 +1499,15 @@ func (m Model) View() string {
 		}
 		var sb strings.Builder
 		var run strings.Builder
+		isCursorLine := m.Focused && lineIdx == m.Cursor.Line
+		if gutter := m.gutterColumns(); gutter > 0 {
+			if isCursorLine {
+				sb.WriteString(m.FocusBarStyle.Render("▌"))
+				sb.WriteString(" ")
+			} else {
+				sb.WriteString("  ")
+			}
+		}
 		var currentRole markdownRole
 		currentOverlay := 0
 		flush := func() {
@@ -1489,6 +1524,12 @@ func (m Model) View() string {
 				text = m.ActiveMatchStyle.Render(text)
 			case 3:
 				style := m.CursorStyle
+				if color := m.markdown[currentRole].GetForeground(); color != nil {
+					style = style.Foreground(color)
+				}
+				text = style.Render(text)
+			case 5:
+				style := m.CursorLineStyle
 				if color := m.markdown[currentRole].GetForeground(); color != nil {
 					style = style.Foreground(color)
 				}
@@ -1530,6 +1571,8 @@ func (m Model) View() string {
 				if charStr == "" {
 					charStr = " "
 				}
+			} else if isCursorLine {
+				overlay = 5
 			}
 			role := lineRoles[colIdx]
 			if role != currentRole || overlay != currentOverlay {
@@ -1551,6 +1594,8 @@ func (m Model) View() string {
 				sb.WriteString(m.CursorStyle.Render(" "))
 			} else if isLineBreakSelected {
 				sb.WriteString(m.SelectStyle.Render(" "))
+			} else if isCursorLine && r.startCol == r.endCol {
+				sb.WriteString(m.CursorLineStyle.Render(" "))
 			}
 		}
 

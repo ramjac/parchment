@@ -17,23 +17,24 @@ import (
 
 func TestEditorCursorAtWrapBoundaryAndResize(t *testing.T) {
 	ed := New()
-	ed.SetWidth(5)
+	// Width includes the two-column focused gutter, so the text area is 5.
+	ed.SetWidth(7)
 	ed.SetHeight(2)
 	ed.InsertString("abcde")
 	lines := strings.Split(ed.View(), "\n")
-	if len(lines) != 2 || ansi.StringWidth(lines[0]) != 5 || ansi.StringWidth(lines[1]) != 1 {
+	if len(lines) != 2 || ansi.StringWidth(lines[0]) != 7 || ansi.StringWidth(lines[1]) != 3 {
 		t.Fatalf("cursor should wrap after a full row: %q", ed.View())
 	}
 
 	ed.SetHeight(1)
-	if ed.TopRowOffset != 1 || ansi.StringWidth(ed.View()) != 1 {
+	if ed.TopRowOffset != 1 || ansi.StringWidth(ed.View()) != 3 {
 		t.Fatalf("wrapped cursor not scrolled into view: offset=%d view=%q", ed.TopRowOffset, ed.View())
 	}
-	ed.SetWidth(10)
-	if ed.TopRowOffset != 0 || ansi.StringWidth(ed.View()) != 6 {
+	ed.SetWidth(12)
+	if ed.TopRowOffset != 0 || ansi.StringWidth(ed.View()) != 8 {
 		t.Fatalf("resize did not restore cursor row: offset=%d view=%q", ed.TopRowOffset, ed.View())
 	}
-	ed.SetWidth(5)
+	ed.SetWidth(7)
 	ed.SetValue("new")
 	if ed.TopRowOffset != 0 || !strings.Contains(ansi.Strip(ed.View()), "new") {
 		t.Fatalf("loading text retained stale wrap offset: offset=%d view=%q", ed.TopRowOffset, ed.View())
@@ -42,14 +43,15 @@ func TestEditorCursorAtWrapBoundaryAndResize(t *testing.T) {
 
 func TestSetCursorAtRowScrollsWrappedText(t *testing.T) {
 	ed := New()
-	ed.SetWidth(5)
+	// Width includes the two-column focused gutter, so the text area is 5.
+	ed.SetWidth(7)
 	ed.SetHeight(3)
 	ed.SetValue("before\nabcdefghijklmno\nlast")
 	ed.SetCursorAtRow(Point{Line: 1, Col: 11}, 1)
 	if ed.TopLine != 1 || ed.TopRowOffset != 1 || ed.Cursor != (Point{Line: 1, Col: 11}) {
 		t.Fatalf("wrapped viewport: top=%d/%d cursor=%+v", ed.TopLine, ed.TopRowOffset, ed.Cursor)
 	}
-	if !strings.HasPrefix(ansi.Strip(ed.View()), "fghij\nklmno") || ed.StickyCol != 1 {
+	if !strings.HasPrefix(ansi.Strip(ed.View()), "▌ fghij\n▌ klmno") || ed.StickyCol != 1 {
 		t.Fatalf("wrapped viewport content or sticky column incorrect: %q, %d", ed.View(), ed.StickyCol)
 	}
 
@@ -91,7 +93,7 @@ func TestSearchHighlightsAndScrollsToWrappedMatch(t *testing.T) {
 	ed := New()
 	ed.SetTheme(theme.Resolve(config.Theme{Mode: "dark"}))
 	ed.SetValue("before target after")
-	ed.SetWidth(8)
+	ed.SetWidth(20)
 	ed.SetHeight(2)
 	if got := ed.SetSearch("target"); got != 1 {
 		t.Fatalf("search matches = %d, want 1", got)
@@ -274,7 +276,7 @@ func TestEditorPreservesLiteralTabsAndBoundsUndoHistory(t *testing.T) {
 		t.Fatalf("Value() = %q, want literal tab preserved", got)
 	}
 	ed.Width, ed.Height = 20, 1
-	if got := ansi.Strip(ed.View()); got != "a   b" {
+	if got := ansi.Strip(ed.View()); got != "▌ a   b" {
 		t.Fatalf("View() = %q, want tab rendered to its 4-column stop", got)
 	}
 
@@ -635,12 +637,13 @@ func TestEditorMouseClickAndSelection(t *testing.T) {
 	ed.SetWidth(40)
 	ed.SetHeight(10)
 
-	ed.handleMouse(mouseEvent{X: 3, Y: 0, Action: mousePress})
+	// Mouse coordinates include the two-column focused gutter.
+	ed.handleMouse(mouseEvent{X: 5, Y: 0, Action: mousePress})
 	if ed.Cursor.Line != 0 || ed.Cursor.Col != 3 {
 		t.Fatalf("Cursor after press = %+v, want Line 0 Col 3", ed.Cursor)
 	}
 
-	ed.handleMouse(mouseEvent{X: 8, Y: 0, Action: mouseMotion})
+	ed.handleMouse(mouseEvent{X: 10, Y: 0, Action: mouseMotion})
 	if !ed.Selection.Active {
 		t.Fatalf("Selection not active after drag")
 	}
@@ -2214,7 +2217,8 @@ func TestSetValue(t *testing.T) {
 
 func TestEditorSoftWrapping(t *testing.T) {
 	ed := New()
-	ed.SetWidth(10)
+	// Width includes the two-column focused gutter, so the text area is 10.
+	ed.SetWidth(12)
 	ed.SetValue("01234567890123456789")
 
 	rows := ed.getVisualRows(0)
@@ -2240,7 +2244,8 @@ func TestEditorSoftWrapping(t *testing.T) {
 
 func TestEditorVisualNavigation(t *testing.T) {
 	ed := New()
-	ed.SetWidth(10)
+	// Width includes the two-column focused gutter, so the text area is 10.
+	ed.SetWidth(12)
 	ed.SetValue("012345678901234") // 2 visual rows
 
 	ed.CursorStart()
