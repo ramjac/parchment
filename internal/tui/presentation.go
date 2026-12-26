@@ -89,6 +89,7 @@ type presentationEditorState struct {
 	editing        bool
 	editor         editor.Model
 	discardWarning bool
+	discardFocus   confirmFocus
 	// editLoaded reports that the editor buffer holds a draft (fresh or
 	// recovered) that tab switches must preserve instead of reloading.
 	editLoaded bool
@@ -157,6 +158,8 @@ type presentationModel struct {
 	pdfOverwritePath    string
 	pdfPending          bool
 	pdfTwoUp            bool
+	pdfFocus            int
+	pdfConfirm          confirmFocus
 	find                findBar
 	imageRenderCache    map[string]renderedPresentationImage
 	chartImages         map[string]artifact.Image
@@ -415,6 +418,24 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		return m, nil
 	case tea.KeyPressMsg:
 		m.browseClicks.reset()
+		if m.discardWarning {
+			switch msg.String() {
+			case "tab", "right", "down":
+				m.discardFocus.move(1)
+				m.status = discardStatus(m.discardFocus.focus)
+				return m, nil
+			case "shift+tab", "left", "up":
+				m.discardFocus.move(-1)
+				m.status = discardStatus(m.discardFocus.focus)
+				return m, nil
+			case "enter", "space", " ":
+				m.discardWarning = false
+				if m.discardFocus.focus == 1 {
+					return m, m.close()
+				}
+				return m, nil
+			}
+		}
 		if m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
 			return m, nil
 		}
@@ -962,7 +983,8 @@ func (m *presentationModel) toggleTab() tea.Cmd {
 func (m *presentationModel) requestClose(again string) tea.Cmd {
 	if m.dirty() && !m.discardWarning {
 		m.discardWarning = true
-		m.status, m.errMessage = "Unsaved changes: Ctrl+S saves, "+again+" again discards and closes", ""
+		m.discardFocus.reset()
+		m.status, m.errMessage = discardStatus(m.discardFocus.focus), ""
 		return nil
 	}
 	return m.close()
@@ -1639,7 +1661,7 @@ func (m *presentationModel) presentationView() string {
 		content = m.renderSlideContent()
 	}
 	if m.pdfPrompt != promptNone {
-		content = m.pdfInput.View() + "\n" + content
+		content = m.pdfPromptView() + "\n" + content
 	}
 	status := m.renderStatus()
 	if m.editing && m.find.active {

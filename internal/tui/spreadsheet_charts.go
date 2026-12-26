@@ -3,7 +3,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,8 +33,10 @@ type spreadsheetChartUI struct {
 	formPreview       string
 	formText          string
 	formError         string
+	formInvalid       int
 	formSeq           uint64
 	formPreviewOffset int
+	deleteConfirm     confirmFocus
 }
 
 type spreadsheetChartFormPreviewMsg struct {
@@ -64,42 +65,49 @@ func (m *spreadsheetModel) openChartForm(edit bool) tea.Cmd {
 			FirstRow: selection.FirstRow, LastRow: selection.LastRow,
 			FirstColumn: selection.FirstColumn, LastColumn: selection.LastColumn}
 	}
-	values := []string{ui.draft.Type, ui.draft.Sheet,
+	values := []string{"", ui.draft.Sheet,
 		spreadsheet.CellName(ui.draft.FirstRow, ui.draft.FirstColumn) + ":" +
 			spreadsheet.CellName(ui.draft.LastRow, ui.draft.LastColumn),
-		strconv.FormatBool(ui.draft.Header), strconv.FormatBool(ui.draft.Labels), ui.draft.Title}
+		"", "", ui.draft.Title}
 	for i := range ui.fields {
 		ui.fields[i] = textinput.New()
 		ui.fields[i].Prompt = ""
 		ui.fields[i].CharLimit = 1024
 		ui.fields[i].SetValue(values[i])
 		ui.fields[i].CursorEnd()
+		ui.fields[i].Blur()
 	}
+	ui.formInvalid = -1
 	m.resizeChartForm()
-	return tea.Batch(ui.fields[0].Focus(), m.renderChartFormPreview())
+	return m.renderChartFormPreview()
 }
 
 func (m *spreadsheetModel) chartFormDraft() (spreadsheet.Chart, error) {
+	draft, _, err := m.chartFormDraftChecked()
+	return draft, err
+}
+
+// chartFormDraftChecked reads the visible choice rows (Type, Header, Labels)
+// from the draft and the text fields (Source, Range, Title) from inputs. It
+// returns the index of the first invalid field so submit can focus it.
+func (m *spreadsheetModel) chartFormDraftChecked() (spreadsheet.Chart, int, error) {
 	ui := &m.charts
 	draft := ui.draft
-	var err error
-	draft.Type = strings.TrimSpace(ui.fields[0].Value())
 	if draft.Type != "bar" && draft.Type != "line" {
-		return draft, errors.New("type must be bar or line")
+		return draft, 0, errors.New("type must be Bar or Line")
 	}
 	draft.Sheet = strings.TrimSpace(ui.fields[1].Value())
-	if _, err = spreadsheet.SheetIndex(m.book, draft.Sheet); err != nil {
-		return draft, err
+	if _, err := spreadsheet.SheetIndex(m.book, draft.Sheet); err != nil {
+		return draft, 1, err
 	}
 	parts := strings.Split(strings.TrimSpace(ui.fields[2].Value()), ":")
 	if len(parts) != 2 {
-		err = errors.New("range must look like A1:B5")
-	} else {
-		var r1, c1, r2, c2 int
-		r1, c1, err = spreadsheet.CellCoordinates(parts[0])
-		if err == nil {
-			r2, c2, err = spreadsheet.CellCoordinates(parts[1])
-		}
+		return draft, 2, errors.New("range must look like A1:B5")
+	}
+	r1, c1, err := spreadsheet.CellCoordinates(parts[0])
+	if err == nil {
+		var r2, c2 int
+		r2, c2, err = spreadsheet.CellCoordinates(parts[1])
 		if err == nil && (r2 < r1 || c2 < c1) {
 			err = errors.New("range must run from top-left to bottom-right")
 		}
@@ -108,35 +116,36 @@ func (m *spreadsheetModel) chartFormDraft() (spreadsheet.Chart, error) {
 		}
 	}
 	if err != nil {
-		return draft, err
-	}
-	for i := 3; i <= 4; i++ {
-		var flag bool
-		switch strings.ToLower(strings.TrimSpace(ui.fields[i].Value())) {
-		case "yes", "y", "true":
-			flag = true
-		case "no", "n", "false":
-		default:
-			return draft, errors.New("header and label options must be yes or no")
-		}
-		if i == 3 {
-			draft.Header = flag
-		} else {
-			draft.Labels = flag
-		}
+		return draft, 2, err
 	}
 	draft.Title = strings.TrimSpace(ui.fields[5].Value())
 	draft.Invalid = false
-	return draft, nil
+	return draft, -1, nil
+}
+
+func (m *spreadsheetModel) focusChartField() tea.Cmd {
+	ui := &m.charts
+	for i := range ui.fields {
+		ui.fields[i].Blur()
+	}
+	if ui.stage == 1 || ui.stage == 2 || ui.stage == 5 {
+		return ui.fields[ui.stage].Focus()
+	}
+	return nil
 }
 
 func (m *spreadsheetModel) stageChartForm() tea.Cmd {
 	ui := &m.charts
-	draft, err := m.chartFormDraft()
+	draft, invalid, err := m.chartFormDraftChecked()
 	if err != nil {
 		m.errMessage = err.Error()
-		return nil
+		ui.formInvalid = invalid
+		if invalid >= 0 {
+			ui.stage = invalid
+		}
+		return m.focusChartField()
 	}
+	ui.formInvalid = -1
 	if !m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
 		if draft.ID == "" {
 			_, err := spreadsheet.AddChartToBook(book, draft)
@@ -192,31 +201,57 @@ func (m *spreadsheetModel) updateCharts(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return nil
 		case "tab", "shift+tab", "enter":
-			ui.fields[ui.stage].Blur()
 			step := 1
 			if key == "shift+tab" {
 				step = -1
 			}
 			ui.stage = (ui.stage + step + len(ui.fields)) % len(ui.fields)
-			return ui.fields[ui.stage].Focus()
+			return m.focusChartField()
 		case "left", "right", " ", "space":
-			if ui.stage == 0 || ui.stage == 3 || ui.stage == 4 {
-				value := ui.fields[ui.stage].Value()
-				if ui.stage == 0 {
-					if value == "bar" {
-						value = "line"
-					} else {
-						value = "bar"
-					}
-				} else if value == "true" || value == "yes" {
-					value = "false"
+			if ui.stage == 0 {
+				if ui.draft.Type == "bar" {
+					ui.draft.Type = "line"
 				} else {
-					value = "true"
+					ui.draft.Type = "bar"
 				}
-				ui.fields[ui.stage].SetValue(value)
 				m.errMessage = ""
 				return m.renderChartFormPreview()
 			}
+			if ui.stage == 3 || ui.stage == 4 {
+				if ui.stage == 3 {
+					ui.draft.Header = !ui.draft.Header
+				} else {
+					ui.draft.Labels = !ui.draft.Labels
+				}
+				m.errMessage = ""
+				return m.renderChartFormPreview()
+			}
+		case "b", "B":
+			if ui.stage == 0 {
+				ui.draft.Type = "bar"
+				m.errMessage = ""
+				return m.renderChartFormPreview()
+			}
+		case "l", "L":
+			if ui.stage == 0 {
+				ui.draft.Type = "line"
+				m.errMessage = ""
+				return m.renderChartFormPreview()
+			}
+		case "y", "Y", "n", "N":
+			if ui.stage == 3 || ui.stage == 4 {
+				flag := key == "y" || key == "Y"
+				if ui.stage == 3 {
+					ui.draft.Header = flag
+				} else {
+					ui.draft.Labels = flag
+				}
+				m.errMessage = ""
+				return m.renderChartFormPreview()
+			}
+		}
+		if ui.stage == 0 || ui.stage == 3 || ui.stage == 4 {
+			return nil
 		}
 		before := ui.fields[ui.stage].Value()
 		var cmd tea.Cmd
@@ -227,8 +262,8 @@ func (m *spreadsheetModel) updateCharts(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return cmd
 	case chartDelete:
-		ui.mode = chartClosed
-		if key == "y" || key == "Y" {
+		if action, handled := ui.deleteConfirm.handleKey(key); handled && action == 1 {
+			ui.mode = chartClosed
 			id := m.selectedChart().ID
 			if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
 				return spreadsheet.DeleteChartFromBook(book, id)
@@ -237,6 +272,8 @@ func (m *spreadsheetModel) updateCharts(msg tea.KeyPressMsg) tea.Cmd {
 				m.status = "Chart deleted; Ctrl+S saves workbook"
 				return m.syncAutosave()
 			}
+		} else if handled {
+			ui.mode = chartClosed
 		}
 		return nil
 	}
@@ -368,11 +405,28 @@ func (m *spreadsheetModel) viewChartForm() string {
 	start := min(max(0, ui.stage-formRows+1), len(labels)-formRows)
 	form := make([]string, 0, height)
 	for i := start; i < start+formRows; i++ {
-		marker := "  "
-		if i == ui.stage {
-			marker = "> "
+		var line string
+		switch i {
+		case 0:
+			selected := 0
+			if ui.draft.Type == "line" {
+				selected = 1
+			}
+			line, _ = renderChoiceRow("Type", []string{"Bar", "Line"}, selected, i == ui.stage, m.theme)
+		case 3:
+			line = renderToggle("Header", ui.draft.Header, i == ui.stage, m.theme)
+		case 4:
+			line = renderToggle("Labels", ui.draft.Labels, i == ui.stage, m.theme)
+		default:
+			marker := "  "
+			if i == ui.stage {
+				marker = "> "
+			}
+			line = marker + fmt.Sprintf("%-7s", labels[i]) + " " + ui.fields[i].View()
 		}
-		line := marker + fmt.Sprintf("%-7s", labels[i]) + " " + ui.fields[i].View()
+		if i == ui.formInvalid {
+			line = "! " + line
+		}
 		form = append(form, chartFormLine(line, width))
 	}
 	lines := m.chartFormPreviewLines(width)
@@ -433,7 +487,9 @@ func (m *spreadsheetModel) viewCharts() string {
 		content = m.viewChartForm()
 		help = "ctrl+s stage • esc cancel • tab/shift+tab field • arrows/space choice"
 	case chartDelete:
-		content = "Delete chart in this cell? [y/N]"
+		buttons, _ := ui.deleteConfirm.render("Cancel", "Delete chart", m.theme)
+		content = "Delete chart in this cell?\n" + buttons
+		help = "tab focus • enter confirm • y delete • n/esc cancel"
 	}
 	return chromeLayout(m.width, m.height, m.renderHeader(), m.theme.Muted.Render(runewidth.Truncate(help, m.width, "…")),
 		content, m.renderStatus(), m.theme.BorderColor)

@@ -124,6 +124,8 @@ type spreadsheetModel struct {
 	pdfPrompt          promptKind
 	pdfOverwritePath   string
 	pdfPending         bool
+	pdfFocus           int
+	pdfConfirm         confirmFocus
 	clipboard          *spreadsheet.CellClipboard
 	clipboardRead      func() (string, error)
 	clipboardWrite     func(string) error
@@ -136,7 +138,8 @@ type spreadsheetModel struct {
 	gridCharts         map[[2]int][]string
 	gridChartInfo      map[[2]int]string
 
-	undoLimit int
+	undoLimit  int
+	closeFocus confirmFocus
 	// workbookBufferEntry keeps the buffer state together with its saved flag
 	// so undo and redo can restore it.
 	bufferUndo   []workbookBufferEntry
@@ -473,6 +476,24 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.pasteClipboardText(msg.Content, m.book.Sheets[m.sheet].Name, m.row+1, m.column+1)
 	case tea.KeyPressMsg:
 		m.gridClicks.reset()
+		if m.closeWarning {
+			switch msg.String() {
+			case "tab", "right", "down":
+				m.closeFocus.move(1)
+				m.status = discardStatus(m.closeFocus.focus)
+				return m, nil
+			case "shift+tab", "left", "up":
+				m.closeFocus.move(-1)
+				m.status = discardStatus(m.closeFocus.focus)
+				return m, nil
+			case "enter", "space", " ":
+				m.closeWarning = false
+				if m.closeFocus.focus == 1 {
+					return m, m.close()
+				}
+				return m, nil
+			}
+		}
 		if m.charts.mode == chartClosed && m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
 			return m, nil
 		}
@@ -797,6 +818,7 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 					if m.book.Charts[i].ID == chart.ID {
 						m.charts.index = i
 						m.charts.mode = chartDelete
+						m.charts.deleteConfirm.reset()
 						break
 					}
 				}
@@ -1017,7 +1039,8 @@ func (m *spreadsheetModel) finishEmbeddedChartReference() tea.Cmd {
 func (m *spreadsheetModel) requestClose() tea.Cmd {
 	if m.dirty() && !m.closeWarning {
 		m.closeWarning = true
-		m.status, m.errMessage = "Unsaved changes: Ctrl+S saves, Esc/q again discards and quits", ""
+		m.closeFocus.reset()
+		m.status, m.errMessage = discardStatus(m.closeFocus.focus), ""
 		return nil
 	}
 	return m.close()
@@ -1968,7 +1991,7 @@ func (m *spreadsheetModel) viewContent() string {
 		content += "\n" + m.renderSheetTabs()
 	}
 	if m.pdfPrompt != promptNone {
-		content = m.pdfInput.View() + "\n" + content
+		content = m.pdfPromptView() + "\n" + content
 	}
 	status := m.renderStatus()
 	if m.find.visible {

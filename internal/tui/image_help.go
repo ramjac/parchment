@@ -26,8 +26,10 @@ func imageFormBindings() []helpBinding {
 func imageConfirmBindings() []helpBinding {
 	return []helpBinding{
 		helpBindingDef("help"),
+		hb("focus", []string{"tab", "left", "right"}, "Tab", "focus button", true),
+		hb("activate", []string{"enter", "space"}, "Enter", "activate button", true),
 		hb("confirm", []string{"y", "Y"}, "y", "confirm", true),
-		hb("cancel", []string{"n", "N", "enter", "esc", "ctrl+c", "q"}, "n", "cancel", true),
+		hb("cancel", []string{"n", "N", "esc", "ctrl+c"}, "n", "cancel", true),
 	}
 }
 

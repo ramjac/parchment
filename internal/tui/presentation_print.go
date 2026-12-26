@@ -18,6 +18,7 @@ type presentationPDFExportedMsg struct {
 
 func (m *presentationModel) openPDFPrompt() tea.Cmd {
 	m.pdfPrompt = promptPDF
+	m.pdfFocus = -1
 	m.updatePDFInputPrompt()
 	m.resizePDFPrompt()
 	m.pdfInput.SetValue(pdfDefaultPath(m.path, m.lastPDFPath))
@@ -35,8 +36,10 @@ func (m *presentationModel) updatePDFInputPrompt() {
 
 func (m *presentationModel) resizePDFPrompt() {
 	rows := 0
-	if m.pdfPrompt != promptNone {
-		rows = 1
+	if m.pdfPrompt == promptPDF {
+		rows = 3
+	} else if m.pdfPrompt != promptNone {
+		rows = 2
 	}
 	m.editor.SetHeight(max(1, m.height-5-rows))
 	m.pdfInput.SetWidth(max(m.width-4-runewidth.StringWidth(m.pdfInput.Prompt), 1))
@@ -44,19 +47,31 @@ func (m *presentationModel) resizePDFPrompt() {
 
 func (m *presentationModel) closePDFPrompt() {
 	m.pdfPrompt = promptNone
+	m.pdfFocus = -1
 	m.pdfInput.Blur()
 	m.resizePDFPrompt()
 }
 
+func (m *presentationModel) pdfPromptView() string {
+	if m.pdfPrompt == promptPDFOverwrite {
+		return "PDF exists. Overwrite?\n" + renderOverwriteButtons(m.pdfConfirm.focus, m.theme)
+	}
+	layout := "○ 1 slide, landscape"
+	if m.pdfTwoUp {
+		layout = "● 2 slides, portrait"
+	}
+	return m.pdfInput.View() + "\n" + "Layout: " + layout + " (Tab toggles)\n" + renderPDFButtons(m.pdfFocus, m.theme)
+}
+
 func (m *presentationModel) updatePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 	if m.pdfPrompt == promptPDFOverwrite {
-		switch msg.String() {
-		case "y", "Y":
-			path := m.pdfOverwritePath
-			m.pdfOverwritePath = ""
-			m.closePDFPrompt()
-			return m.exportPDF(path, true)
-		case "n", "N", "esc", "enter", "ctrl+c":
+		if action, handled := m.pdfConfirm.handleKey(msg.String()); handled {
+			if action == 1 {
+				path := m.pdfOverwritePath
+				m.pdfOverwritePath = ""
+				m.closePDFPrompt()
+				return m.exportPDF(path, true)
+			}
 			m.pdfOverwritePath = ""
 			m.closePDFPrompt()
 			m.status = "PDF export cancelled"
@@ -72,10 +87,35 @@ func (m *presentationModel) updatePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 		m.updatePDFInputPrompt()
 		m.resizePDFPrompt()
 		return nil
+	case "shift+tab":
+		if m.pdfFocus < 1 {
+			m.pdfFocus++
+		} else {
+			m.pdfFocus = -1
+		}
+		return nil
+	case "left":
+		if m.pdfFocus == 1 {
+			m.pdfFocus = 0
+		}
+		return nil
+	case "right":
+		if m.pdfFocus == 0 {
+			m.pdfFocus = 1
+		}
+		return nil
 	case "enter":
+		if m.pdfFocus == 1 {
+			m.closePDFPrompt()
+			m.status = "PDF export cancelled"
+			return nil
+		}
 		path := strings.TrimSpace(m.pdfInput.Value())
 		m.closePDFPrompt()
 		return m.exportPDF(path, false)
+	}
+	if m.pdfFocus >= 0 {
+		return nil
 	}
 	var cmd tea.Cmd
 	m.pdfInput, cmd = m.pdfInput.Update(msg)
@@ -127,10 +167,11 @@ func (m *presentationModel) presentationPDFExported(msg presentationPDFExportedM
 		m.activity.finish()
 		m.pdfOverwritePath = msg.path
 		m.pdfPrompt = promptPDFOverwrite
-		m.pdfInput.Prompt = "PDF exists. Overwrite? [y/N] "
+		m.pdfConfirm.reset()
+		m.pdfInput.Prompt = "PDF exists. Overwrite? "
 		m.pdfInput.SetValue("")
 		m.resizePDFPrompt()
-		return m.pdfInput.Focus()
+		return nil
 	case msg.err != nil:
 		m.errMessage, m.status = "", ""
 		m.activity.fail("PDF export failed: " + msg.err.Error())
