@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/artifactfile"
@@ -16,6 +18,13 @@ import (
 )
 
 func (r *Repository) GetText(ctx context.Context, path, encoding string) (note.TextSnapshot, error) {
+	start := time.Now()
+	result, err := r.getText(ctx, path, encoding)
+	logRepo(slog.LevelDebug, "open", path, start, err, "kind", "note")
+	return result, err
+}
+
+func (r *Repository) getText(ctx context.Context, path, encoding string) (note.TextSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return note.TextSnapshot{}, err
 	}

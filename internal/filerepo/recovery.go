@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -19,6 +20,17 @@ const maxRecoveryFileSize = 128 << 20
 
 // LoadRecovery returns the autosaved draft for the artifact file at path.
 func (r *Repository) LoadRecovery(ctx context.Context, path string) (recovery.Draft, bool, error) {
+	start := time.Now()
+	draft, found, err := r.loadRecovery(ctx, path)
+	if found {
+		logRepo(slog.LevelInfo, "recovery", path, start, nil, "found", true)
+	} else {
+		logRepo(slog.LevelDebug, "recovery", path, start, err, "found", false)
+	}
+	return draft, found, err
+}
+
+func (r *Repository) loadRecovery(ctx context.Context, path string) (recovery.Draft, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return recovery.Draft{}, false, err
 	}
@@ -45,6 +57,13 @@ func (r *Repository) LoadRecovery(ctx context.Context, path string) (recovery.Dr
 
 // SaveRecovery replaces the autosaved draft for draft.Path.
 func (r *Repository) SaveRecovery(ctx context.Context, draft recovery.Draft) error {
+	start := time.Now()
+	err := r.saveRecovery(ctx, draft)
+	logRepo(slog.LevelDebug, "recovery", draft.Path, start, err)
+	return err
+}
+
+func (r *Repository) saveRecovery(ctx context.Context, draft recovery.Draft) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -85,6 +104,13 @@ func (r *Repository) SaveRecovery(ctx context.Context, draft recovery.Draft) err
 
 // DeleteRecovery removes the autosaved draft for path, if any.
 func (r *Repository) DeleteRecovery(ctx context.Context, path string) error {
+	start := time.Now()
+	err := r.deleteRecovery(ctx, path)
+	logRepo(slog.LevelDebug, "recovery", path, start, err)
+	return err
+}
+
+func (r *Repository) deleteRecovery(ctx context.Context, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"time"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/presentation"
@@ -12,6 +14,13 @@ import (
 
 // GetPresentation reads the presentation stored at path.
 func (r *Repository) GetPresentation(ctx context.Context, path string) (presentation.Presentation, error) {
+	start := time.Now()
+	result, err := r.getPresentation(ctx, path)
+	logRepo(slog.LevelDebug, "open", path, start, err, "kind", "presentation")
+	return result, err
+}
+
+func (r *Repository) getPresentation(ctx context.Context, path string) (presentation.Presentation, error) {
 	if err := ctx.Err(); err != nil {
 		return presentation.Presentation{}, err
 	}

@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -204,9 +206,94 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newConvertCmd(streams))
 	root.AddCommand(newHistoryCmd())
 	root.AddCommand(newMCPCommand())
+	root.AddCommand(newLogsCmd())
 	root.AddCommand(tuiCommand())
 	styleCommandTree(root)
+	wrapCommandLogging(root)
 	return root
+}
+
+// appVersion returns the build version, or "dev" for local builds.
+func appVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
+// wrapCommandLogging times every runnable command and records its
+// completion or failure. The logs command is excluded so reading logs
+// does not append to them. No argument values beyond a file base name
+// are recorded.
+func wrapCommandLogging(root *cobra.Command) {
+	var walk func(*cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		if cmd.RunE != nil && cmd.Name() != "logs" && cmd.Name() != "help" && cmd.Name() != "completion" {
+			original := cmd.RunE
+			cmd.RunE = func(c *cobra.Command, args []string) error {
+				start := time.Now()
+				err := original(c, args)
+				level := slog.LevelInfo
+				message := "command completed"
+				if err != nil {
+					level = slog.LevelError
+					message = "command failed"
+				}
+				attrs := []any{"command", c.CommandPath(), "version", appVersion()}
+				if len(args) > 0 && (strings.Contains(args[0], "/") || strings.Contains(args[0], ".")) {
+					attrs = append(attrs, "file", filepath.Base(args[0]))
+				}
+				logging.Event(slog.Default(), level, logOperationFor(c), message, start, err, attrs...)
+				return err
+			}
+		}
+		for _, child := range cmd.Commands() {
+			walk(child)
+		}
+	}
+	walk(root)
+}
+
+func logOperationFor(cmd *cobra.Command) string {
+	parts := strings.Fields(cmd.CommandPath())
+	if len(parts) == 0 {
+		return "command"
+	}
+	verb := parts[len(parts)-1]
+	parent := ""
+	if len(parts) > 1 {
+		parent = parts[len(parts)-2]
+	}
+	switch verb {
+	case "import":
+		return "import"
+	case "export":
+		return "export"
+	case "print":
+		return "render"
+	case "convert":
+		return "convert"
+	case "show", "preview":
+		return "open"
+	case "tui":
+		return "open"
+	}
+	if parent == "history" {
+		return "history"
+	}
+	if len(parts) == 1 {
+		return "open"
+	}
+	switch verb {
+	case "create", "edit", "undo", "redo", "restore", "clean", "gc", "log",
+		"add-sheet", "delete-sheet", "cell", "span", "unspan", "insert-row",
+		"insert-column", "delete-row", "delete-column", "layout", "tracking",
+		"accept", "reject", "review", "changes", "image", "images",
+		"image-extract", "image-remove", "column-break", "page-break",
+		"section-break", "resize", "crop":
+		return "save"
+	}
+	return "command"
 }
 
 // styleCommandTree silences per-command usage/error printing (Run
@@ -216,7 +303,7 @@ func styleCommandTree(root *cobra.Command) {
 	groups := map[string]string{
 		"note": "artifacts", "document": "artifacts", "spreadsheet": "artifacts",
 		"presentation": "artifacts", "image": "artifacts",
-		"convert": "utilities", "history": "utilities", "mcp": "utilities", "tui": "utilities",
+		"convert": "utilities", "history": "utilities", "mcp": "utilities", "tui": "utilities", "logs": "utilities",
 	}
 	var walk func(*cobra.Command)
 	walk = func(cmd *cobra.Command) {
@@ -279,6 +366,7 @@ func openPresentations(cmd *cobra.Command) (*filerepo.Repository, *presentation.
 // openStore resolves ~/.parchment/parchment.toml (or PARCHMENT_CONFIG) and
 // returns a repository for standalone artifact files and application history.
 func openStore() (*filerepo.Repository, config.Settings, error) {
+	start := time.Now()
 	configPath, err := config.Path()
 	if err != nil {
 		return nil, config.Settings{}, err
@@ -310,12 +398,15 @@ func openStore() (*filerepo.Repository, config.Settings, error) {
 	}
 	globalCloser = closer
 	slog.SetDefault(logger)
+	logging.Event(logger, slog.LevelInfo, "startup", "logging configured", start, nil,
+		"version", appVersion(), "log_level", settings.LogLevel, "log_format", settings.LogFormat)
 
 	repo, err := filerepo.New(stateDir, filerepo.Options{
 		LocalBackup: settings.LocalBackup,
 		UndoLimit:   settings.UndoLimit,
 	})
 	if err != nil {
+		logging.Event(logger, slog.LevelError, "startup", "repository setup failed", start, err)
 		return nil, config.Settings{}, err
 	}
 	return repo, settings, nil
