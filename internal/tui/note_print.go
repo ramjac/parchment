@@ -17,6 +17,7 @@ type notePDFExportedMsg struct{ pdfExportResult }
 
 func (m *Model) openNotePDFPrompt() tea.Cmd {
 	m.pdfPrompt = promptPDF
+	m.pdfFocus = -1
 	m.pdfInput.Prompt = "PDF output path: "
 	m.resizeNotePDFPrompt()
 	m.pdfInput.SetValue(pdfDefaultPath(m.path, m.lastPDFPath))
@@ -26,6 +27,7 @@ func (m *Model) openNotePDFPrompt() tea.Cmd {
 
 func (m *Model) closeNotePDFPrompt() {
 	m.pdfPrompt = promptNone
+	m.pdfFocus = -1
 	m.pdfInput.Blur()
 	m.resizeNotePDFPrompt()
 }
@@ -33,22 +35,29 @@ func (m *Model) closeNotePDFPrompt() {
 func (m *Model) resizeNotePDFPrompt() {
 	promptRows := 0
 	if m.pdfPrompt != promptNone {
-		promptRows = 1
+		promptRows = 2
 	}
 	m.bodyInput.SetHeight(max(m.height-6-promptRows, 1))
 	m.preview.SetHeight(max(m.height-6-promptRows, 1))
 	m.pdfInput.SetWidth(max(m.width-4-runewidth.StringWidth(m.pdfInput.Prompt), 1))
 }
 
+func (m *Model) pdfPromptView() string {
+	if m.pdfPrompt == promptPDFOverwrite {
+		return "PDF exists. Overwrite?\n" + renderOverwriteButtons(m.pdfConfirm.focus, m.theme)
+	}
+	return m.pdfInput.View() + "\n" + renderPDFButtons(m.pdfFocus, m.theme)
+}
+
 func (m *Model) updateNotePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 	if m.pdfPrompt == promptPDFOverwrite {
-		switch msg.String() {
-		case "y", "Y":
-			path := m.pdfOverwritePath
-			m.pdfOverwritePath = ""
-			m.closeNotePDFPrompt()
-			return m.exportNotePDF(path, true)
-		case "n", "N", "esc", "enter", "ctrl+c":
+		if action, handled := m.pdfConfirm.handleKey(msg.String()); handled {
+			if action == 1 {
+				path := m.pdfOverwritePath
+				m.pdfOverwritePath = ""
+				m.closeNotePDFPrompt()
+				return m.exportNotePDF(path, true)
+			}
 			m.pdfOverwritePath = ""
 			m.closeNotePDFPrompt()
 			m.status = "PDF export cancelled"
@@ -59,10 +68,42 @@ func (m *Model) updateNotePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 	case "esc", "ctrl+c":
 		m.closeNotePDFPrompt()
 		return nil
+	case "tab":
+		if m.pdfFocus < 1 {
+			m.pdfFocus++
+		} else {
+			m.pdfFocus = -1
+		}
+		return nil
+	case "shift+tab":
+		if m.pdfFocus >= 0 {
+			m.pdfFocus--
+		} else {
+			m.pdfFocus = 1
+		}
+		return nil
+	case "left":
+		if m.pdfFocus == 1 {
+			m.pdfFocus = 0
+		}
+		return nil
+	case "right":
+		if m.pdfFocus == 0 {
+			m.pdfFocus = 1
+		}
+		return nil
 	case "enter":
+		if m.pdfFocus == 1 {
+			m.closeNotePDFPrompt()
+			m.status = "PDF export cancelled"
+			return nil
+		}
 		path := strings.TrimSpace(m.pdfInput.Value())
 		m.closeNotePDFPrompt()
 		return m.exportNotePDF(path, false)
+	}
+	if m.pdfFocus >= 0 {
+		return nil
 	}
 	var cmd tea.Cmd
 	m.pdfInput, cmd = m.pdfInput.Update(msg)
@@ -109,10 +150,11 @@ func (m *Model) notePDFExported(msg notePDFExportedMsg) tea.Cmd {
 		m.activity.finish()
 		m.pdfOverwritePath = msg.path
 		m.pdfPrompt = promptPDFOverwrite
-		m.pdfInput.Prompt = "PDF exists. Overwrite? [y/N] "
+		m.pdfConfirm.reset()
+		m.pdfInput.Prompt = "PDF exists. Overwrite? "
 		m.pdfInput.SetValue("")
 		m.resizeNotePDFPrompt()
-		return m.pdfInput.Focus()
+		return nil
 	case msg.err != nil:
 		m.errMessage, m.status = "", ""
 		_ = m.activity.fail("PDF export failed: " + msg.err.Error())

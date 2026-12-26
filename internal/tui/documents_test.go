@@ -392,6 +392,8 @@ func TestDocumentEditorHasToolbarAndSavesLayout(t *testing.T) {
 	h.typeText("bold")
 	s.act("pagebreak")
 	s.act("orientation")
+	h.key("down")
+	h.key("enter")
 	h.key("ctrl+s")
 	got, err := h.docs.Get(context.Background(), h.path)
 	if err != nil {
@@ -962,8 +964,13 @@ func TestToolbarMouseClickAndUnsavedEscape(t *testing.T) {
 			h.send(mouseEvent{X: p.x + 1, Y: toolbarTop + p.row, Action: mousePress, Button: mouseLeft})
 		}
 	}
+	if s.choice == nil || s.choiceAction != "orientation" {
+		t.Fatalf("clicking orientation did not open picker: choice=%v action=%q", s.choice, s.choiceAction)
+	}
+	h.key("down")
+	h.key("enter")
 	if s.layout.Orientation != document.Landscape {
-		t.Fatalf("clicking orientation left %s", s.layout.Orientation)
+		t.Fatalf("selecting Landscape left %s", s.layout.Orientation)
 	}
 	h.key("esc")
 	if h.quit || !strings.Contains(s.status, "Unsaved changes") {
@@ -1077,11 +1084,10 @@ func TestBreakToolbarPrompt(t *testing.T) {
 					break
 				}
 			}
-			if s.prompt != promptBreak || s.promptInput.Value() != "" {
-				t.Fatalf("break prompt not opened empty: kind=%v value=%q", s.prompt, s.promptInput.Value())
+			if s.choice == nil || s.choiceAction != "break" {
+				t.Fatalf("break picker not opened: choice=%v action=%q", s.choice, s.choiceAction)
 			}
 			h.typeText(tt.input)
-			h.key("enter")
 			if s.errMessage != "" || !strings.Contains(s.body.Value(), tt.want) || !s.body.Focused {
 				t.Fatalf("break insertion: error=%q body=%q focused=%v", s.errMessage, s.body.Value(), s.body.Focused)
 			}
@@ -1089,11 +1095,11 @@ func TestBreakToolbarPrompt(t *testing.T) {
 	}
 }
 
-func TestBreakPromptRejectsUnavailableColumn(t *testing.T) {
+func TestBreakPickerRejectsUnavailableColumn(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
 	s.act("break")
-	h.typeText("cb")
+	h.key("down")
 	h.key("enter")
 	if s.errMessage == "" || s.body.Value() != "" {
 		t.Fatalf("column break unexpectedly accepted: error=%q body=%q", s.errMessage, s.body.Value())
@@ -1104,8 +1110,8 @@ func TestBreakShortcuts(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
 	h.send(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
-	if s.prompt != promptBreak {
-		t.Fatal("Alt+S did not open the break prompt")
+	if s.choice == nil {
+		t.Fatal("Alt+S did not open the break picker")
 	}
 	h.key("esc")
 	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModAlt})
@@ -1114,15 +1120,14 @@ func TestBreakShortcuts(t *testing.T) {
 	}
 }
 
-func TestBreakPromptFitsAfterResize(t *testing.T) {
+func TestBreakPickerFitsAfterResize(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	h.send(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
 	h.send(tea.WindowSizeMsg{Width: 40, Height: 20})
-	h.typeText("cb")
 	s := h.m.documents
 	view := ansi.Strip(h.m.View().Content)
-	if !strings.Contains(view, s.promptInput.Prompt+"cb") {
-		t.Fatalf("break prompt or input was clipped after resize:\n%s", view)
+	if s.choice == nil || !strings.Contains(view, "Insert break") || !strings.Contains(view, "Next column") {
+		t.Fatalf("break picker was clipped after resize:\n%s", view)
 	}
 }
 

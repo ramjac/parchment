@@ -398,6 +398,8 @@ type documentsScreen struct {
 	pdfStore            PDFExportStore
 	lastPDFPath         string
 	pdfOverwritePath    string
+	pdfFocus            int
+	pdfConfirm          confirmFocus
 	find                findBar
 	autosaveSession     uint64
 	autosaveCancel      context.CancelFunc
@@ -407,6 +409,10 @@ type documentsScreen struct {
 	lastAutosave      *documentAutosaveState
 	autosaveScheduler func(uint64) tea.Cmd
 	helpState         helpOverlay
+	discardFocus      confirmFocus
+	choice            *picker
+	choiceAction      string
+	choicePending     string
 
 	documentChangesState
 	documentEditorState
@@ -814,7 +820,7 @@ func (s *documentsScreen) documentPDFExported(msg documentPDFExportedMsg) tea.Cm
 		s.errMessage, s.status = "", ""
 		s.activity.finish()
 		s.pdfOverwritePath = msg.path
-		return s.openPrompt(promptPDFOverwrite, "PDF exists. Overwrite? [y/N] ", "")
+		return s.openPrompt(promptPDFOverwrite, "PDF exists. Overwrite? ", "")
 	case msg.err != nil:
 		s.errMessage, s.status = "", ""
 		s.activity.fail("PDF export failed: " + msg.err.Error())

@@ -1373,6 +1373,9 @@ func (s *documentsScreen) readerPendingNavigationOnly() bool {
 func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 	s.readerClicks.reset()
 	key := msg.String()
+	if cmd, handled := s.handleDiscardKey(key); handled {
+		return cmd
+	}
 	if s.pagesMode {
 		return s.updatePagesKey(msg)
 	}
@@ -1782,7 +1785,7 @@ func (s *documentsScreen) readerView(header string) string {
 	}
 	readerContent := s.readerContentView()
 	if s.prompt != promptNone {
-		readerContent = s.promptInput.View() + "\n" + readerContent
+		readerContent = s.promptView() + "\n" + readerContent
 	}
 	if !s.wideReader() {
 		shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")

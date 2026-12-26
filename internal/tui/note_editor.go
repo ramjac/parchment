@@ -31,6 +31,7 @@ type noteEditor struct {
 	previewMatches     []renderedMatch
 	previewMatch       int
 	discardWarning     bool
+	discardFocus       confirmFocus
 	canUndo            bool
 	canRedo            bool
 	autosaveSession    uint64
@@ -42,6 +43,8 @@ type noteEditor struct {
 	pdfPrompt          promptKind
 	pdfInput           textinput.Model
 	pdfOverwritePath   string
+	pdfFocus           int
+	pdfConfirm         confirmFocus
 	theme              tuitheme.Theme
 	find               findBar
 	helpState          helpOverlay

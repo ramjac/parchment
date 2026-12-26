@@ -24,6 +24,7 @@ func (m *spreadsheetModel) resizePDFPrompt() {
 
 func (m *spreadsheetModel) openPDFPrompt() tea.Cmd {
 	m.pdfPrompt = promptPDF
+	m.pdfFocus = -1
 	m.pdfInput.Prompt = "PDF output path: "
 	m.resizePDFPrompt()
 	m.pdfInput.SetValue(pdfDefaultPath(m.path, m.lastPDFPath))
@@ -34,6 +35,7 @@ func (m *spreadsheetModel) openPDFPrompt() tea.Cmd {
 
 func (m *spreadsheetModel) closePDFPrompt() tea.Cmd {
 	m.pdfPrompt = promptNone
+	m.pdfFocus = -1
 	m.pdfInput.Blur()
 	m.scrollToSelection()
 	if m.editing {
@@ -42,14 +44,21 @@ func (m *spreadsheetModel) closePDFPrompt() tea.Cmd {
 	return nil
 }
 
+func (m *spreadsheetModel) pdfPromptView() string {
+	if m.pdfPrompt == promptPDFOverwrite {
+		return "PDF exists. Overwrite?\n" + renderOverwriteButtons(m.pdfConfirm.focus, m.theme)
+	}
+	return m.pdfInput.View() + "\n" + renderPDFButtons(m.pdfFocus, m.theme)
+}
+
 func (m *spreadsheetModel) updatePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 	if m.pdfPrompt == promptPDFOverwrite {
-		switch msg.String() {
-		case "y", "Y":
-			path := m.pdfOverwritePath
-			m.pdfOverwritePath = ""
-			return tea.Batch(m.closePDFPrompt(), m.exportPDF(path, true))
-		case "n", "N", "esc", "enter", "ctrl+c":
+		if action, handled := m.pdfConfirm.handleKey(msg.String()); handled {
+			if action == 1 {
+				path := m.pdfOverwritePath
+				m.pdfOverwritePath = ""
+				return tea.Batch(m.closePDFPrompt(), m.exportPDF(path, true))
+			}
 			m.pdfOverwritePath = ""
 			m.status = "PDF export cancelled"
 			return m.closePDFPrompt()
@@ -59,9 +68,40 @@ func (m *spreadsheetModel) updatePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc", "ctrl+c":
 		return m.closePDFPrompt()
+	case "tab":
+		if m.pdfFocus < 1 {
+			m.pdfFocus++
+		} else {
+			m.pdfFocus = -1
+		}
+		return nil
+	case "shift+tab":
+		if m.pdfFocus >= 0 {
+			m.pdfFocus--
+		} else {
+			m.pdfFocus = 1
+		}
+		return nil
+	case "left":
+		if m.pdfFocus == 1 {
+			m.pdfFocus = 0
+		}
+		return nil
+	case "right":
+		if m.pdfFocus == 0 {
+			m.pdfFocus = 1
+		}
+		return nil
 	case "enter":
+		if m.pdfFocus == 1 {
+			m.status = "PDF export cancelled"
+			return m.closePDFPrompt()
+		}
 		path := strings.TrimSpace(m.pdfInput.Value())
 		return tea.Batch(m.closePDFPrompt(), m.exportPDF(path, false))
+	}
+	if m.pdfFocus >= 0 {
+		return nil
 	}
 	var cmd tea.Cmd
 	m.pdfInput, cmd = m.pdfInput.Update(msg)
@@ -122,11 +162,12 @@ func (m *spreadsheetModel) spreadsheetPDFExported(msg spreadsheetPDFExportedMsg)
 		m.activity.finish()
 		m.pdfOverwritePath = msg.path
 		m.pdfPrompt = promptPDFOverwrite
-		m.pdfInput.Prompt = "PDF exists. Overwrite? [y/N] "
+		m.pdfConfirm.reset()
+		m.pdfInput.Prompt = "PDF exists. Overwrite? "
 		m.pdfInput.SetValue("")
 		m.input.Blur()
 		m.resizePDFPrompt()
-		return tea.Batch(m.pdfInput.Focus(), m.syncAutosave())
+		return tea.Batch(m.syncAutosave())
 	case msg.err != nil:
 		m.errMessage, m.status = "", ""
 		m.activity.fail("PDF export failed: " + msg.err.Error())

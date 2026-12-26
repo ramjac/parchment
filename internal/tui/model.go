@@ -151,7 +151,8 @@ type Model struct {
 	cancelOperation     context.CancelFunc
 
 	// Startup state.
-	opened fileOpenedMsg
+	opened        fileOpenedMsg
+	recoveryFocus int
 
 	// Note editor state.
 	noteEditor
@@ -668,6 +669,22 @@ func (m *Model) updateChooseKindKey(key string) tea.Cmd {
 
 func (m *Model) updateRecoveryKey(key string) tea.Cmd {
 	switch key {
+	case "down", "tab", "right":
+		m.recoveryFocus = (m.recoveryFocus + 1) % 3
+	case "up", "shift+tab", "left":
+		m.recoveryFocus = (m.recoveryFocus + 2) % 3
+	case "enter", "space", " ":
+		switch m.recoveryFocus {
+		case 0:
+			return m.recoverDraft()
+		case 1:
+			store, path := m.recoveryStore, m.path
+			return func() tea.Msg {
+				return recoveryDiscardedMsg{err: store.DeleteRecovery(context.Background(), path)}
+			}
+		default:
+			return tea.Quit
+		}
 	case "r":
 		return m.recoverDraft()
 	case "d":
@@ -732,6 +749,25 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.find.active {
 		return m.updateFindKey(msg)
+	}
+	if m.discardWarning {
+		switch key {
+		case "tab", "right", "down":
+			m.discardFocus.move(1)
+			m.status = discardStatus(m.discardFocus.focus)
+			return nil
+		case "shift+tab", "left", "up":
+			m.discardFocus.move(-1)
+			m.status = discardStatus(m.discardFocus.focus)
+			return nil
+		case "enter", "space", " ":
+			if m.discardFocus.focus == 1 {
+				m.discardWarning = false
+				return m.close()
+			}
+			m.discardWarning = false
+			return nil
+		}
 	}
 	if key != "esc" && key != "ctrl+c" && key != "q" {
 		m.discardWarning = false
@@ -826,7 +862,8 @@ func (m *Model) updateNoteInput(msg tea.Msg) tea.Cmd {
 func (m *Model) requestClose(again string) tea.Cmd {
 	if m.dirty() && !m.discardWarning {
 		m.discardWarning = true
-		m.status = "Unsaved changes: Ctrl+S saves, " + again + " again discards and quits"
+		m.discardFocus.reset()
+		m.status = discardStatus(m.discardFocus.focus)
 		return nil
 	}
 	return m.close()
@@ -1024,11 +1061,10 @@ func (m Model) viewContent() string {
 			options + "\n\nq quits without creating the file\n" + m.statusLine()
 	case stageRecovery:
 		draft := m.opened.draft
+		buttons, _ := renderButtons([]string{"Recover draft", "Discard draft", "Quit"}, []string{"recover", "discard", "quit"}, m.recoveryFocus, m.theme)
 		return header + "\n\nAn autosaved draft of unsaved edits to this file exists.\n\n" +
 			"Autosaved: " + draft.UpdatedAt.Local().Format("2006-01-02 15:04") + "\n\n" +
-			"r  Recover the draft into the editor\n" +
-			"d  Discard the draft and open the saved file\n" +
-			"q  Quit and keep the draft\n" + m.statusLine()
+			buttons + "\n(r recover · d discard · q quit)\n" + m.statusLine()
 	case stageDocument:
 		return m.documents.view(header)
 	case stageSpreadsheet:
@@ -1045,7 +1081,7 @@ func (m Model) viewContent() string {
 	if m.previewing {
 		content := m.preview.View()
 		if m.pdfPrompt != promptNone {
-			content = m.pdfInput.View() + "\n" + content
+			content = m.pdfPromptView() + "\n" + content
 		}
 		status := m.statusLine()
 		if m.find.visible {
@@ -1055,7 +1091,7 @@ func (m Model) viewContent() string {
 	}
 	content := m.bodyInput.View()
 	if m.pdfPrompt != promptNone {
-		content = m.pdfInput.View() + "\n" + content
+		content = m.pdfPromptView() + "\n" + content
 	}
 	status := m.statusLine()
 	if m.find.active {
