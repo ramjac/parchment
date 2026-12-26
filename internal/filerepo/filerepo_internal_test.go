@@ -27,7 +27,7 @@ func TestPlainNoteSaveRejectsOversizedFile(t *testing.T) {
 	edited := original
 	edited.Body = strings.Repeat("x", artifactfile.MaxFileSize+1)
 	err = repo.Transition(context.Background(), path, &original, &edited)
-	if err == nil || !strings.Contains(err.Error(), "larger than 16 MiB") {
+	if err == nil || !strings.Contains(err.Error(), "larger than 32 MiB") {
 		t.Fatalf("oversized save error = %v", err)
 	}
 	data, err := os.ReadFile(path)

@@ -52,10 +52,11 @@ PNG and JPEG images open in the image viewer/editor. Every operation addresses
 the file by path. Parchment does not list, search, or delete files; use your
 usual file manager or command-line tools for those tasks.
 
-Parchment's supported upper file size limit is 16 MiB. Larger files are not
-guaranteed to work. Markdown artifacts and plain notes larger than 16 MiB
+Parchment's supported upper file size limit is 32 MiB. Larger files are not
+guaranteed to work. Markdown artifacts and plain notes larger than 32 MiB
 cannot be opened or saved; an artifact's size includes its metadata and
-embedded data.
+embedded data. Files between 16 MiB and 32 MiB open in Preview or read-only
+modes where the editor's separate 1,000,000-byte / 10,000-line limits apply.
 Previously accepted larger files remain unchanged, but cannot be reopened
 until reduced in size. Back up files before upgrading.
 
@@ -100,7 +101,7 @@ cat budget.csv | parchment spreadsheet create ~/Documents/budget.md --csv-file -
 Stdin is read only when `-` is given explicitly; the destination path is
 always the explicit positional argument, and create commands still refuse
 to overwrite existing files. `--body` and `--body-file` are mutually
-exclusive. Input from stdin or a file is capped at the 16 MiB artifact
+exclusive. Input from stdin or a file is capped at the 32 MiB artifact
 limit, and oversized input fails before any file is written.
 
 Text output goes to stdout by default: `show`, `preview`, text `print`,
@@ -227,7 +228,7 @@ After loading, some long documents load distant sections on demand and show
 Preview shows "Searching…" until its results are ready.
 Searches in large documents are limited to 1,048,576 matches; if that limit
 is exceeded, refine the search.
-Preview reports an error if rendered output exceeds 256 MiB, 1,048,576
+Preview reports an error if rendered output exceeds 256 MiB, 2,097,152
 lines, or 4 MiB for one line. These limits apply to rendered output, including
 terminal styling; they do not change the saved document.
 Preview also limits retained scaled images to 64 MiB and 4,096 distinct
@@ -254,7 +255,7 @@ large replacements may be reviewed together. Image-reference moves are
 reviewed together when their removal and insertion are paired. Embedded bytes
 remain in the file while pending changes might need them. Turning tracking off
 does not resolve pending changes; untracked edits that intersect them are
-rejected until they are reviewed. At most 4096 changes and 16 MiB of tracked
+rejected until they are reviewed. At most 4096 changes and 32 MiB of tracked
 text are stored per document.
 
 ### Layout, images, and interchange

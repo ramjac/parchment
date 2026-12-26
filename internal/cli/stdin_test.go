@@ -74,7 +74,7 @@ func TestBodyFileStdinEnforcesArtifactLimitBeforeWrite(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newCLI(t)
-			if _, err := c.runStdin(oversized, tc.args...); err == nil || !strings.Contains(err.Error(), "larger than 16 MiB") {
+			if _, err := c.runStdin(oversized, tc.args...); err == nil || !strings.Contains(err.Error(), "larger than 32 MiB") {
 				t.Fatalf("oversized stdin = %v", err)
 			}
 			if _, err := os.Stat("big.md"); !os.IsNotExist(err) {

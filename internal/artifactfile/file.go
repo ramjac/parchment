@@ -23,7 +23,7 @@ const bodyBoundary = "<!-- parchment-body -->"
 const trailingBlocksBoundary = "<!-- parchment-blocks -->"
 const envelopeFormat = "parchment-single-file-v2"
 
-const MaxFileSize = 16 << 20
+const MaxFileSize = 32 << 20
 
 // ErrMetadataMissing indicates the file has no embedded Parchment metadata.
 var ErrMetadataMissing = errors.New("Parchment metadata block is missing")

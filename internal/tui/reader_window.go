@@ -16,11 +16,11 @@ import (
 const (
 	maxReaderCheckpoints          = 4096
 	maxReaderCheckpointBytes      = 8 << 20
-	maxReaderCheckpointSource     = 16 << 20
+	maxReaderCheckpointSource     = 32 << 20
 	maxReaderCheckpointNodeVisits = 500000
 	maxReaderCachedLinkBytes      = 8 << 20
 	maxReaderCachedSlotBytes      = 8 << 20
-	maxReaderSearchIndexBytes     = 16 << 20
+	maxReaderSearchIndexBytes     = 32 << 20
 	readerCheckpointRows          = 256
 )
 

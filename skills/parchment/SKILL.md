@@ -85,7 +85,7 @@ cat budget.csv | parchment spreadsheet create ~/Documents/budget.md --csv-file -
 - `note` and `document` also accept `--body "..."` for short content.
   `--body` and `--body-file` are mutually exclusive. `presentation`
   create/edit have only `--body-file`; there is no `--body` for them.
-- Input from stdin or a file is capped at the 16 MiB artifact limit;
+- Input from stdin or a file is capped at the 32 MiB artifact limit;
   oversized input fails before any file is written.
 - Text goes to stdout: `show`, `presentation preview`, text `print`,
   CSV export, and SVG chart export. `spreadsheet show` already emits

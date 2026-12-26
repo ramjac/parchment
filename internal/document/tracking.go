@@ -16,7 +16,7 @@ import (
 
 const (
 	maxTrackedChanges = 4096
-	maxTrackedBytes   = 16 << 20
+	maxTrackedBytes   = 32 << 20
 )
 
 // TrackedChange records a replacement at a UTF-8 byte boundary in the current
