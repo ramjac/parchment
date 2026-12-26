@@ -73,6 +73,7 @@ func TestTUIRenderGoldens(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.openWithTheme(artifact.DocumentKind, false, darkTheme)
+		h.key("f5")
 		assertRenderedDocumentMarkdown(t, []document.Page{{Lines: h.m.documents.readerLines}})
 		prepareGoldenView(h, 120, 40)
 		assertTUIViewGolden(t, "document-reader", h.m.View().Content, 120, 40)
@@ -98,14 +99,14 @@ func TestTUIRenderGoldens(t *testing.T) {
 			s := h.m.documents
 			switch mode {
 			case "editor":
-				h.key("e")
 				s.stopDocumentAutosave()
 			case "preview":
-				h.key("e")
 				h.key("f5")
+				h.key("p")
 				_, row := firstDocumentImageRow(t, s, s.editPages)
 				s.editPageLine = max(row-5, 0)
 			default:
+				h.key("f5")
 				_, row := firstDocumentImageRow(t, s, []document.Page{{Lines: s.readerLines}})
 				s.reader.SetYOffset(max(row-5, 0))
 			}

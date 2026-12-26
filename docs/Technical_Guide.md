@@ -230,6 +230,17 @@ rejects an external edit instead of silently overwriting it. The global write
 lock and Parchment-owned state stay under `~/.parchment/`; no other files are
 placed beside artifacts.
 
+The Document screen (`internal/tui/documents*.go`) holds one editor draft and
+one rendered Preview. `reading` selects the Preview tab; the editor body is
+never cleared on a tab switch, so Preview renders the current draft and Edit
+restores cursor, selection, and viewport. Preview keeps the reader's
+progressive, windowed rendering and background search. The Pages layout is a
+cancellable Bubble Tea command (`documentPagesMsg`) run off the update path
+and is only started on request; it is unavailable, with a reason, when Edit
+is unavailable for the document. Saved-file actions (history, tracked-change
+review, tracking toggles) are blocked with an explanation while the draft is
+dirty, while `Ctrl+P` exports the current draft from either tab.
+
 Recovery drafts protect unsaved editor work and are keyed to the artifact
 path. Persistent undo/redo records successful saved service operations in
 application state. These mechanisms do not change which file is canonical:

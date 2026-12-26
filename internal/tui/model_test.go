@@ -57,9 +57,13 @@ func TestBackgroundColorResponseUpdatesAutoDocumentTheme(t *testing.T) {
 		Body:   "First paragraph.\n\nSecond paragraph.\n\n" + strings.Repeat("x", asyncReaderSearchBytes),
 		Layout: document.DefaultLayout(),
 	}
-	_, render := model.Update(fileOpenedMsg{kind: artifact.DocumentKind, document: doc})
+	_, _ = model.Update(fileOpenedMsg{kind: artifact.DocumentKind, document: doc})
+	if model.documents.reading {
+		t.Fatal("document did not open in Edit")
+	}
+	_, render := model.Update(tea.KeyPressMsg{Code: tea.KeyF5})
 	if render == nil || !model.documents.readerPreambleShown {
-		t.Fatal("document did not start background rendering")
+		t.Fatal("Preview did not start background rendering")
 	}
 	session := model.documents.readerRenderSession
 	_, cmd := model.Update(tea.BackgroundColorMsg{Color: color.White})
@@ -1176,6 +1180,7 @@ func TestNoteClickPositionsBodyCursor(t *testing.T) {
 
 func TestDocumentClickPositionsBodyCursor(t *testing.T) {
 	h := newHarness(t, artifact.DocumentKind)
+	h.key("ctrl+o")
 	s := h.m.documents
 	s.body.SetValue("alpha\nbravo")
 	y := toolbarTop + s.toolbarRows() + 1

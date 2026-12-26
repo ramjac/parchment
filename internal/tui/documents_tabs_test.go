@@ -1,0 +1,165 @@
+package tui
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/ramjac/parchment/internal/document"
+	"github.com/ramjac/parchment/internal/filerepo"
+	"github.com/ramjac/parchment/internal/presentation"
+	"github.com/ramjac/parchment/internal/tui/editor"
+)
+
+func TestDocumentTabSwitchPreservesEditorState(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# One\n\nfirst\n\n# Two\n\nsecond"})
+	s := h.m.documents
+	s.body.SetCursorAtRow(editor.Point{Line: 4, Col: 2}, 0)
+	before := s.body.Cursor
+	h.key("f5")
+	if !s.reading || s.body.Value() != "# One\n\nfirst\n\n# Two\n\nsecond" {
+		t.Fatal("Preview did not preserve the draft")
+	}
+	h.key("f5")
+	if s.reading || s.body.Cursor != before || !s.outlineVisible {
+		t.Fatalf("return to Edit lost state: cursor=%v want %v outline=%v", s.body.Cursor, before, s.outlineVisible)
+	}
+}
+
+func TestDocumentPreviewShowsUnsavedDraft(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# Saved\n\nSaved text."})
+	s := h.m.documents
+	h.typeText("DraftWord ")
+	h.key("f5")
+	if !strings.Contains(strings.Join(s.readerLines, "\n"), "DraftWord") {
+		t.Fatal("Preview did not show the unsaved draft")
+	}
+	if s.dirty() != true {
+		t.Fatal("Preview lost the unsaved-changes state")
+	}
+}
+
+func TestDocumentPagesLazyCancellableAndUnavailable(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# Hello\n\nSome text"})
+	s := h.m.documents
+	h.key("f5")
+	if len(s.editPages) != 0 {
+		t.Fatal("Pages were laid out before being requested")
+	}
+	cmd := s.togglePages()
+	if !s.pagesPending || cmd == nil {
+		t.Fatal("Pages layout did not start as a pending command")
+	}
+	s.updateReaderKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if s.pagesPending || !s.reading {
+		t.Fatal("Esc did not cancel the pending page layout")
+	}
+	h.key("p")
+	if !s.pagesMode || len(s.editPages) == 0 {
+		t.Fatal("Pages layout did not complete")
+	}
+	h.key("p")
+	if s.pagesMode {
+		t.Fatal("p did not return to continuous Preview")
+	}
+}
+
+func TestDocumentPagesUnavailableForOversized(t *testing.T) {
+	s := newDocumentsScreen(nil, "", nil, Theme{}, 10)
+	s.width, s.height = 80, 24
+	doc := document.Document{Body: strings.Repeat("word ", 300000), Layout: document.DefaultLayout()}
+	if _, ok := s.startEdit(doc); ok {
+		t.Fatal("oversized document entered Edit")
+	}
+	s.startReading(doc)
+	if cmd := s.togglePages(); cmd != nil || s.pagesPending || !strings.Contains(s.status, "Pages unavailable") {
+		t.Fatalf("Pages should be unavailable with an explanation: cmd=%v pending=%v status=%q", cmd, s.pagesPending, s.status)
+	}
+}
+
+func TestDocumentSavedFileActionsBlockedWhenDirty(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "Saved body"})
+	s := h.m.documents
+	h.typeText(" dirty")
+	h.key("f5")
+	h.key("f4")
+	if s.showChanges || !strings.Contains(s.status, "Save or discard") {
+		t.Fatalf("F4 opened saved-file changes over unsaved edits: show=%v status=%q", s.showChanges, s.status)
+	}
+	h.key("u")
+	if !strings.Contains(s.status, "Save or discard") {
+		t.Fatalf("history was not blocked while dirty: %q", s.status)
+	}
+}
+
+func loadFixtureDocument(t testing.TB, name string) document.Document {
+	t.Helper()
+	repo, err := filerepo.New(t.TempDir(), filerepo.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := repo.GetDocument(context.Background(), filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// us-history is stored as a presentation fixture; as document text its
+// 843 KB body is within editor limits, so it opens in Edit.
+func loadUSHISToryBody(t testing.TB) string {
+	t.Helper()
+	repo, err := filerepo.New(t.TempDir(), filerepo.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := presentation.NewService(repo, 10).Get(context.Background(), filepath.Join("testdata", "us-history.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return item.Source
+}
+
+func TestFixtureDocumentsOpenInHomeTab(t *testing.T) {
+	usHistory := document.Document{Body: loadUSHISToryBody(t), Layout: document.DefaultLayout()}
+	s := newDocumentsScreen(nil, "", nil, Theme{}, 10)
+	s.width, s.height = 80, 24
+	if _, ok := s.startEdit(usHistory); !ok {
+		t.Fatalf("us-history did not open in Edit: %q", s.errMessage)
+	}
+	if s.reading || s.body.Value() != usHistory.Body {
+		t.Fatal("us-history did not load into the editor")
+	}
+	warAndPeace := loadFixtureDocument(t, "war-and-peace.md")
+	s2 := newDocumentsScreen(nil, "", nil, Theme{}, 10)
+	s2.width, s2.height = 80, 24
+	if _, ok := s2.startEdit(warAndPeace); ok {
+		t.Fatal("war-and-peace unexpectedly entered Edit")
+	}
+	s2.startReading(warAndPeace)
+	if !s2.reading || s2.editUnavailable == "" {
+		t.Fatal("war-and-peace did not open in Preview with Edit unavailable")
+	}
+}
+
+func TestDocumentRecoveryDraftFromPreview(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# Start\n\nText."})
+	s := h.m.documents
+	h.typeText("Unsaved ")
+	h.key("f5")
+	h.run(s.saveDocumentRecovery(s.autosaveSession))
+	if !h.hasDraft() {
+		t.Fatal("Preview did not autosave a recovery draft")
+	}
+	h.key("q")
+	if !strings.Contains(s.status, "Unsaved changes") {
+		t.Fatalf("q in Preview did not confirm closing: %q", s.status)
+	}
+	h.key("q")
+	if !h.quit {
+		t.Fatal("second q did not close from Preview")
+	}
+}
