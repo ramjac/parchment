@@ -267,15 +267,23 @@ func loadCodeSnippet(baseDir, relpath, bounds string) (string, error) {
 		return "", err
 	}
 
-	// Filter // OMIT and // HL
+	// Filter // OMIT and // HL. Highlighted lines keep a ">" marker in
+	// the expanded (derived, never persisted) code block: every renderer
+	// — TUI, text print, and PDF — shows it as a plain-text emphasis
+	// fallback instead of a terminal-only background, and the snippet
+	// itself is never executed.
 	var processed []string
 	for _, l := range selectedLines {
 		t := strings.TrimRight(l, " \t\r")
 		if strings.HasSuffix(t, "// OMIT") {
 			continue
 		}
-		// Remove // HL highlighting markers
-		l = hlMarkerRE.ReplaceAllString(l, "")
+		if highlighted := hlMarkerRE.MatchString(l); highlighted {
+			l = strings.TrimRight(hlMarkerRE.ReplaceAllString(l, ""), " \t\r")
+			if strings.TrimSpace(l) != "" {
+				l = "> " + l
+			}
+		}
 		processed = append(processed, l)
 	}
 

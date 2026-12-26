@@ -165,7 +165,14 @@ by a body reference or presentation directive must match the name stored in
 the block. Document image references use ordinary Markdown links. Presentation
 slides use Go `present` syntax: `#` for the deck title, `##` for slide
 headings, `###` for subsections, `//` for comments, `: ` for speaker notes,
-and `.image` / `.code` directives for media and source excerpts.
+and `.image` / `.code` directives for media and source excerpts. `.code`
+expansion is derived only: it reads a bounded file inside the presentation's
+directory, drops `// OMIT` lines, and turns a trailing `// HL` into a `> `
+prefix on the expanded line so TUI, text-print, and PDF renderers all show
+the emphasis without terminal-only styling. Snippets are never executed.
+Slide columns and background regions have no syntax; plain Markdown is the
+fallback until a syntax is agreed, and new presentation syntax must not
+alter canonical Markdown.
 
 Spreadsheet cell objects distinguish literal content from formulas. A literal
 uses `value`; a formula uses `formula`. A string beginning with `=` is not

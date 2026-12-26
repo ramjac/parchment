@@ -156,6 +156,9 @@ func main() {
 	if strings.Contains(got, "// HL") {
 		t.Fatalf("// HL marker was not removed:\n%s", got)
 	}
+	if !strings.Contains(got, "> \tfmt.Println(\"Hello\")") || strings.Contains(got, "> \tfmt.Println(\"World\")") {
+		t.Fatalf("highlighted line was not marked with > and only:\n%s", got)
+	}
 
 	// Parent steps that end inside the presentation directory resolve.
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
@@ -231,5 +234,46 @@ func TestExpandDirectives_CodeSecuritySymlinkAndSize(t *testing.T) {
 	src := ".code escaped.go"
 	if _, err := ExpandDirectives(src, dir, nil); err == nil || !strings.Contains(err.Error(), "escapes directory") {
 		t.Fatalf("expected symlink escape error, got: %v", err)
+	}
+}
+
+func TestExpandDirectives_CodeHighlightEdges(t *testing.T) {
+	dir := t.TempDir()
+	content := "func f() {\n\treturn 1 // HL with a note\n// HL\n\treturn 2\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "edge.go"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ExpandDirectives(".code edge.go", dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "> \treturn 1") || strings.Contains(got, "with a note") ||
+		strings.Contains(got, "> \treturn 2") || strings.Contains(got, "// HL") {
+		t.Fatalf("highlight edges not handled:\n%s", got)
+	}
+	// A marker-only line must not gain a stray "> " marker.
+	for _, line := range strings.Split(got, "\n") {
+		if strings.TrimSpace(line) == ">" {
+			t.Fatalf("marker-only HL line produced a bare > line:\n%s", got)
+		}
+	}
+}
+
+func TestExpandDirectives_CodeIsNeverExecuted(t *testing.T) {
+	dir := t.TempDir()
+	// If this snippet were ever run, it would create a side-effect file.
+	content := "package main\n\nimport \"os\"\n\nfunc main() { _ = os.WriteFile(\"executed.txt\", nil, 0o600) }\n"
+	if err := os.WriteFile(filepath.Join(dir, "evil.go"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ExpandDirectives(".code evil.go", dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "os.WriteFile") {
+		t.Fatalf("snippet was not included as text:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "executed.txt")); !os.IsNotExist(err) {
+		t.Fatalf("code snippet appears to have been executed: %v", err)
 	}
 }

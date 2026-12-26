@@ -71,6 +71,28 @@ func TestPresentationSlidesExpandCodeRelativeToSource(t *testing.T) {
 	}
 }
 
+func TestPrintPresentationCodeHighlightFallback(t *testing.T) {
+	dir := t.TempDir()
+	snippet := "func f() {\n\treturn 1 // HL\n\treturn 2\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "snippet.go"), []byte(snippet), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item := presentation.Presentation{
+		Artifact: artifact.Artifact{Path: filepath.Join(dir, "talk.md")},
+		Source:   "# Deck\n\n## Code\n\n.code snippet.go\n",
+	}
+	printed, err := PrintPresentation(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The text fallback marks only the highlighted line with "> " and
+	// never leaks the source marker.
+	if !strings.Contains(printed, ">     return 1") || strings.Contains(printed, ">     return 2") ||
+		strings.Contains(printed, "// HL") {
+		t.Fatalf("highlight fallback missing or wrong:\n%s", printed)
+	}
+}
+
 func TestPrintPresentationTwoUp(t *testing.T) {
 	item := presentation.Presentation{Source: "# Deck\n\n## First\n\nContent\n\n: First reminder\n\n## Second\n\nClosing\n\n: Second reminder\n"}
 	printed, err := PrintPresentationTwoUp(item)
