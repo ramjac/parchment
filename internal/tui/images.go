@@ -468,7 +468,7 @@ func (m *imageModel) quit() tea.Cmd {
 func (m *imageModel) formLines() []string {
 	buttons, _ := renderButtons([]string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus, m.theme)
 	if m.onButtons {
-		buttons = "▸ " + buttons
+		buttons = focusMarker() + buttons
 	}
 	switch m.prompt {
 	case imageCrop:

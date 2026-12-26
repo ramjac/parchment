@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ramjac/parchment/internal/spreadsheet"
@@ -114,6 +115,9 @@ func TestSpreadsheetSheetTabsOverflowKeepsActiveVisible(t *testing.T) {
 }
 
 func TestSpreadsheetSheetTabsTruncateLongNames(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	m, service, _, path := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "first"}}})
 	addSheetsAndReload(t, m, service, path, "Other")
 	m.book.Sheets[0].Name = "AveryLongSheetName"

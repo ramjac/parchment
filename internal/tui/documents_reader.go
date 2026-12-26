@@ -1754,7 +1754,7 @@ func (s *documentsScreen) outlineLines() (lines []string, targets []int) {
 		section := s.outline[i]
 		marker := "  "
 		if i == current {
-			marker = "› "
+			marker = glyphText("› ")
 		}
 		indent := strings.Repeat("  ", min(max(section.Level-1, 0), 4))
 		add(marker+indent+sanitizeTerminalLine(section.Title), i)
@@ -1788,13 +1788,13 @@ func (s *documentsScreen) readerView(header string) string {
 		readerContent = s.promptView() + "\n" + readerContent
 	}
 	if !s.wideReader() {
-		shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
+		shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), ellipsis())
 		return chromeLayout(s.width, s.height, header, shortcuts, readerContent, s.readerStatus(), s.documentFrameSpec(), s.theme)
 	}
 	outlineWidth, previewWidth := s.readerPaneWidths()
 	lines, _ := s.outlineLines()
 	for i, line := range lines {
-		lines[i] = runewidth.Truncate(line, max(outlineWidth-2, 1), "…")
+		lines[i] = runewidth.Truncate(line, max(outlineWidth-2, 1), ellipsis())
 	}
 
 	left := lipgloss.NewStyle().
@@ -1813,7 +1813,7 @@ func (s *documentsScreen) readerView(header string) string {
 	if s.prompt == promptNone {
 		shortcuts = "click outline to jump  " + shortcuts
 	}
-	shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
+	shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), ellipsis())
 	return chromeLayout(s.width, s.height, header, shortcuts, content, s.readerStatus(), s.documentFrameSpec(), s.theme)
 }
 
@@ -1877,11 +1877,11 @@ func (s *documentsScreen) readerStatus() string {
 	if s.find.visible {
 		if s.readerSearchError != "" {
 			s.find.input.SetWidth(max(s.width-14, 1))
-			return ansi.Truncate(s.readerSearchError+"  "+s.find.input.View(), max(s.width, 1), "…")
+			return ansi.Truncate(s.readerSearchError+"  "+s.find.input.View(), max(s.width, 1), ellipsis())
 		}
 		if s.readerSearching {
 			s.find.input.SetWidth(max(s.width-14, 1))
-			return ansi.Truncate("Searching…  "+s.find.input.View(), max(s.width, 1), "…")
+			return ansi.Truncate("Searching…  "+s.find.input.View(), max(s.width, 1), ellipsis())
 		}
 		return s.find.view(len(s.readerMatches), s.readerMatch, s.width)
 	}

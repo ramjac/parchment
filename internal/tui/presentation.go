@@ -1355,7 +1355,7 @@ func (m *presentationModel) pageLines() []string {
 		}
 		text.WriteString(body)
 		if m.showNotes {
-			text.WriteString("\n\n── Speaker notes ──\n")
+			text.WriteString(glyphText("\n\n── Speaker notes ──\n"))
 			if slide.Notes == "" {
 				text.WriteString("(none)")
 			} else {
@@ -1365,8 +1365,8 @@ func (m *presentationModel) pageLines() []string {
 	}
 	accent := m.theme.Heading
 	lines := []string{
-		accent.Render(runewidth.Truncate(sanitizeTerminalLine(title), width, "…")),
-		strings.Repeat("─", min(width, max(1, runewidth.StringWidth(sanitizeTerminalLine(title))))),
+		accent.Render(runewidth.Truncate(sanitizeTerminalLine(title), width, ellipsis())),
+		strings.Repeat(glyphText("─"), min(width, max(1, runewidth.StringWidth(sanitizeTerminalLine(title))))),
 		"",
 	}
 	body := strings.ReplaceAll(sanitizeTerminalText(strings.Trim(text.String(), "\n")), "\t", "    ")
@@ -1706,7 +1706,7 @@ func (m *presentationModel) imageViewState() presentationImageViewState {
 
 func (m *presentationModel) plainHeader() string {
 	if m.path != "" {
-		return "parchment  ·  " + sanitizeTerminalLine(m.path)
+		return glyphText("parchment  ·  " + sanitizeTerminalLine(m.path))
 	}
 	return "Presentation"
 }
@@ -1727,7 +1727,7 @@ func (m *presentationModel) presentationFrameSpec() frameSpec {
 
 func (m *presentationModel) renderHeader(chrome lipgloss.Style) string {
 	header := withEditPreviewTabs(m.plainHeader(), m.width, m.editing)
-	return chrome.Render(runewidth.Truncate(header, max(m.width, 1), "…"))
+	return chrome.Render(runewidth.Truncate(header, max(m.width, 1), ellipsis()))
 }
 
 func (m *presentationModel) renderSlideContent() string {
@@ -1790,7 +1790,7 @@ func fitPresentationTransitionPart(part string, width int) string {
 
 func (m *presentationModel) renderStatus() string {
 	if view := m.activity.View(); view != "" {
-		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
+		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, ellipsis())
 	}
 	status := m.status
 	if m.errMessage != "" {
@@ -1798,5 +1798,5 @@ func (m *presentationModel) renderStatus() string {
 	} else if status == "" && m.loaded {
 		status = "Ready"
 	}
-	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, "…")
+	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, ellipsis())
 }

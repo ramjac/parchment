@@ -178,24 +178,31 @@ func (a activity) View() string {
 		var b strings.Builder
 		b.WriteString(a.spinner.View())
 		b.WriteString(" ")
-		b.WriteString(a.label)
+		b.WriteString(glyphText(a.label))
 		if a.hasProgress {
 			b.WriteString(" ")
-			b.WriteString(a.progress.ViewAs(a.progressValue))
+			if asciiProfile() {
+				b.WriteString(asciiProgressBar(a.progressValue))
+			} else {
+				b.WriteString(a.progress.ViewAs(a.progressValue))
+			}
 		}
 		if a.cancelHint != "" {
-			b.WriteString(" · ")
-			b.WriteString(a.cancelHint)
+			b.WriteString(glyphText(" · "))
+			b.WriteString(glyphText(a.cancelHint))
 		}
 		return b.String()
 	}
 	switch a.kind {
 	case activitySuccess:
+		if asciiProfile() {
+			return "OK " + glyphText(a.text)
+		}
 		return "✓ " + a.text
 	case activityError:
-		return "Error: " + a.text
+		return "Error: " + glyphText(a.text)
 	case activityInfo:
-		return a.text
+		return glyphText(a.text)
 	}
 	return ""
 }

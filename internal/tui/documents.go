@@ -680,7 +680,7 @@ func (s *documentsScreen) documentSaved(msg documentSavedMsg) tea.Cmd {
 	s.body.ResetHistory()
 	s.markSaved(msg.document)
 	s.errMessage, s.status = "", ""
-	savedText := "Saved “" + msg.document.Title + "”"
+	savedText := glyphText("Saved “" + msg.document.Title + "”")
 	if msg.cleanupErr != nil {
 		savedText += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
 	}
@@ -1153,7 +1153,7 @@ func (s *documentsScreen) view(header string) string {
 func (s *documentsScreen) documentView(header string) string {
 	if s.helpState.open {
 		title, defs := s.documentBindings()
-		status := ansi.Truncate(s.statusLine(), max(s.width, 1), "…")
+		status := ansi.Truncate(s.statusLine(), max(s.width, 1), ellipsis())
 		return chromeLayout(s.width, s.height, s.withTabs(header), s.documentStrip(), s.helpState.view(defs, title, s.width, s.height, s.theme), status, s.documentFrameSpec(), s.theme)
 	}
 	if s.showChanges {
@@ -1177,7 +1177,7 @@ func (s *documentsScreen) viewChanges(header string) string {
 			b.WriteString(s.changeReview.View())
 			b.WriteString("\n\n")
 			_ = change
-			b.WriteString("a accept  ·  r reject  ·  ↑/↓ scroll  ·  PgUp/PgDn  ·  Esc/q return")
+			b.WriteString(glyphText("a accept  ·  r reject  ·  ↑/↓ scroll  ·  PgUp/PgDn  ·  Esc/q return"))
 		}
 	} else {
 		if len(s.changes) == 0 {
@@ -1198,7 +1198,7 @@ func (s *documentsScreen) viewChanges(header string) string {
 		if s.reading {
 			back = "the reader"
 		}
-		b.WriteString("\n↑/↓ select  Enter review  A accept all  R reject all  ·  Esc/q returns to " + back)
+		b.WriteString(glyphText("\n↑/↓ select  Enter review  A accept all  R reject all  ·  Esc/q returns to " + back))
 	}
 	return b.String() + "\n" + s.statusLine()
 }
@@ -1240,7 +1240,7 @@ func (s *documentsScreen) statusLine() string {
 	if message == "" {
 		message = "Ready"
 	}
-	return sanitizeTerminalLine(message) + "  ·  " + undo + "  ·  " + redo
+	return glyphText(sanitizeTerminalLine(message) + "  ·  " + undo + "  ·  " + redo)
 }
 
 func (s *documentsScreen) dirty() bool {

@@ -141,7 +141,7 @@ func (s *documentsScreen) toolbarView() string {
 		} else if p.x > 0 && lineBuilders[p.row].Len() > 0 {
 			lineBuilders[p.row].WriteByte(' ')
 		}
-		lineBuilders[p.row].WriteString(style.Render(" " + b.label + " "))
+		lineBuilders[p.row].WriteString(style.Render(" " + glyphText(b.label) + " "))
 	}
 	var result strings.Builder
 	for i := range lineBuilders {
@@ -1386,7 +1386,7 @@ func (s *documentsScreen) currentLineEmpty() bool {
 }
 
 func (s *documentsScreen) editorView(header string) string {
-	header = ansi.Truncate(header, max(s.width, 1), "…")
+	header = ansi.Truncate(header, max(s.width, 1), ellipsis())
 	var content strings.Builder
 	if s.choice != nil {
 		content.WriteString(s.choice.view(s.theme, max(s.width-4, 1)) + "\n")
@@ -1405,7 +1405,7 @@ func (s *documentsScreen) editorView(header string) string {
 			lines = lines[:s.body.Height]
 		}
 		for i, line := range lines {
-			lines[i] = runewidth.Truncate(line, max(outlineWidth-2, 1), "…")
+			lines[i] = runewidth.Truncate(line, max(outlineWidth-2, 1), ellipsis())
 		}
 		outlineHeight := s.body.Height
 		if s.prompt != promptNone {
@@ -1422,7 +1422,7 @@ func (s *documentsScreen) editorView(header string) string {
 	} else {
 		renderedPane = content.String()
 	}
-	status := ansi.Truncate(s.statusLine(), max(s.width, 1), "…")
+	status := ansi.Truncate(s.statusLine(), max(s.width, 1), ellipsis())
 	if s.find.active {
 		status = s.find.view(s.body.MatchCount(), s.body.ActiveMatch(), s.width)
 	}
@@ -1555,7 +1555,7 @@ func (s *documentsScreen) editorOutlineLines() (lines []string, targets []int) {
 		section := outline[i]
 		marker := "  "
 		if i == current {
-			marker = "› "
+			marker = glyphText("› ")
 		}
 		indent := strings.Repeat("  ", min(max(section.Level-1, 0), 4))
 		add(marker+indent+sanitizeTerminalLine(section.Title), i)

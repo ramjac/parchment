@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/filerepo"
@@ -346,6 +347,9 @@ func storedCell(t *testing.T, service *spreadsheet.Service, path string, row, co
 }
 
 func TestSpreadsheetViewShowsValuesAndFormulas(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{
 		{{Value: "Rent"}, {Value: "1200"}},
 		{{Value: "Food"}, {Value: "300"}},
@@ -1177,6 +1181,9 @@ func TestSpreadsheetViewUnloadedAndError(t *testing.T) {
 }
 
 func TestSpreadsheetViewMultipleSheetsTitle(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	m, service, _, id := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "sheet1"}}})
 	if _, err := service.AddSheet(context.Background(), id, "CustomSheet"); err != nil {
 		t.Fatal(err)
@@ -1382,6 +1389,9 @@ func TestSpreadsheetView_TerminalTooSmall(t *testing.T) {
 }
 
 func TestSpreadsheetView_HeaderAndStatus(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	m, service, _, id := newSheetModel(t, [][]spreadsheet.Cell{
 		{{Value: "A1"}, {Value: "B1"}},
 		{{Value: "A2"}, {Value: "B2"}},
@@ -1465,6 +1475,9 @@ func TestSpreadsheetView_EditingAndHelp(t *testing.T) {
 }
 
 func TestSpreadsheetView_CustomSheetNameAndEmptyPath(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	m, service, _, id := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "Value1"}}})
 
 	// Case 1: Single sheet with custom name (not "Sheet1")
