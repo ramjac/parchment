@@ -34,6 +34,27 @@ func addPresentationCommands(root *cobra.Command, streams output) {
 			if err != nil {
 				return err
 			}
+			templateFont := ""
+			if templateChanged(cmd) {
+				if cmd.Flags().Changed("body-file") {
+					return fmt.Errorf("--template cannot be combined with --body-file")
+				}
+				templatePath, err := resolveTemplate(cmd, args[0])
+				if err != nil {
+					return err
+				}
+				if templateDeck, err := service.Get(cmd.Context(), templatePath); err == nil {
+					source, templateFont = templateDeck.Source, templateDeck.Font
+				} else if isPlainTemplate(err) {
+					raw, err := readTemplateRaw(cmd, templatePath)
+					if err != nil {
+						return err
+					}
+					source = raw
+				} else {
+					return err
+				}
+			}
 			path, err := filepath.Abs(args[0])
 			if err != nil {
 				return err
@@ -49,12 +70,18 @@ func addPresentationCommands(root *cobra.Command, streams output) {
 				if err != nil {
 					return err
 				}
+			} else if templateFont != "" {
+				item, err = service.SetFont(cmd.Context(), item.Path, templateFont)
+				if err != nil {
+					return err
+				}
 			}
 			return finishCreate(cmd, streams, item.Path, artifact.PresentationKind)
 		},
 	}
 	create.Flags().String("body-file", "", "read Markdown presentation source from a file (- for standard input)")
 	create.Flags().String("font", "", "font family: courier, helvetica, or times")
+	addTemplateFlag(create)
 	addEditFlag(create)
 	group.AddCommand(create)
 
