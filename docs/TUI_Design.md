@@ -74,6 +74,15 @@ Color, borders, help, and focus indicators are part of the design; removing
 one is a deliberate, visually reviewed change. Terminal rendering is
 independent of artifact printer-font settings.
 
+The standalone `parchment settings` screen previews built-in themes
+(default, light, dark, sepia, high-contrast) with live heading, link,
+selection, error, Find-match, and chrome samples rendered through the
+same semantic roles, alongside undo limit, log level/format, and reduced
+motion. Changing a value re-renders the preview with the draft theme;
+Ctrl+S writes the versioned TOML atomically and `q` asks before
+discarding unsaved changes. Environment overrides are listed on the
+screen because they win over the file until unset.
+
 ## Visual hierarchy
 
 A new visual distinction, such as a focus border, an unfocused border, or the

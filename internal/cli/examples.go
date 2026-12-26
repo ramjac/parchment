@@ -94,4 +94,5 @@ var commandExamples = map[string]string{
 	"parchment logs":                       "  parchment logs --level warn --operation save",
 	"parchment mcp":                        "  parchment mcp --root ~/Documents",
 	"parchment tui":                        "  parchment tui ~/Documents/report.md --kind document",
+	"parchment settings":                   "  parchment settings",
 }
