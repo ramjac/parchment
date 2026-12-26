@@ -15,9 +15,12 @@ func TestSpreadsheetSpanSelectionNavigationAndUndo(t *testing.T) {
 	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "A long cell value"}}})
 	driveSheet(t, m, tea.WindowSizeMsg{Width: 30, Height: 10})
 	driveSheet(t, m, sheetKey("v"))
-	if !strings.Contains(m.View().Content, "m span") {
-		t.Fatal("selection help does not show the span shortcut")
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyF1})
+	driveSheet(t, m, sheetKey("down"))
+	if !strings.Contains(m.View().Content, "span range") {
+		t.Fatal("selection help overlay does not show the span shortcut")
 	}
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	driveSheet(t, m, sheetKey("right"))
 	driveSheet(t, m, sheetKey("down"))
 	driveSheet(t, m, sheetKey("down"))
@@ -28,9 +31,14 @@ func TestSpreadsheetSpanSelectionNavigationAndUndo(t *testing.T) {
 	if !strings.Contains(m.View().Content, "A long cell value") {
 		t.Fatalf("span value did not use both columns: %q", m.View().Content)
 	}
-	if !strings.Contains(m.View().Content, "M split") {
-		t.Fatal("span help does not show the split shortcut")
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyF1})
+	for range 18 {
+		driveSheet(t, m, sheetKey("down"))
 	}
+	if !strings.Contains(m.View().Content, "split span") {
+		t.Fatal("span help overlay does not show the split shortcut")
+	}
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	driveSheet(t, m, sheetKey("right"))
 	if m.column != 2 {
 		t.Fatalf("right did not skip span: column %d", m.column)

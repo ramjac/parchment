@@ -212,7 +212,7 @@ func (s *documentsScreen) pagesView(header string) string {
 	if s.pagesStale {
 		position += " (draft changed)"
 	}
-	title := runewidth.Truncate("Pages  ·  "+position+"  ·  Ctrl+P PDF  ·  ↑/↓ scroll  ·  ←/→ pages  ·  p continuous  ·  Esc home", max(s.width, 1), "…")
+	title := ansi.Truncate("Pages  ·  "+position+"  ·  "+s.documentStrip(), max(s.width, 1), "…")
 	if s.prompt != promptNone {
 		help := "  ·  Enter export PDF  ·  Esc cancel"
 		if s.prompt == promptPDFOverwrite {

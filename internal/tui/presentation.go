@@ -174,6 +174,7 @@ type presentationModel struct {
 	embeddedEditor *spreadsheetModel
 	embeddedRef    string
 	embeddedNotes  bool
+	helpState      helpOverlay
 }
 
 func newPresentationModel(service *presentation.Service, path string, theme Theme, undoLimits ...int) *presentationModel {
@@ -414,6 +415,9 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		return m, nil
 	case tea.KeyPressMsg:
 		m.browseClicks.reset()
+		if m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
+			return m, nil
+		}
 		var cmd tea.Cmd
 		if m.pdfPrompt != promptNone {
 			cmd = m.updatePDFPrompt(msg)
@@ -521,36 +525,37 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	if key == "ctrl+f" {
-		m.editor.Blur()
-		m.editor.SetSearch(m.find.query())
-		return m.find.open(m.width)
-	}
-	switch key {
-	case "ctrl+p":
-		return m.openPDFPrompt()
-	case "ctrl+s":
-		return m.save()
-	case "f5":
-		return m.toggleTab()
-	case "ctrl+shift+e":
-		return m.openEmbeddedSpreadsheet()
-	case "ctrl+z", "ctrl+r", "ctrl+y", "ctrl+shift+z":
-		if key == "ctrl+z" && m.editor.CanUndo() {
-			m.editor.Undo()
-			return nil
-		}
-		if (key == "ctrl+r" || key == "ctrl+y" || key == "ctrl+shift+z") && m.editor.CanRedo() {
-			m.editor.Redo()
-			return nil
-		}
-		if key == "ctrl+z" {
+	if id, ok := matchHelpID(msg, presentationEditBindings()); ok {
+		switch id {
+		case "find":
+			m.editor.Blur()
+			m.editor.SetSearch(m.find.query())
+			return m.find.open(m.width)
+		case "pdf":
+			return m.openPDFPrompt()
+		case "save":
+			return m.save()
+		case "preview":
+			return m.toggleTab()
+		case "sheet":
+			return m.openEmbeddedSpreadsheet()
+		case "undo":
+			if m.editor.CanUndo() {
+				m.editor.Undo()
+				return nil
+			}
 			return m.history("Undid", m.service.Undo)
+		case "redo":
+			if m.editor.CanRedo() {
+				m.editor.Redo()
+				return nil
+			}
+			return m.history("Redid", m.service.Redo)
+		case "previewEsc":
+			m.switchToPreview()
+			m.status, m.errMessage = "", ""
+			return nil
 		}
-		return m.history("Redid", m.service.Redo)
-	case "esc":
-		m.switchToPreview()
-		m.status, m.errMessage = "", ""
 		return nil
 	}
 	m.discardWarning = false
@@ -600,44 +605,48 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.discardWarning = false
 	}
 	if m.find.visible && !m.pending {
-		switch key {
-		case "n":
-			return m.moveSearchMatch(1)
-		case "N":
+		if id, ok := matchHelpID(msg, filterHelp(presentationBrowseBindings(), "nextMatch", "prevMatch")); ok {
+			if id == "nextMatch" {
+				return m.moveSearchMatch(1)
+			}
 			return m.moveSearchMatch(-1)
-		case "esc":
+		}
+		if key == "esc" {
 			m.find.close()
 			m.searchSlides("")
 			return nil
 		}
 	}
-	switch key {
-	case "ctrl+c":
-		m.cancelPending()
-		return m.requestClose("Ctrl+C")
-	case "q":
-		m.cancelPending()
-		return m.requestClose("q")
-	case "esc":
-		if m.pending {
-			pdfPending := m.pdfPending
+	if id, ok := matchHelpID(msg, filterHelp(presentationBrowseBindings(), "quit")); ok {
+		_ = id
+		switch key {
+		case "ctrl+c":
 			m.cancelPending()
-			m.status, m.errMessage = "", ""
-			if pdfPending {
-				_ = m.activity.info("PDF export cancelled")
-			} else {
-				_ = m.activity.info("Cancelled")
+			return m.requestClose("Ctrl+C")
+		case "q":
+			m.cancelPending()
+			return m.requestClose("q")
+		case "esc":
+			if m.pending {
+				pdfPending := m.pdfPending
+				m.cancelPending()
+				m.status, m.errMessage = "", ""
+				if pdfPending {
+					_ = m.activity.info("PDF export cancelled")
+				} else {
+					_ = m.activity.info("Cancelled")
+				}
+				return nil
 			}
-			return nil
+			m.cancelPending()
+			return m.requestClose("Esc")
 		}
-		m.cancelPending()
-		return m.requestClose("Esc")
 	}
 	if m.pending {
 		m.status = "Working… (esc cancels)"
 		return nil
 	}
-	if key == "r" {
+	if _, ok := matchHelpID(msg, filterHelp(presentationBrowseBindings(), "reload")); ok {
 		if m.dirty() {
 			m.status = "Unsaved changes: Ctrl+S saves before reloading"
 			return nil
@@ -647,61 +656,67 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	if !m.loaded {
 		return nil
 	}
-	if m.dirty() && (key == "f" || key == "u" || key == "ctrl+z" || key == "ctrl+r" || key == "ctrl+y" || key == "ctrl+shift+z") {
-		m.status = "Unsaved changes: save or discard before changing the saved file"
-		return nil
+	if m.dirty() {
+		if _, ok := matchHelpID(msg, filterHelp(presentationBrowseBindings(), "font", "undo", "redo")); ok {
+			m.status = "Unsaved changes: save or discard before changing the saved file"
+			return nil
+		}
 	}
-	if key == "/" || key == "ctrl+f" {
+	if _, ok := matchHelpID(msg, filterHelp(presentationBrowseBindings(), "find")); ok {
 		transitionCmd := m.searchSlides(m.find.query())
 		return tea.Batch(transitionCmd, m.find.open(m.width))
 	}
-	switch key {
-	case "ctrl+p":
-		return m.openPDFPrompt()
-	case "f5":
-		return m.toggleTab()
-	case "right", "l", "n", "space", "pgdown":
-		return m.navigateToPage(m.page + 1)
-	case "left", "h", "p", "pgup":
-		return m.navigateToPage(m.page - 1)
-	case "home", "g":
-		return m.navigateToPage(0)
-	case "end", "G":
-		return m.navigateToPage(m.pageCount() - 1)
-	case "down", "j":
-		m.scroll++
-		m.clampScroll()
-	case "up", "k":
-		m.scroll--
-		m.clampScroll()
-	case "s":
-		m.showNotes = !m.showNotes
-		m.clampScroll()
-	case "f":
-		fonts := []string{"courier", "helvetica", "times"}
-		current := m.item.Font
-		if current == "" {
-			current = "courier"
-		}
-		next := fonts[0]
-		for i, f := range fonts {
-			if f == current {
-				next = fonts[(i+1)%len(fonts)]
+	if id, ok := matchHelpID(msg, presentationBrowseBindings()); ok {
+		switch id {
+		case "pdf":
+			return m.openPDFPrompt()
+		case "edit":
+			if key == "f5" {
+				return m.toggleTab()
 			}
+			return m.enterEdit()
+		case "next":
+			return m.navigateToPage(m.page + 1)
+		case "prev":
+			return m.navigateToPage(m.page - 1)
+		case "first":
+			return m.navigateToPage(0)
+		case "last":
+			return m.navigateToPage(m.pageCount() - 1)
+		case "scrollDown":
+			m.scroll++
+			m.clampScroll()
+		case "scrollUp":
+			m.scroll--
+			m.clampScroll()
+		case "notes":
+			m.showNotes = !m.showNotes
+			m.clampScroll()
+		case "font":
+			fonts := []string{"courier", "helvetica", "times"}
+			current := m.item.Font
+			if current == "" {
+				current = "courier"
+			}
+			next := fonts[0]
+			for i, f := range fonts {
+				if f == current {
+					next = fonts[(i+1)%len(fonts)]
+				}
+			}
+			ctx, seq := m.startOperation()
+			m.status, m.errMessage = "Saving…", ""
+			service, path := m.service, m.path
+			return func() tea.Msg {
+				item, err := service.SetFont(ctx, path, next)
+				return presentationSavedMsg{seq: seq, item: item, err: err}
+			}
+		case "undo":
+			return m.history("Undid", m.service.Undo)
+		case "redo":
+			return m.history("Redid", m.service.Redo)
 		}
-		ctx, seq := m.startOperation()
-		m.status, m.errMessage = "Saving…", ""
-		service, path := m.service, m.path
-		return func() tea.Msg {
-			item, err := service.SetFont(ctx, path, next)
-			return presentationSavedMsg{seq: seq, item: item, err: err}
-		}
-	case "enter", "e":
-		return m.enterEdit()
-	case "u", "ctrl+z":
-		return m.history("Undid", m.service.Undo)
-	case "ctrl+r", "ctrl+y", "ctrl+shift+z":
-		return m.history("Redid", m.service.Redo)
+		return nil
 	}
 	return nil
 }
@@ -1617,7 +1632,6 @@ func (m *presentationModel) presentationView() string {
 	if m.width < 20 || m.height < presentationChromeLines+2 {
 		return clearImages + "Terminal too small. Press q to quit."
 	}
-	muted := m.theme.Muted
 	var content string
 	if m.editing {
 		content = m.editor.View()
@@ -1633,7 +1647,11 @@ func (m *presentationModel) presentationView() string {
 	} else if m.find.visible && !m.editing {
 		status = m.find.view(len(m.searchMatches), m.searchMatch, m.width)
 	}
-	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.renderHelp(muted), content, status, m.theme.BorderColor)
+	if m.helpState.open {
+		title, defs := m.presentationBindings()
+		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.theme.BorderColor)
+	}
+	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, m.theme.BorderColor)
 }
 
 func (m *presentationModel) pageHasImageDirective() bool {
@@ -1761,14 +1779,4 @@ func (m *presentationModel) renderStatus() string {
 		}
 	}
 	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, "…")
-}
-
-func (m *presentationModel) renderHelp(muted lipgloss.Style) string {
-	help := "ctrl+p PDF • ←/→ slide • ↑/↓ scroll • F5 Edit • e edit • s notes • f font • u undo • ctrl+r redo • r reload • esc/q quit"
-	if m.editing {
-		help = "ctrl+f find • ctrl+p PDF • ctrl+s save • F5 Preview • esc Preview • ctrl+c quit • ctrl+shift+e sheet"
-	} else if !m.loaded {
-		help = "r retry • esc/q quit"
-	}
-	return muted.Render(runewidth.Truncate(help, m.width, "…"))
 }

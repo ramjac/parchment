@@ -1395,89 +1395,93 @@ func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 		return s.updateReaderFindKey(msg)
 	}
 	if s.find.visible {
-		switch key {
-		case "n":
-			s.moveReaderMatch(1)
+		if id, ok := matchHelpID(msg, filterHelp(documentReaderBindings(), "nextMatch", "prevMatch")); ok {
+			if id == "nextMatch" {
+				s.moveReaderMatch(1)
+			} else {
+				s.moveReaderMatch(-1)
+			}
 			return nil
-		case "N":
-			s.moveReaderMatch(-1)
-			return nil
-		case "esc":
+		}
+		if key == "esc" {
 			s.find.close()
 			return s.searchReader("")
 		}
 	}
-	if key == "/" || key == "ctrl+f" {
+	if _, ok := matchHelpID(msg, filterHelp(documentReaderBindings(), "find")); ok {
 		search := s.searchReader(s.find.query())
 		return tea.Batch(search, s.find.open(s.width))
 	}
-	switch key {
-	case "esc":
-		if s.homeIsPreview() {
-			return s.requestClose("Esc")
-		}
-		return s.enterEdit()
-	case "q", "ctrl+c":
-		return s.requestClose("q")
-	case "f5":
-		return s.enterEdit()
-	case "p":
-		return s.togglePages()
-	case "e":
-		if s.editUnavailable != "" {
-			s.status = "Edit unavailable: " + s.editUnavailable
-			return nil
-		}
-		offset := s.readerOffset()
-		var cmd tea.Cmd
-		if !s.editLoaded {
-			var ok bool
-			cmd, ok = s.startEdit(s.snapshot)
-			if !ok {
+	if id, ok := matchHelpID(msg, documentReaderBindings()); ok {
+		switch id {
+		case "quit":
+			if key == "esc" {
+				if s.homeIsPreview() {
+					return s.requestClose("Esc")
+				}
+				return s.enterEdit()
+			}
+			return s.requestClose("q")
+		case "edit":
+			if key == "f5" {
+				return s.enterEdit()
+			}
+			if s.editUnavailable != "" {
+				s.status = "Edit unavailable: " + s.editUnavailable
 				return nil
 			}
-		}
-		body := s.previewDocument().Body
-		line, col, row := 0, 0, 0
-		if offset > 0 {
-			preferredLine := sourceLineForSection(body, s.outline, s.sectionAtReaderRow(offset))
-			if mappedLine, mappedCol, mappedRow, found := sourcePositionAtViewport(
-				s.readerLines, offset, s.reader.Height(), body, preferredLine,
-			); found {
-				line, col, row = mappedLine, mappedCol, mappedRow
-			} else {
-				line = preferredLine
+			offset := s.readerOffset()
+			var cmd tea.Cmd
+			if !s.editLoaded {
+				var ok bool
+				cmd, ok = s.startEdit(s.snapshot)
+				if !ok {
+					return nil
+				}
 			}
+			body := s.previewDocument().Body
+			line, col, row := 0, 0, 0
+			if offset > 0 {
+				preferredLine := sourceLineForSection(body, s.outline, s.sectionAtReaderRow(offset))
+				if mappedLine, mappedCol, mappedRow, found := sourcePositionAtViewport(
+					s.readerLines, offset, s.reader.Height(), body, preferredLine,
+				); found {
+					line, col, row = mappedLine, mappedCol, mappedRow
+				} else {
+					line = preferredLine
+				}
+			}
+			s.body.SetCursorAtRow(editor.Point{Line: line, Col: col}, row)
+			s.reading = false
+			return cmd
+		case "pages":
+			return s.togglePages()
+		case "pdf":
+			return s.openPDFPrompt()
+		case "changes":
+			return s.loadChanges()
+		case "undo":
+			return s.history(true)
+		case "redo":
+			return s.history(false)
+		case "toggleOutline":
+			s.outlineVisible = !s.outlineVisible
+		case "prevSection":
+			s.stepSection(-1)
+		case "nextSection":
+			s.stepSection(1)
+		case "scrollDown", "scrollUp":
+			s.scrollReader(msg)
+		case "first":
+			s.setReaderOffset(0)
+			s.readerSection = -1
+			s.readerOutlineManual = false
+		case "last":
+			s.setReaderOffset(len(s.readerLines) - s.reader.Height())
+			s.readerSection = -1
+			s.readerOutlineManual = false
 		}
-		s.body.SetCursorAtRow(editor.Point{Line: line, Col: col}, row)
-		s.reading = false
-		return cmd
-	case "ctrl+p":
-		return s.openPDFPrompt()
-	case "v", "f4":
-		return s.loadChanges()
-	case "u", "ctrl+z":
-		return s.history(true)
-	case "ctrl+r":
-		return s.history(false)
-	case "ctrl+o":
-		s.outlineVisible = !s.outlineVisible
-	case "{":
-		s.stepSection(-1)
-	case "}":
-		s.stepSection(1)
-	case "down", "j", "pgdown", "space":
-		s.scrollReader(msg)
-	case "up", "k", "pgup":
-		s.scrollReader(msg)
-	case "home", "g":
-		s.setReaderOffset(0)
-		s.readerSection = -1
-		s.readerOutlineManual = false
-	case "end", "G":
-		s.setReaderOffset(len(s.readerLines) - s.reader.Height())
-		s.readerSection = -1
-		s.readerOutlineManual = false
+		return nil
 	}
 	return nil
 }
@@ -1772,19 +1776,16 @@ func (s *documentsScreen) clickOutline(x, y int) {
 }
 
 func (s *documentsScreen) readerView(header string) string {
-	shortcuts := "F5 Edit  p Pages  Ctrl+P PDF  ↑/↓ scroll  { } section  v changes  u undo  Ctrl+R redo  Esc home  q quit"
-	if s.prompt != promptNone {
-		shortcuts = "Enter export PDF  ·  Esc cancel"
-		if s.prompt == promptPDFOverwrite {
-			shortcuts = "y overwrite  ·  n/Esc cancel"
-		}
+	shortcuts := s.documentStrip()
+	if s.prompt == promptPDFOverwrite {
+		shortcuts = "y overwrite  ·  n/Esc cancel"
 	}
 	readerContent := s.readerContentView()
 	if s.prompt != promptNone {
 		readerContent = s.promptInput.View() + "\n" + readerContent
 	}
 	if !s.wideReader() {
-		shortcuts = runewidth.Truncate(shortcuts, max(s.width, 1), "…")
+		shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
 		return chromeLayout(s.width, s.height, header, shortcuts, readerContent, s.readerStatus(), s.theme.BorderColor)
 	}
 	outlineWidth, previewWidth := s.readerPaneWidths()
@@ -1809,7 +1810,7 @@ func (s *documentsScreen) readerView(header string) string {
 	if s.prompt == promptNone {
 		shortcuts = "click outline to jump  " + shortcuts
 	}
-	shortcuts = runewidth.Truncate(shortcuts, max(s.width, 1), "…")
+	shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
 	return chromeLayout(s.width, s.height, header, shortcuts, content, s.readerStatus(), s.theme.BorderColor)
 }
 

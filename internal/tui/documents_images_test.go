@@ -563,7 +563,7 @@ func TestDocumentImagesProtocolsAndTransitions(t *testing.T) {
 			}
 			frame := s.imageState.frame
 			for _, message := range []tea.Msg{
-				tea.KeyPressMsg{Code: []rune(string("?"))[0], Text: string("?")},
+				tea.KeyPressMsg{Code: []rune(string("x"))[0], Text: string("x")},
 				mouseEvent{Action: mouseMotion, Button: mouseNone},
 				documentAutosaveTickMsg{session: s.autosaveSession + 1},
 			} {

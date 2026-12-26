@@ -760,7 +760,7 @@ func TestPresentationImagesRendererUpdates(t *testing.T) {
 			}()
 			output := readTerminalOutputUntil(t, out, prefix)
 			program.Send(mouseEvent{Action: mouseMotion, Button: mouseNone})
-			program.Send(sheetKey("?"))
+			program.Send(sheetKey("x"))
 			program.Send(sheetKey("right"))
 			output = readTerminalOutputUntil(t, out, nextStatus)
 			if strings.Contains(output, "\x1b[2J") || strings.Contains(output, prefix) ||
@@ -792,7 +792,7 @@ func TestPresentationImageRepaintState(t *testing.T) {
 			m.goToPage(1)
 			view, frame := m.View().Content, m.imageFrame
 			for _, message := range []tea.Msg{
-				sheetKey("?"),
+				sheetKey("x"),
 				mouseEvent{Action: mouseMotion, Button: mouseNone},
 				presentationAutosaveTickMsg{session: m.autosaveSession + 1},
 				presentationLoadedMsg{seq: m.seq + 1},
@@ -1218,7 +1218,7 @@ func TestPresentationView(t *testing.T) {
 		m.width, m.height = 80, 20
 
 		view := m.View().Content
-		if !strings.Contains(view, "Presentation") || !strings.Contains(view, "deck.md") || !strings.Contains(view, "r retry • esc/q quit") {
+		if !strings.Contains(view, "Presentation") || !strings.Contains(view, "deck.md") || !strings.Contains(view, "r reload") {
 			t.Fatalf("unloaded view missing expected strings:\n%s", view)
 		}
 
@@ -1330,7 +1330,7 @@ func TestPresentationView(t *testing.T) {
 		if !strings.Contains(view, "— editing source") {
 			t.Fatalf("edit mode header missing '— editing source':\n%s", view)
 		}
-		if !strings.Contains(view, "ctrl+s save • F5 Preview • esc Preview • ctrl+c quit") {
+		if !strings.Contains(view, "Ctrl+S save") {
 			t.Fatalf("edit mode help text missing:\n%s", view)
 		}
 	})
@@ -1357,7 +1357,7 @@ func TestPresentationViewUnloadedAndErrorStates(t *testing.T) {
 	m.width, m.height = 80, 20
 
 	view := m.View().Content
-	if !strings.Contains(view, "Presentation") || !strings.Contains(view, "deck.md") || !strings.Contains(view, "r retry • esc/q quit") {
+	if !strings.Contains(view, "Presentation") || !strings.Contains(view, "deck.md") || !strings.Contains(view, "r reload") {
 		t.Fatalf("unloaded view missing expected strings:\n%s", view)
 	}
 
@@ -1386,7 +1386,7 @@ func TestPresentationViewEditMode(t *testing.T) {
 	if !strings.Contains(view, "— editing source") {
 		t.Fatalf("edit mode header missing '— editing source':\n%s", view)
 	}
-	if !strings.Contains(view, "ctrl+s save • F5 Preview • esc Preview • ctrl+c quit") {
+	if !strings.Contains(view, "Ctrl+S save") || !strings.Contains(view, "F5 Preview") || !strings.Contains(view, "F1 help") {
 		t.Fatalf("edit mode help text missing:\n%s", view)
 	}
 }
