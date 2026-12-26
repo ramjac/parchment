@@ -24,8 +24,9 @@ func TestEditorClickAndScrolledText(t *testing.T) {
 	ed.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	ed.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 
-	// Click on visible line 0, col 2 -> line 2 ("third"), col 2
-	ed.Update(tea.MouseClickMsg(tea.Mouse{X: 2, Y: 0, Button: tea.MouseLeft}))
+	// Click on visible line 0, col 2 -> line 2 ("third"), col 2.
+	// X includes the two-column focused gutter.
+	ed.Update(tea.MouseClickMsg(tea.Mouse{X: 4, Y: 0, Button: tea.MouseLeft}))
 	ed.InsertRune('!')
 	if !strings.Contains(ed.Value(), "th!ird") {
 		t.Fatalf("click inserted on wrong line: %q", ed.Value())
@@ -37,7 +38,7 @@ func TestPresentationClickPositionsSourceCursor(t *testing.T) {
 	m.beginEdit()
 	m.editor.SetValue("alpha\nbravo")
 	m.editor.Focus()
-	m.Update(mouseEvent{X: 4, Y: 3, Action: mousePress, Button: mouseLeft})
+	m.Update(mouseEvent{X: 6, Y: 3, Action: mousePress, Button: mouseLeft})
 	m.editor.InsertRune('!')
 	if m.editor.Value() != "alpha\nbr!avo" {
 		t.Fatalf("presentation click positioned cursor at %q", m.editor.Value())
