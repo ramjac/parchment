@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Works through Backlog.md tasks one at a time: implement, check, fix, mark Done.
-# Each completed task gets its own branch stacked on the previous task's branch
+# A task whose checks pass but whose acceptance criteria stay open (e.g. a
+# human visual review) is a partial completion: it is committed, pushed, and
+# opened as a draft PR with the task left In Progress, then the runner moves
+# on to the next task instead of stopping.
+# Each task gets its own branch stacked on the previous task's branch
 # (the first on the branch checked out when the script starts, normally main),
 # pushed, and opened as a PR. Merge the PRs in creation order.
 # Usage: ./backlog-runner.sh                  # next ready task each time, in Backlog's order,
@@ -57,7 +61,7 @@ next_ready() {
     '.tasks[] | select(((.labels // []) | index($l)) == null) | .id' | head -n1
 }
 
-queue=("$@"); last=""; done_count=0
+queue=("$@"); last=""; done_count=0; partial_count=0
 while :; do
   if (( $# )); then
     (( ${#queue[@]} )) || break
@@ -89,7 +93,7 @@ while :; do
 Follow AGENTS.md and run the project's checks before you finish. Check off each acceptance criterion as you meet it.
 Do not commit, push, create branches, or open pull requests; the runner does all of that.
 Do not change the task's status; the runner does that.
-If any acceptance criterion needs something unavailable in this environment (another OS or machine, a human's judgement, visual review, an external service), stop before changing anything: write a one-line reason to the file $BLOCKED_FILE in the repo root, leave the working tree otherwise clean, and end. Never check off a criterion you did not verify."
+If an acceptance criterion needs something unavailable in this environment (another OS or machine, a human's judgement, visual review, an external service), do the rest of the task anyway: check off only the criteria you verified, leave the rest unchecked, and record in the task notes what a human still needs to check. The runner will open a draft PR and leave the task In Progress for those. Only if none of the task can be done without it, stop before changing anything: write a one-line reason to the file $BLOCKED_FILE in the repo root, leave the working tree otherwise clean, and end. Never check off a criterion you did not verify."
   prompt="$rules
 
 $details"
@@ -147,10 +151,13 @@ $(tail -n 150 "$LOGS/$id.check.log")"
     echo "Stopped at $id: checks still failing. Branch $task_branch left checked out with uncommitted changes. Logs: $LOGS"; exit 1
   fi
 
-  # Backlog refuses Done while acceptance criteria are open; treat that as a stop.
+  # Backlog refuses Done while acceptance criteria are open. That is a partial
+  # completion, not a failure: publish as a draft PR, leave the task In
+  # Progress, and move on to the next task.
+  partial=false
   if ! backlog task edit "$id" -s "$DONE" >>"$LOGS/$id.check.log" 2>&1; then
-    backlog task edit "$id" --append-notes "Runner: checks pass, but Backlog refused Done. Review the open acceptance criteria." >/dev/null || true
-    echo "Stopped at $id: checks pass, but Backlog refused Done (open criteria?). Branch $task_branch left checked out with uncommitted changes. Logs: $LOGS"; exit 1
+    backlog task edit "$id" --append-notes "Runner: checks pass, but Backlog refused Done; opening a draft PR and leaving the task $ACTIVE. Review the open acceptance criteria." >/dev/null || true
+    partial=true
   fi
 
   git add -A
@@ -159,15 +166,25 @@ $(tail -n 150 "$LOGS/$id.check.log")"
     || { echo "Stopped at $id: no commits on $task_branch beyond $parent; nothing to open a PR for."; exit 1; }
   push_parent_if_needed "$parent"
   git push -q -u "$REMOTE" "$task_branch" || { echo "Push of $task_branch failed; stopping before PR creation."; exit 1; }
-  pr_url="$(gh pr create --base "$parent" --head "$task_branch" --title "$id: $title" \
-    --body "Implements $id.
+  pr_body="Implements $id.
 
 Checks: \`$CHECK\` passed.
 
-Stacked on \`$parent\` — merge that PR first, then this one.")" \
-    || { echo "gh pr create failed for $task_branch (branch is pushed); stopping."; exit 1; }
-  done_count=$((done_count + 1))
-  echo "  committed $(git rev-parse --short HEAD), pushed $task_branch, PR: $pr_url"
+Stacked on \`$parent\` — merge that PR first, then this one."
+  if $partial; then
+    pr_body+="
+
+Partial completion: checks pass but some acceptance criteria remain open (see the task notes). The task is left $ACTIVE; finish the open criteria before merging."
+    pr_url="$(gh pr create --draft --base "$parent" --head "$task_branch" --title "$id: $title" --body "$pr_body")" \
+      || { echo "gh pr create failed for $task_branch (branch is pushed); stopping."; exit 1; }
+    partial_count=$((partial_count + 1))
+    echo "  partial: committed $(git rev-parse --short HEAD), pushed $task_branch, draft PR: $pr_url; $id left $ACTIVE"
+  else
+    pr_url="$(gh pr create --base "$parent" --head "$task_branch" --title "$id: $title" --body "$pr_body")" \
+      || { echo "gh pr create failed for $task_branch (branch is pushed); stopping."; exit 1; }
+    done_count=$((done_count + 1))
+    echo "  committed $(git rev-parse --short HEAD), pushed $task_branch, PR: $pr_url"
+  fi
   parent="$task_branch"
 done
-echo "Finished $done_count task(s). Stacked PRs were opened from $start_branch; merge them in creation order."
+echo "Finished $done_count completed task(s) and $partial_count partial task(s) as draft PRs. Stacked PRs were opened from $start_branch; merge them in creation order."

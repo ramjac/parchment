@@ -149,6 +149,28 @@ func TestResolveBackgroundRespectsExplicitMode(t *testing.T) {
 	}
 }
 
+func TestResolveFocusAndUnfocusedBordersAreDistinct(t *testing.T) {
+	for _, tt := range []struct{ mode, focus, unfocused string }{
+		{"light", "#2e6b5f", "#4f8277"},
+		{"dark", "#8fd8c9", "#64a99a"},
+	} {
+		got := Resolve(config.Theme{Mode: tt.mode})
+		if got.FocusBorder != lipgloss.Color(tt.focus) {
+			t.Errorf("mode %s: focus border = %v, want %s", tt.mode, got.FocusBorder, tt.focus)
+		}
+		if got.UnfocusedBorder != lipgloss.Color(tt.unfocused) || got.BorderColor != lipgloss.Color(tt.unfocused) {
+			t.Errorf("mode %s: unfocused border = %v/%v, want %s", tt.mode, got.UnfocusedBorder, got.BorderColor, tt.unfocused)
+		}
+		if got.FocusBorder == got.UnfocusedBorder {
+			t.Errorf("mode %s: focus and unfocused borders share a color", tt.mode)
+		}
+	}
+	got := Resolve(config.Theme{Mode: "dark", Border: "#234567"})
+	if got.UnfocusedBorder != lipgloss.Color("#234567") || got.FocusBorder == lipgloss.Color("#234567") {
+		t.Errorf("border override should move the unfocused role only: unfocused=%v focus=%v", got.UnfocusedBorder, got.FocusBorder)
+	}
+}
+
 func TestContentAndChromeStayDistinct(t *testing.T) {
 	for _, mode := range []string{"light", "dark"} {
 		styles := Resolve(config.Theme{Mode: mode})

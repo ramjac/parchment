@@ -492,5 +492,5 @@ func (m *spreadsheetModel) viewCharts() string {
 		help = "tab focus • enter confirm • y delete • n/esc cancel"
 	}
 	return chromeLayout(m.width, m.height, m.renderHeader(), m.theme.Muted.Render(runewidth.Truncate(help, m.width, "…")),
-		content, m.renderStatus(), m.theme.BorderColor)
+		content, m.renderStatus(), m.spreadsheetFrameSpec(), m.theme)
 }

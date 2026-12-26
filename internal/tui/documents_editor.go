@@ -1415,7 +1415,7 @@ func (s *documentsScreen) editorView(header string) string {
 			Width(outlineWidth-1).
 			Height(outlineHeight).
 			Border(lipgloss.NormalBorder(), false, true, false, false).
-			BorderForeground(s.theme.BorderColor).
+			BorderForeground(s.theme.UnfocusedBorder).
 			PaddingRight(1).
 			Render(strings.Join(lines, "\n"))
 		renderedPane = lipgloss.JoinHorizontal(lipgloss.Top, outlinePane, content.String())
@@ -1426,7 +1426,7 @@ func (s *documentsScreen) editorView(header string) string {
 	if s.find.active {
 		status = s.find.view(s.body.MatchCount(), s.body.ActiveMatch(), s.width)
 	}
-	return chromeLayout(s.width, s.height, header, shortcuts, renderedPane, status, s.theme.BorderColor)
+	return chromeLayout(s.width, s.height, header, shortcuts, renderedPane, status, s.documentFrameSpec(), s.theme)
 }
 
 func (s *documentsScreen) editorOutline() []document.Section {

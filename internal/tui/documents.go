@@ -1154,7 +1154,7 @@ func (s *documentsScreen) documentView(header string) string {
 	if s.helpState.open {
 		title, defs := s.documentBindings()
 		status := ansi.Truncate(s.statusLine(), max(s.width, 1), "…")
-		return chromeLayout(s.width, s.height, s.withTabs(header), s.documentStrip(), s.helpState.view(defs, title, s.width, s.height, s.theme), status, s.theme.BorderColor)
+		return chromeLayout(s.width, s.height, s.withTabs(header), s.documentStrip(), s.helpState.view(defs, title, s.width, s.height, s.theme), status, s.documentFrameSpec(), s.theme)
 	}
 	if s.showChanges {
 		return s.viewChanges(header)
@@ -1201,6 +1201,25 @@ func (s *documentsScreen) viewChanges(header string) string {
 		b.WriteString("\n↑/↓ select  Enter review  A accept all  R reject all  ·  Esc/q returns to " + back)
 	}
 	return b.String() + "\n" + s.statusLine()
+}
+
+func (s *documentsScreen) documentFrameSpec() frameSpec {
+	state := unsavedState(s.dirty())
+	if state == "" && s.snapshot.Tracking {
+		state = "Tracking changes"
+	}
+	if s.reading {
+		counter := ""
+		if len(s.readerLines) > 0 {
+			counter = fmt.Sprintf("Line %s/%s", formatCount(s.readerOffset()+1), formatCount(len(s.readerLines)))
+		}
+		return focusedFrame(frameTitle(s.path), state, counter)
+	}
+	counter := ""
+	if s.editLoaded {
+		counter = fmt.Sprintf("Line %s/%s", formatCount(s.body.Cursor.Line+1), formatCount(max(s.body.LineCount(), 1)))
+	}
+	return focusedFrame(frameTitle(s.path), state, counter)
 }
 
 func (s *documentsScreen) statusLine() string {

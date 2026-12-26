@@ -592,21 +592,18 @@ func (m *imageModel) viewContent() string {
 	}
 	img := m.session.SavingImage()
 	b := m.session.Image().Bounds()
-	dirty := ""
-	if m.session.Dirty() {
-		dirty = " * unsaved"
-	}
-	header := m.theme.Chrome.Render(ansi.Truncate("parchment image"+dirty+"  "+sanitizeTerminalLine(img.Path()), m.width, "..."))
+	header := m.theme.Chrome.Render(ansi.Truncate("parchment image  "+sanitizeTerminalLine(img.Path()), m.width, "..."))
+	spec := focusedFrame(frameTitle(img.Path()), unsavedState(m.session.Dirty()), fmt.Sprintf("%dx%d", b.Dx(), b.Dy()))
 	if m.helpState.open {
 		title, defs := m.imageBindings()
-		view := chromeLayout(m.width, m.height, header, m.imageStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), m.theme.Muted.Render(ansi.Truncate(sanitizeTerminalLine(m.status), m.width, "...")), m.theme.BorderColor)
+		view := chromeLayout(m.width, m.height, header, m.imageStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), m.theme.Muted.Render(ansi.Truncate(sanitizeTerminalLine(m.status), m.width, "...")), spec, m.theme)
 		if m.graphicsUsed {
 			view = repaintImageFrame(view, m.frame)
 		}
 		return clear + view
 	}
 	help := m.imageStrip()
-	metadata := fmt.Sprintf("%dx%d  %s  saved file: %d bytes", b.Dx(), b.Dy(), strings.ToUpper(img.Format()), img.FileSize())
+	metadata := fmt.Sprintf("%s  saved file: %d bytes", strings.ToUpper(img.Format()), img.FileSize())
 	content := []string{m.theme.Image.Render(ansi.Truncate(metadata, m.width-4, "..."))}
 	for _, line := range m.formLines() {
 		content = append(content, ansi.Truncate(line, m.width-4, "..."))
@@ -643,7 +640,7 @@ func (m *imageModel) viewContent() string {
 	} else {
 		status = m.theme.Muted.Render(status)
 	}
-	view := chromeLayout(m.width, m.height, header, help, strings.Join(content, "\n"), status, m.theme.BorderColor)
+	view := chromeLayout(m.width, m.height, header, help, strings.Join(content, "\n"), status, spec, m.theme)
 	if m.previewGraphics && m.preview != "" && !m.quitting {
 		lines := strings.Split(view, "\n")
 		top := 4 + len(m.formLines())

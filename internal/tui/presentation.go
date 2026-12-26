@@ -1671,9 +1671,9 @@ func (m *presentationModel) presentationView() string {
 	}
 	if m.helpState.open {
 		title, defs := m.presentationBindings()
-		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.theme.BorderColor)
+		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.presentationFrameSpec(), m.theme)
 	}
-	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, m.theme.BorderColor)
+	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, m.presentationFrameSpec(), m.theme)
 }
 
 func (m *presentationModel) pageHasImageDirective() bool {
@@ -1705,19 +1705,24 @@ func (m *presentationModel) imageViewState() presentationImageViewState {
 }
 
 func (m *presentationModel) plainHeader() string {
-	header := "Presentation"
+	if m.path != "" {
+		return "parchment  ·  " + sanitizeTerminalLine(m.path)
+	}
+	return "Presentation"
+}
+
+func (m *presentationModel) presentationFrameSpec() frameSpec {
+	title := "Presentation"
+	counter := ""
 	if m.loaded {
-		header = sanitizeTerminalLine(m.deck.Title)
+		title = sanitizeTerminalLine(m.deck.Title)
 		if m.editing {
-			header += " — editing source"
+			counter = fmt.Sprintf("Line %s/%s", formatCount(m.editor.Cursor.Line+1), formatCount(max(m.editor.LineCount(), 1)))
 		} else {
-			header += fmt.Sprintf(" — %d/%d", m.page, len(m.deck.Slides))
+			counter = fmt.Sprintf("Slide %s/%s", formatCount(m.page), formatCount(len(m.deck.Slides)))
 		}
 	}
-	if m.path != "" {
-		header += "  " + sanitizeTerminalLine(m.path)
-	}
-	return header
+	return focusedFrame(title, unsavedState(m.dirty()), counter)
 }
 
 func (m *presentationModel) renderHeader(chrome lipgloss.Style) string {
@@ -1790,15 +1795,8 @@ func (m *presentationModel) renderStatus() string {
 	status := m.status
 	if m.errMessage != "" {
 		status = "Error: " + m.errMessage
-	} else if status == "" && m.loaded && !m.editing {
-		if m.page == 0 {
-			status = fmt.Sprintf("Title page • %d slides", len(m.deck.Slides))
-		} else {
-			status = fmt.Sprintf("Slide %d of %d", m.page, len(m.deck.Slides))
-		}
-		if m.dirty() {
-			status = "Unsaved changes • " + status
-		}
+	} else if status == "" && m.loaded {
+		status = "Ready"
 	}
 	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, "…")
 }
