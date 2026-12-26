@@ -529,6 +529,98 @@ func TestPresentationSlideTransitionCanBeInterruptedAndCancelled(t *testing.T) {
 	}
 }
 
+func TestPresentationTabTransitionAnimatesAndPreservesEditorState(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	outgoing := m.visibleContent()
+	_ = m.enterEdit()
+	if !m.editing || !m.active || m.from != outgoing || m.position != 0 {
+		t.Fatalf("tab transition did not start from preview: editing=%t active=%t position=%f", m.editing, m.active, m.position)
+	}
+	if got := m.visibleContent(); presentationPlainLines(got) != presentationPlainLines(outgoing) {
+		t.Fatal("tab frame changed before its first animation tick")
+	}
+	advancePresentationTransition(m, 10)
+	if !m.active || m.position <= 0 || m.visibleContent() == outgoing {
+		t.Fatal("tab transition did not render an intermediate frame")
+	}
+	wantCursor := editor.Point{Line: 3, Col: 4}
+	wantSelection := editor.Selection{Anchor: editor.Point{Line: 3, Col: 1}, Active: true}
+	m.editor.Cursor, m.editor.Selection, m.editor.TopLine = wantCursor, wantSelection, 1
+	for ticks := 0; m.active && ticks < 180; ticks++ {
+		advancePresentationTransition(m, 1)
+	}
+	if m.active || !m.editing || !m.editor.Focused || m.editor.Cursor != wantCursor ||
+		m.editor.Selection != wantSelection || m.editor.TopLine != 1 {
+		t.Fatalf("tab transition changed editor state: active=%t editing=%t focused=%t cursor=%+v selection=%+v top=%d",
+			m.active, m.editing, m.editor.Focused, m.editor.Cursor, m.editor.Selection, m.editor.TopLine)
+	}
+
+	editorView := m.editor.View()
+	_ = m.switchToPreview()
+	if m.editing || m.editor.Focused || !m.active || m.from != editorView || m.position != 0 {
+		t.Fatalf("preview tab transition did not start from editor: editing=%t focused=%t active=%t position=%f", m.editing, m.editor.Focused, m.active, m.position)
+	}
+	advancePresentationTransition(m, 10)
+	if !m.active || m.visibleContent() == editorView || m.editor.Cursor != wantCursor ||
+		m.editor.Selection != wantSelection || m.editor.TopLine != 1 {
+		t.Fatal("preview tab transition changed editor state")
+	}
+	for ticks := 0; m.active && ticks < 180; ticks++ {
+		advancePresentationTransition(m, 1)
+	}
+	if m.active || m.editing || m.editor.Cursor != wantCursor || m.editor.Selection != wantSelection {
+		t.Fatal("preview tab transition did not settle while preserving editor state")
+	}
+}
+
+func TestPresentationTabTransitionRetargetsAndResizeCancels(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	_ = m.enterEdit()
+	advancePresentationTransition(m, 10)
+	interrupted := m.visibleContent()
+	_ = m.switchToPreview()
+	if !m.active || m.editing || m.from != interrupted || m.position != 0 {
+		t.Fatalf("rapid tab toggle did not retarget from visible frame: active=%t editing=%t position=%f", m.active, m.editing, m.position)
+	}
+	generation := m.generation
+	_, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if m.active || m.editing {
+		t.Fatal("resize did not settle on the preview destination")
+	}
+	if _, staleCmd := m.Update(presentationTransitionTickMsg{generation: generation}); staleCmd != nil || m.active {
+		t.Fatal("stale tick restarted a resized tab transition")
+	}
+}
+
+func TestPresentationTabTransitionSkipsReducedMotionMediaAndSmallTerminals(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	m.reducedMotion = true
+	_ = m.enterEdit()
+	if !m.editing || m.active {
+		t.Fatal("reduced-motion tab switch should remain immediate")
+	}
+	_ = m.switchToPreview()
+	if m.editing || m.active {
+		t.Fatal("reduced-motion preview switch should remain immediate")
+	}
+
+	m.reducedMotion = false
+	m.setItem(presentation.Presentation{Source: "# Deck\n\n## Image\n\n.image missing 2 4\n"})
+	m.goToPage(1)
+	_ = m.enterEdit()
+	if !m.editing || m.active {
+		t.Fatal("media tab switch should remain immediate")
+	}
+
+	m.setItem(presentation.Presentation{Source: "# Deck\n\n## One\n\nText\n\n## Two\n\nMore text\n"})
+	m.goToPage(0)
+	_, _ = m.Update(tea.WindowSizeMsg{Width: 39, Height: 9})
+	_ = m.enterEdit()
+	if !m.editing || m.active {
+		t.Fatal("small-terminal tab switch should remain immediate")
+	}
+}
+
 func TestPresentationSlideTransitionSkipsMediaAndSmallTerminals(t *testing.T) {
 	m, _, _ := newPresentationTestModel(t)
 	m.setItem(presentation.Presentation{Source: "# Deck\n\n## Image\n\n.image missing 2 4\n"})
@@ -544,6 +636,14 @@ func TestPresentationSlideTransitionSkipsMediaAndSmallTerminals(t *testing.T) {
 	_, _ = m.Update(sheetKey("right"))
 	if m.page != 1 || m.active {
 		t.Fatal("small-terminal slide transition should remain immediate")
+	}
+
+	m.reducedMotion = true
+	m.goToPage(0)
+	_, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	_, _ = m.Update(sheetKey("right"))
+	if m.page != 1 || m.active {
+		t.Fatal("reduced-motion slide transition should remain immediate")
 	}
 }
 

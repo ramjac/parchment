@@ -44,6 +44,7 @@ type Config struct {
 	LastPDFPath   string
 	PDFStore      PDFExportStore
 	NoteEncoding  string
+	ReducedMotion bool
 }
 
 // PDFExportStore persists PDF output and the last destination path.
@@ -136,6 +137,7 @@ type Model struct {
 	themeConfig   config.Theme
 	autoThemeDark bool
 	undoLimit     int
+	reducedMotion bool
 	noteEncoding  string
 	stage         stage
 	width         int
@@ -181,6 +183,7 @@ func NewModel(config Config) Model {
 		themeConfig:   config.Theme,
 		autoThemeDark: tuitheme.AutoDark(),
 		undoLimit:     undoLimit,
+		reducedMotion: config.ReducedMotion,
 		noteEncoding:  config.NoteEncoding,
 		noteEditor:    newNoteEditor(undoLimit, resolvedTheme),
 		activity:      newActivity(),
@@ -608,6 +611,7 @@ func (m *Model) enterEditor() tea.Cmd {
 		return cmd
 	case artifact.PresentationKind:
 		m.deck = newPresentationModel(m.presentations, m.path, m.theme, m.undoLimit)
+		m.deck.reducedMotion = m.reducedMotion
 		m.deck.recoveryStore = m.recoveryStore
 		m.deck.pdfStore = m.noteEditor.pdfStore
 		m.deck.lastPDFPath = m.noteEditor.lastPDFPath
