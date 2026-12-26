@@ -307,6 +307,31 @@ content is checkpointed as an `"External edit"` entry. Restore also preserves
 the external checkpoint and requested restore target while applying bounded
 retention.
 
+## MCP server
+
+`internal/mcpserver` exposes a fixed initial set of tools over a local
+stdio MCP transport using the official Go SDK
+(`github.com/modelcontextprotocol/go-sdk`, v1.8.0). The CLI entry point
+`parchment mcp [--root dir]...` builds the server from the same
+`filerepo` and kind services as the CLI, so MCP writes get atomic
+replacement, expected-snapshot external-edit detection, the global write
+lock, and persistent history for free. The server never launches the TUI,
+listens on a network, or writes logs to protocol stdout.
+
+Every tool requires an explicit path. Paths are canonicalized (symlinks in
+existing components evaluated, parent evaluated for new files) and checked
+against the allowed roots on every call: `--root` flags first, then
+client-provided MCP roots fetched per call, then the working directory.
+Creates refuse existing files; `convert` requires `confirm: true` to
+rewrite in place. Domain failures are returned as tool errors with a
+machine-readable code prefix — `already_exists`, `not_found`,
+`kind_mismatch`, `external_edit_conflict` (from `filerepo.ErrChanged`),
+`write_lock_held` (from `filerepo.ErrLockHeld`), `path_outside_roots`,
+`confirmation_required`, `invalid_argument` — so a held write lock is
+distinguishable from an external-edit conflict. Successful calls return a
+typed structured result plus a text summary; artifact bodies in results are
+untrusted data. No MCP resources or prompts are registered initially.
+
 ## Related documentation
 
 - [User Guide](User_Guide.md) — commands, editors, printing, recovery, and examples.
