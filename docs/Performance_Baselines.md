@@ -81,7 +81,7 @@ of three runs, rounded, and are indicative only.
 | Guide note editor insert and undo | 278 µs | 583 KB |
 | History presentation encode, with / without media | 6.34 / 2.57 ms | 9.07 / 0.54 MB |
 | History presentation decode, with / without media | 7.73 / 4.07 ms | 6.04 / 0.65 MB |
-| History presentation recovery draft, with / without media | 4.10 / 0.91 ms | 7.33 / 1.02 MB |
+| History presentation recovery draft, with / without media | 2.24 / 0.75 ms | 3.23 / 0.77 MB |
 
 ```sh
 go test ./internal/filerepo -run '^$' -bench '^BenchmarkLoadNovelDocument$' -benchmem -benchtime=1x -count=3
@@ -139,7 +139,11 @@ include terminal I/O.
 The presentation source edit/save allocated a median 37.8 MB/op; the service
 save allocated 33.6 MB/op with media and 3.24 MB/op without media. Recovery
 draft allocations are listed in the component table above. These totals count
-cumulative allocations, not peak live memory.
+cumulative allocations, not peak live memory. The recovery-draft benchmark
+warms the cached baseline encoding first, so it measures repeated autosaves:
+the baseline presentation is encoded once per editing session and reused
+verbatim, and an unchanged workbook is omitted from the draft. The first
+autosave still encodes the baseline once.
 
 The presentation measurements were repeated after adding lists and media.
 Latest source edit/save samples include a presentation with 25 PNGs and 25

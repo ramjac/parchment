@@ -386,18 +386,25 @@ func BenchmarkHistoryPresentation(b *testing.B) {
 		{name: "WithoutMedia", path: noMediaPath, item: noMediaItem},
 	} {
 		b.Run("RecoveryDraft"+workload.name, func(b *testing.B) {
-			recoveryData := presentationRecoveryData{
-				Baseline: workload.item,
-				Source:   workload.item.Source + "\n: recovery edit\n",
-				Workbook: workload.item.Workbook,
-			}
+			model := newPresentationModel(service, workload.path, Theme{}, 10)
+			model.setItem(workload.item)
 			draft := recovery.Draft{
 				Path: workload.path, Kind: string(artifact.PresentationKind),
 				UpdatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 			}
+			// Warm the cached baseline encoding so the timed loop measures
+			// repeated autosaves, not the first encoding of the baseline.
+			if _, err := model.presentationRecoveryData(workload.item.Source+"\n: recovery edit\n", workload.item.Workbook); err != nil {
+				b.Fatal(err)
+			}
 			b.ReportAllocs()
+			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				encoded, err := json.Marshal(recoveryData)
+				data, err := model.presentationRecoveryData(workload.item.Source+"\n: recovery edit\n", workload.item.Workbook)
+				if err != nil {
+					b.Fatal(err)
+				}
+				encoded, err := json.Marshal(data)
 				if err != nil {
 					b.Fatal(err)
 				}

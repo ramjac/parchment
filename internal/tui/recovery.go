@@ -35,11 +35,33 @@ type spreadsheetRecoveryData struct {
 }
 
 // presentationRecoveryData is the autosaved presentation editor state: the saved
-// presentation the edits started from and the unsaved Markdown source.
+// presentation the edits started from and the unsaved Markdown source. Baseline
+// is the JSON encoding of the saved presentation, cached by the editor so
+// unchanged embedded images and workbook data are not re-encoded on each
+// autosave. BaselineBlocks holds the other structured blocks, which
+// Presentation.Blocks omits from JSON. Workbook is present only when the
+// dirty workbook differs from the baseline workbook.
 type presentationRecoveryData struct {
-	Baseline presentation.Presentation `json:"baseline"`
-	Source   string                    `json:"source"`
-	Workbook spreadsheet.Workbook      `json:"workbook,omitempty"`
+	Baseline       json.RawMessage            `json:"baseline"`
+	BaselineBlocks map[string]json.RawMessage `json:"baseline_blocks,omitempty"`
+	Source         string                     `json:"source"`
+	Workbook       *spreadsheet.Workbook      `json:"workbook,omitempty"`
+}
+
+func (d presentationRecoveryData) baseline() (presentation.Presentation, error) {
+	var baseline presentation.Presentation
+	if err := json.Unmarshal(d.Baseline, &baseline); err != nil {
+		return presentation.Presentation{}, fmt.Errorf("decode autosaved presentation baseline: %w", err)
+	}
+	baseline.Blocks = cloneRawMessages(d.BaselineBlocks)
+	return baseline, nil
+}
+
+func (d presentationRecoveryData) workbook(baseline presentation.Presentation) spreadsheet.Workbook {
+	if d.Workbook != nil && len(d.Workbook.Sheets) > 0 {
+		return *d.Workbook
+	}
+	return baseline.Workbook
 }
 
 // noteRecoveryData is the autosaved note editor state: the saved note the
@@ -207,7 +229,12 @@ func (m *Model) recoverDraft() tea.Cmd {
 			m.errMessage = "Decode autosaved presentation: " + err.Error() + "; press d to discard it"
 			return nil
 		}
-		data.Baseline.Path = m.path
+		baseline, err := data.baseline()
+		if err != nil {
+			m.errMessage = "Decode autosaved presentation: " + err.Error() + "; press d to discard it"
+			return nil
+		}
+		baseline.Path = m.path
 		m.deck = newPresentationModel(m.presentations, m.path, m.theme, m.undoLimit)
 		m.deck.recoveryStore = m.recoveryStore
 		m.deck.autosaveScheduler = func(session uint64) tea.Cmd {
@@ -217,18 +244,15 @@ func (m *Model) recoverDraft() tea.Cmd {
 		}
 		m.deck.newOperationContext = m.newOperationContext
 		m.deck.width, m.deck.height = m.width, m.height
-		m.deck.setItem(data.Baseline)
-		if len(data.Workbook.Sheets) == 0 && len(data.Baseline.Workbook.Sheets) > 0 {
-			data.Workbook = data.Baseline.Workbook
-		}
+		m.deck.setItem(baseline)
 		m.deck.status = "Recovered unsaved presentation draft"
-		if !presentation.Equal(data.Baseline, opened.deck) {
+		if !presentation.Equal(baseline, opened.deck) {
 			m.deck.status += "; the file changed after the draft was saved, so saving will report a conflict"
 		}
 		m.stage = stagePresentation
 		m.draftStored = true
 		_, sizeCmd := m.deck.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
-		restoreCmd := m.deck.restoreDraft(data.Source, data.Workbook)
+		restoreCmd := m.deck.restoreDraft(data.Source, data.workbook(baseline))
 		return tea.Batch(sizeCmd, restoreCmd)
 	case artifact.SpreadsheetKind:
 		var data spreadsheetRecoveryData
