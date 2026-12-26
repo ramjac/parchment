@@ -34,6 +34,15 @@ import (
 // presentationChromeLines counts the header, status, and help lines.
 const presentationChromeLines = 3
 
+// Bounds for the presentation image render cache. The cache retains rendered
+// terminal output and, for graphics protocols, scaled pixel data, so both
+// the number of entries and their retained bytes are capped; the oldest
+// entries are evicted first when a new render would exceed either bound.
+const (
+	maxPresentationImageCacheEntries = 64
+	maxPresentationImageCacheBytes   = 64 << 20
+)
+
 const presentationTransitionFPS = 60
 
 type presentationAutosaveTickMsg struct{ session uint64 }
@@ -146,29 +155,31 @@ type presentationModel struct {
 	loaded        bool
 	reducedMotion bool
 
-	recoveryStore       recovery.Store
-	autosaveScheduler   func(session uint64) tea.Cmd
-	transitionScheduler func(generation uint64) tea.Cmd
-	autosaveSession     uint64
-	autosaveCancel      context.CancelFunc
-	draftStored         bool
-	pdfStore            PDFExportStore
-	lastPDFPath         string
-	pdfPrompt           promptKind
-	pdfInput            textinput.Model
-	pdfOverwritePath    string
-	pdfPending          bool
-	pdfTwoUp            bool
-	pdfFocus            int
-	pdfConfirm          confirmFocus
-	find                findBar
-	imageRenderCache    map[string]renderedPresentationImage
-	chartImages         map[string]artifact.Image
-	imageRowMarkers     map[rune]presentationImageRow
-	nextImageMarker     rune
-	imageGraphicsUsed   bool
-	imageFrame          uint64
-	imageRevision       uint64
+	recoveryStore         recovery.Store
+	autosaveScheduler     func(session uint64) tea.Cmd
+	transitionScheduler   func(generation uint64) tea.Cmd
+	autosaveSession       uint64
+	autosaveCancel        context.CancelFunc
+	draftStored           bool
+	pdfStore              PDFExportStore
+	lastPDFPath           string
+	pdfPrompt             promptKind
+	pdfInput              textinput.Model
+	pdfOverwritePath      string
+	pdfPending            bool
+	pdfTwoUp              bool
+	pdfFocus              int
+	pdfConfirm            confirmFocus
+	find                  findBar
+	imageRenderCache      map[string]renderedPresentationImage
+	imageRenderCacheOrder []string
+	imageRenderCacheBytes int
+	chartImages           map[string]artifact.Image
+	imageRowMarkers       map[rune]presentationImageRow
+	nextImageMarker       rune
+	imageGraphicsUsed     bool
+	imageFrame            uint64
+	imageRevision         uint64
 
 	presentationOpState
 	presentationViewState
@@ -254,7 +265,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 					insertEmbeddedReference(&m.editor, m.embeddedRef, notePrefix)
 				}
 				m.status = "Embedded spreadsheet updated; save the presentation to keep changes"
-				clear(m.imageRenderCache)
+				m.clearPresentationImageRenderCache()
 				clear(m.chartImages)
 			} else {
 				m.status = "Embedded spreadsheet changes discarded"
@@ -1348,7 +1359,7 @@ func (m *presentationModel) setItem(item presentation.Presentation) {
 	}
 	m.imageGraphicsUsed = m.imageGraphicsUsed || len(item.Images) > 0
 	m.imageRevision++
-	clear(m.imageRenderCache)
+	m.clearPresentationImageRenderCache()
 	clear(m.chartImages)
 	m.find.close()
 	m.editor.ClearSearch()
@@ -1547,6 +1558,7 @@ func (m *presentationModel) renderPresentationImage(
 
 	cacheKey := fmt.Sprintf("%s:%d:%d:%d", name, maxCols, maxRows, termimg.DetectProtocol())
 	if rendered, ok := m.imageRenderCache[cacheKey]; ok {
+		m.touchPresentationImageRenderCache(cacheKey)
 		return rendered
 	}
 	img, err := termimg.DecodeImage(data)
@@ -1555,10 +1567,18 @@ func (m *presentationModel) renderPresentationImage(
 			output: m.theme.Image.Render("[could not render image " + name + ": " + err.Error() + "]"),
 			rows:   1,
 		}
-		m.imageRenderCache[cacheKey] = rendered
+		m.storePresentationImageRender(cacheKey, rendered)
 		return rendered
 	}
 	cols, rows := termimg.CellSize(img, maxCols, maxRows)
+	if presentationImageScaledBytes(cols, rows) > maxPresentationImageCacheBytes {
+		rendered := renderedPresentationImage{
+			output: m.theme.Image.Render("[presentation image too large to render: " + name + "]"),
+			rows:   1,
+		}
+		m.storePresentationImageRender(cacheKey, rendered)
+		return rendered
+	}
 	output, rows := termimg.RenderPixels(img, maxCols, maxRows, termimg.DetectProtocol())
 	rendered := renderedPresentationImage{output: output, cols: cols, rows: max(rows, 1)}
 	if termimg.IsGraphicsOutput(termimg.DetectProtocol(), output) {
@@ -1574,8 +1594,79 @@ func (m *presentationModel) renderPresentationImage(
 		}
 		rendered.pixels = scaled
 	}
-	m.imageRenderCache[cacheKey] = rendered
+	m.storePresentationImageRender(cacheKey, rendered)
 	return rendered
+}
+
+// presentationImageScaledBytes estimates the retained pixel bytes for a
+// rendered cell size, using the same geometry as the scaled copy made for
+// graphics protocols. It returns a value above the cache byte bound when
+// the multiplication would overflow instead of wrapping.
+func presentationImageScaledBytes(cols, rows int) int {
+	if cols <= 0 || rows <= 0 {
+		return 0
+	}
+	const bytesPerCell = documentImagePixelScale * 2 * documentImagePixelScale * 4
+	if int64(rows) > math.MaxInt64/bytesPerCell ||
+		int64(cols) > math.MaxInt64/(bytesPerCell*int64(rows)) {
+		return maxPresentationImageCacheBytes + 1
+	}
+	return cols * rows * bytesPerCell
+}
+
+func presentationImageRenderCacheCost(rendered renderedPresentationImage) int {
+	cost := len(rendered.output)
+	if rendered.pixels != nil {
+		cost += len(rendered.pixels.Pix)
+	}
+	return cost
+}
+
+func (m *presentationModel) clearPresentationImageRenderCache() {
+	m.imageRenderCache = make(map[string]renderedPresentationImage)
+	m.imageRenderCacheOrder = nil
+	m.imageRenderCacheBytes = 0
+}
+
+func (m *presentationModel) removePresentationImageRenderCacheKey(key string) {
+	for i, cached := range m.imageRenderCacheOrder {
+		if cached == key {
+			m.imageRenderCacheOrder = append(m.imageRenderCacheOrder[:i], m.imageRenderCacheOrder[i+1:]...)
+			return
+		}
+	}
+}
+
+func (m *presentationModel) touchPresentationImageRenderCache(key string) {
+	m.removePresentationImageRenderCacheKey(key)
+	m.imageRenderCacheOrder = append(m.imageRenderCacheOrder, key)
+}
+
+// storePresentationImageRender inserts rendered into the bounded cache,
+// evicting least-recently-used entries until the entry-count and byte
+// bounds hold. Entries larger than the whole byte bound are not retained.
+func (m *presentationModel) storePresentationImageRender(key string, rendered renderedPresentationImage) {
+	if m.imageRenderCache == nil {
+		m.imageRenderCache = make(map[string]renderedPresentationImage)
+	}
+	cost := presentationImageRenderCacheCost(rendered)
+	if cost > maxPresentationImageCacheBytes {
+		return
+	}
+	if old, ok := m.imageRenderCache[key]; ok {
+		m.imageRenderCacheBytes -= presentationImageRenderCacheCost(old)
+		m.removePresentationImageRenderCacheKey(key)
+	}
+	for len(m.imageRenderCacheOrder) > 0 && (len(m.imageRenderCache) >= maxPresentationImageCacheEntries ||
+		m.imageRenderCacheBytes+cost > maxPresentationImageCacheBytes) {
+		oldest := m.imageRenderCacheOrder[0]
+		m.imageRenderCacheBytes -= presentationImageRenderCacheCost(m.imageRenderCache[oldest])
+		delete(m.imageRenderCache, oldest)
+		m.imageRenderCacheOrder = m.imageRenderCacheOrder[1:]
+	}
+	m.imageRenderCache[key] = rendered
+	m.imageRenderCacheOrder = append(m.imageRenderCacheOrder, key)
+	m.imageRenderCacheBytes += cost
 }
 
 func (m *presentationModel) visibleLines() int {
