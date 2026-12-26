@@ -70,6 +70,7 @@ type presentationOpState struct {
 	status              string
 	errMessage          string
 	loadedStatus        string
+	activity            activity
 	newOperationContext func() (context.Context, context.CancelFunc)
 	cancelOperation     context.CancelFunc
 }
@@ -204,6 +205,7 @@ func newPresentationModel(service *presentation.Service, path string, theme Them
 			newOperationContext: func() (context.Context, context.CancelFunc) {
 				return context.WithCancel(context.Background())
 			},
+			activity: newActivity(),
 		},
 		presentationViewState: presentationViewState{searchMatch: -1},
 	}
@@ -285,6 +287,8 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 	}
 	switch msg := message.(type) {
+	case activityTickMsg:
+		return m, m.activity.update(msg)
 	case tea.WindowSizeMsg:
 		m.cancelPageTransition()
 		m.width, m.height = msg.Width, msg.Height
@@ -314,7 +318,13 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			return m, nil
 		}
 		m.setItem(msg.item)
-		m.status, m.loadedStatus = m.loadedStatus, ""
+		if m.loadedStatus != "" {
+			_ = m.activity.succeed(m.loadedStatus)
+			m.loadedStatus = ""
+		} else {
+			m.activity.finish()
+		}
+		m.status = ""
 		return m, nil
 	case presentationSavedMsg:
 		if msg.seq != m.seq {
@@ -334,14 +344,15 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			m.leaveEditor()
 		}
 		m.setItem(msg.item)
-		m.status = "Saved"
+		savedText := "Saved"
 		if m.recoveryStore != nil {
 			if cleanupErr := m.recoveryStore.DeleteRecovery(context.Background(), m.path); cleanupErr != nil {
-				m.status += " (could not remove recovery draft: " + cleanupErr.Error() + ")"
+				savedText += " (could not remove recovery draft: " + cleanupErr.Error() + ")"
 			}
 			m.draftStored = false
 		}
-		return m, nil
+		m.status = ""
+		return m, m.activity.succeed(savedText)
 	case presentationAutosaveTickMsg:
 		if msg.session == m.autosaveSession && m.editing {
 			return m, m.saveRecovery(msg.session)
@@ -496,9 +507,11 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 		if key == "esc" {
 			pdfPending := m.pdfPending
 			m.cancelPending()
-			m.status, m.errMessage = "Save cancelled", ""
+			m.status, m.errMessage = "", ""
 			if pdfPending {
-				m.status = "PDF export cancelled"
+				_ = m.activity.info("PDF export cancelled")
+			} else {
+				_ = m.activity.info("Save cancelled")
 			}
 		} else {
 			m.status = "Saving… (esc cancels)"
@@ -609,9 +622,11 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 		if m.pending {
 			pdfPending := m.pdfPending
 			m.cancelPending()
-			m.status, m.errMessage = "Cancelled", ""
+			m.status, m.errMessage = "", ""
 			if pdfPending {
-				m.status = "PDF export cancelled"
+				_ = m.activity.info("PDF export cancelled")
+			} else {
+				_ = m.activity.info("Cancelled")
 			}
 			return nil
 		}
@@ -1164,35 +1179,41 @@ func (m *presentationModel) save() tea.Cmd {
 		return nil
 	}
 	ctx, seq := m.startOperation()
-	m.status, m.errMessage = "Saving…", ""
+	m.errMessage = ""
+	tick := m.activity.start("Saving…", "Esc cancels")
 	service, expected := m.service, m.item
 	workbook := m.workbook.Clone()
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		item, err := service.UpdateContent(ctx, expected, draft, workbook)
 		return presentationSavedMsg{seq: seq, item: item, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *presentationModel) load() tea.Cmd {
 	ctx, seq := m.startOperation()
-	m.status, m.errMessage = "Loading…", ""
+	m.errMessage = ""
+	tick := m.activity.start("Loading…", "Esc cancels")
 	service, path := m.service, m.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		item, err := service.Get(ctx, path)
 		return presentationLoadedMsg{seq: seq, item: item, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *presentationModel) history(prefix string, run func(context.Context) (string, error)) tea.Cmd {
 	ctx, seq := m.startOperation()
-	m.status, m.errMessage = "Working…", ""
-	return func() tea.Msg {
+	m.errMessage = ""
+	tick := m.activity.start("Working…", "Esc cancels")
+	op := func() tea.Msg {
 		description, err := run(ctx)
 		if err == nil {
 			description = prefix + " " + strings.ToLower(description)
 		}
 		return presentationHistoryMsg{seq: seq, description: description, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *presentationModel) startOperation() (context.Context, int) {
@@ -1218,17 +1239,19 @@ func (m *presentationModel) cancelPending() {
 		m.seq++
 	}
 	m.finishOperation()
+	m.activity.finish()
 	m.pdfPending = false
 }
 
 func (m *presentationModel) setError(prefix string, err error) {
+	m.status, m.errMessage = "", ""
 	switch {
 	case errors.Is(err, context.Canceled):
-		m.status, m.errMessage = "Cancelled", ""
+		_ = m.activity.info("Cancelled")
 	case errors.Is(err, presentation.ErrNotFound):
-		m.status, m.errMessage = "", prefix+": presentation not found"
+		_ = m.activity.fail(prefix + ": presentation not found")
 	default:
-		m.status, m.errMessage = "", prefix+": "+err.Error()
+		_ = m.activity.fail(prefix + ": " + err.Error())
 	}
 }
 
@@ -1721,6 +1744,9 @@ func fitPresentationTransitionPart(part string, width int) string {
 }
 
 func (m *presentationModel) renderStatus() string {
+	if view := m.activity.View(); view != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
+	}
 	status := m.status
 	if m.errMessage != "" {
 		status = "Error: " + m.errMessage

@@ -132,9 +132,9 @@ func TestChartShortcutSelectionCancellationAndConflicts(t *testing.T) {
 			driveSheet(t, m, sheetKey("v"))
 			driveSheet(t, m, sheetKey("right"))
 			driveSheet(t, m, sheetKey("g"))
-			if !spreadsheet.Equal(m.book, before) || !m.selecting || m.charts.mode != chartClosed || m.errMessage == "" {
+			if !spreadsheet.Equal(m.book, before) || !m.selecting || m.charts.mode != chartClosed || m.activity.View() == "" {
 				t.Fatalf("conflicting selection changed workbook or opened form: spans=%+v error=%q",
-					m.book.Sheets[0].Spans, m.errMessage)
+					m.book.Sheets[0].Spans, m.activity.View())
 			}
 		})
 	}
@@ -146,8 +146,8 @@ func TestChartShortcutSelectionCancellationAndConflicts(t *testing.T) {
 		driveSheet(t, m, sheetKey("down"))
 		driveSheet(t, m, sheetKey("g"))
 		if !spreadsheet.Equal(m.book, before) || !m.selecting || m.charts.mode != chartClosed ||
-			!strings.Contains(m.errMessage, "spilled cell") {
-			t.Fatalf("spilled selection was not rejected atomically: %q", m.errMessage)
+			!strings.Contains(m.activity.View(), "spilled cell") {
+			t.Fatalf("spilled selection was not rejected atomically: %q", m.activity.View())
 		}
 	})
 	t.Run("single cell selection", func(t *testing.T) {

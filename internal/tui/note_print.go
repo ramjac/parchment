@@ -88,11 +88,13 @@ func (m *Model) exportNotePDF(path string, overwrite bool) tea.Cmd {
 	d := printing.NoteDocument(n)
 	ctx := m.startOperation()
 	m.pending = true
-	m.status, m.errMessage = "Exporting PDF…", ""
+	m.errMessage = ""
+	tick := m.activity.start("Exporting PDF…", "Ctrl+C cancels")
 	store, source := m.pdfStore, m.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		return notePDFExportedMsg{writePDF(ctx, store, path, source, d, overwrite)}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *Model) notePDFExported(msg notePDFExportedMsg) tea.Cmd {
@@ -100,9 +102,11 @@ func (m *Model) notePDFExported(msg notePDFExportedMsg) tea.Cmd {
 	m.pending = false
 	switch {
 	case errors.Is(msg.err, context.Canceled):
-		m.errMessage, m.status = "", "PDF export cancelled"
+		m.errMessage, m.status = "", ""
+		_ = m.activity.info("PDF export cancelled")
 	case errors.Is(msg.err, fs.ErrExist):
 		m.errMessage, m.status = "", ""
+		m.activity.finish()
 		m.pdfOverwritePath = msg.path
 		m.pdfPrompt = promptPDFOverwrite
 		m.pdfInput.Prompt = "PDF exists. Overwrite? [y/N] "
@@ -110,13 +114,16 @@ func (m *Model) notePDFExported(msg notePDFExportedMsg) tea.Cmd {
 		m.resizeNotePDFPrompt()
 		return m.pdfInput.Focus()
 	case msg.err != nil:
-		m.errMessage, m.status = "PDF export failed: "+msg.err.Error(), ""
+		m.errMessage, m.status = "", ""
+		_ = m.activity.fail("PDF export failed: " + msg.err.Error())
 	default:
 		m.lastPDFPath = msg.path
-		m.errMessage, m.status = "", "PDF exported to "+msg.path
+		m.errMessage, m.status = "", ""
+		exported := "PDF exported to " + msg.path
 		if msg.warning != nil {
-			m.status += " (could not remember PDF path: " + msg.warning.Error() + ")"
+			exported += " (could not remember PDF path: " + msg.warning.Error() + ")"
 		}
+		_ = m.activity.succeed(exported)
 	}
 	return nil
 }

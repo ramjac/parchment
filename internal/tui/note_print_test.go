@@ -124,8 +124,8 @@ func TestNotePDFExportCannotOverwriteSource(t *testing.T) {
 	if err != nil || !bytes.Equal(after, before) {
 		t.Fatalf("source note changed: %v", err)
 	}
-	if !strings.Contains(h.m.errMessage, "cannot overwrite the source file") {
-		t.Fatalf("error = %q", h.m.errMessage)
+	if !strings.Contains(h.m.activity.View(), "cannot overwrite the source file") {
+		t.Fatalf("error = %q", h.m.activity.View())
 	}
 	if _, err := h.notes.Get(context.Background(), h.path); err != nil {
 		t.Fatalf("source note is no longer readable: %v", err)

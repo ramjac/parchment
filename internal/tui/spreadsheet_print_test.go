@@ -72,8 +72,8 @@ func TestSpreadsheetPDFExportCancellationAndSourceProtection(t *testing.T) {
 	m.pdfInput.SetValue(h.path)
 	h.key("enter")
 	h.key("y")
-	if !strings.Contains(m.errMessage, "cannot overwrite the source file") {
-		t.Fatalf("missing source protection error: %s", m.errMessage)
+	if !strings.Contains(m.activity.View(), "cannot overwrite the source file") {
+		t.Fatalf("missing source protection error: %s", m.activity.View())
 	}
 	if saved, err := os.ReadFile(h.path); err != nil || !bytes.Equal(saved, original) {
 		t.Fatalf("source changed: %v", err)
@@ -84,9 +84,9 @@ func TestSpreadsheetPDFExportCancellationAndSourceProtection(t *testing.T) {
 		t.Fatal("export did not start")
 	}
 	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	_, _ = m.Update(cmd())
-	if m.pending || m.pdfPending || m.status != "PDF export cancelled" {
-		t.Fatalf("cancellation state: pending=%v pdfPending=%v status=%q", m.pending, m.pdfPending, m.status)
+	_, _ = m.Update(firstCmdMsg(cmd))
+	if m.pending || m.pdfPending || !strings.Contains(m.activity.View(), "PDF export cancelled") {
+		t.Fatalf("cancellation state: pending=%v pdfPending=%v activity=%q", m.pending, m.pdfPending, m.activity.View())
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("cancelled export created output: %v", err)

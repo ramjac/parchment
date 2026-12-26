@@ -80,7 +80,7 @@ func TestLegacyNoteRecoveryRetainsBytesAndUnrepresentableEdits(t *testing.T) {
 	h.run(h.m.openFile(artifact.NoteKind))
 	h.typeText("😀")
 	h.key("ctrl+s")
-	if h.m.errMessage == "" || !h.m.dirty() {
+	if h.m.activity.View() == "" || !h.m.dirty() {
 		t.Fatal("unrepresentable edit was not retained")
 	}
 	h.run(h.m.saveNoteRecovery(h.m.autosaveSession))
@@ -101,7 +101,7 @@ func TestLegacyNoteRecoveryRetainsBytesAndUnrepresentableEdits(t *testing.T) {
 		t.Fatalf("recover = %q, error=%q", h.m.bodyInput.Value(), h.m.errMessage)
 	}
 	h.key("ctrl+s")
-	if h.m.errMessage == "" {
+	if h.m.activity.View() == "" {
 		t.Fatal("recovered unrepresentable edit was saved")
 	}
 	got, _ := os.ReadFile(h.path)
@@ -140,7 +140,7 @@ func TestPlainNoteRecoveryCanOpenWhenChangedFileCannotDecode(t *testing.T) {
 		t.Fatalf("recovery did not warn: %q, %q", h.m.status, h.m.errMessage)
 	}
 	h.key("ctrl+s")
-	if h.m.errMessage == "" || !h.m.dirty() {
+	if h.m.activity.View() == "" || !h.m.dirty() {
 		t.Fatal("recovered draft overwrote external file")
 	}
 	got, _ := os.ReadFile(h.path)
@@ -229,7 +229,7 @@ func TestLegacyNoteDraftRecoveryOnAmbiguousExternalEdit(t *testing.T) {
 			h.m.stage, h.m.bodyInput.Value(), h.m.status, h.m.errMessage)
 	}
 	h.key("ctrl+s")
-	if h.m.errMessage == "" {
+	if h.m.activity.View() == "" {
 		t.Fatal("recovered legacy draft overwrote the ambiguous external file")
 	}
 	got, err := os.ReadFile(h.path)

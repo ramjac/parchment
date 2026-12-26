@@ -98,6 +98,7 @@ type spreadsheetAsync struct {
 	errMessage          string
 	pendingShortcut     string
 	loadedStatus        string
+	activity            activity
 	newOperationContext func() (context.Context, context.CancelFunc)
 	cancelOperation     context.CancelFunc
 }
@@ -181,6 +182,7 @@ func newSpreadsheetModel(service *spreadsheet.Service, path string, theme Theme,
 	m.newOperationContext = func() (context.Context, context.CancelFunc) {
 		return context.WithCancel(context.Background())
 	}
+	m.activity = newActivity()
 	return m
 }
 
@@ -314,6 +316,8 @@ func (m *spreadsheetModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	message = normalizeTerminalKey(message)
 	switch msg := message.(type) {
+	case activityTickMsg:
+		return m, m.activity.update(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(1, m.width-12))
@@ -335,7 +339,13 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.setBook(msg.book)
-		m.status, m.loadedStatus = m.loadedStatus, ""
+		if m.loadedStatus != "" {
+			_ = m.activity.succeed(m.loadedStatus)
+			m.loadedStatus = ""
+		} else {
+			m.activity.finish()
+		}
+		m.status = ""
 		return m, nil
 	case spreadsheetSavedMsg:
 		if msg.seq != m.seq {
@@ -349,12 +359,13 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		selecting, selectionRow, selectionColumn := m.selecting, m.selectionRow, m.selectionColumn
 		m.setBook(msg.book)
 		m.selecting, m.selectionRow, m.selectionColumn = selecting, selectionRow, selectionColumn
-		m.status = "Saved spreadsheet"
+		m.status = ""
 		m.draftStored = msg.cleanupErr != nil
+		savedText := "Saved spreadsheet"
 		if msg.cleanupErr != nil {
-			m.status += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
+			savedText += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
 		}
-		return m, nil
+		return m, m.activity.succeed(savedText)
 	case spreadsheetCloseFinishedMsg:
 		if msg.seq != m.seq {
 			return m, nil
@@ -391,6 +402,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.prepareChartFormPreview(msg)
 	case spreadsheetGridChartsMsg:
 		if msg.seq == m.gridChartSeq {
+			m.activity.finish()
 			m.gridCharts = msg.charts
 			m.gridChartInfo = msg.info
 		}
@@ -531,9 +543,11 @@ func (m *spreadsheetModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.closing = false
 			if m.pdfPending {
 				m.pdfPending = false
-				m.status, m.errMessage = "PDF export cancelled", ""
+				m.status, m.errMessage = "", ""
+				_ = m.activity.info("PDF export cancelled")
 			} else {
-				m.status, m.errMessage = "Save cancelled", ""
+				m.status, m.errMessage = "", ""
+				_ = m.activity.info("Save cancelled")
 			}
 			return m.syncAutosave()
 		} else {
@@ -606,9 +620,11 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.closing = false
 			if m.pdfPending {
 				m.pdfPending = false
-				m.status, m.errMessage = "PDF export cancelled", ""
+				m.status, m.errMessage = "", ""
+				_ = m.activity.info("PDF export cancelled")
 			} else {
-				m.status, m.errMessage = "Cancelled", ""
+				m.status, m.errMessage = "", ""
+				_ = m.activity.info("Cancelled")
 			}
 			return m.syncAutosave()
 		}
@@ -940,10 +956,11 @@ func (m *spreadsheetModel) saveWorkbook() tea.Cmd {
 	}
 	m.stopAutosave()
 	ctx, seq := m.startOperation()
-	m.status, m.errMessage = "Saving…", ""
+	m.errMessage = ""
+	tick := m.activity.start("Saving…", "Esc cancels")
 	service, expected, updated := m.service, cloneSpreadsheetState(m.baseline), cloneSpreadsheetState(m.book)
 	store, path := m.recoveryStore, m.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		book, err := service.Update(ctx, expected, updated)
 		var cleanupErr error
 		if err == nil && store != nil {
@@ -951,6 +968,7 @@ func (m *spreadsheetModel) saveWorkbook() tea.Cmd {
 		}
 		return spreadsheetSavedMsg{seq: seq, book: book, err: err, cleanupErr: cleanupErr}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *spreadsheetModel) requestEmbeddedClose() tea.Cmd {
@@ -1020,24 +1038,28 @@ func (m *spreadsheetModel) close() tea.Cmd {
 
 func (m *spreadsheetModel) load() tea.Cmd {
 	ctx, seq := m.startOperation()
-	m.status, m.errMessage = "Loading…", ""
+	m.errMessage = ""
+	tick := m.activity.start("Loading…", "Esc cancels")
 	service, path := m.service, m.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		book, err := service.Get(ctx, path)
 		return spreadsheetLoadedMsg{seq: seq, book: book, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *spreadsheetModel) history(prefix string, run func(context.Context) (string, error)) tea.Cmd {
 	ctx, seq := m.startOperation()
-	m.status, m.errMessage = "Working…", ""
-	return func() tea.Msg {
+	m.errMessage = ""
+	tick := m.activity.start("Working…", "Esc cancels")
+	op := func() tea.Msg {
 		description, err := run(ctx)
 		if err == nil {
 			description = prefix + " " + strings.ToLower(description)
 		}
 		return spreadsheetHistoryMsg{seq: seq, description: description, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *spreadsheetModel) startOperation() (context.Context, int) {
@@ -1063,16 +1085,18 @@ func (m *spreadsheetModel) cancelPending() {
 		m.seq++
 	}
 	m.finishOperation()
+	m.activity.finish()
 }
 
 func (m *spreadsheetModel) setError(prefix string, err error) {
+	m.status, m.errMessage = "", ""
 	switch {
 	case errors.Is(err, context.Canceled):
-		m.status, m.errMessage = "Cancelled", ""
+		_ = m.activity.info("Cancelled")
 	case errors.Is(err, spreadsheet.ErrNotFound):
-		m.status, m.errMessage = "", prefix+": spreadsheet not found"
+		_ = m.activity.fail(prefix + ": spreadsheet not found")
 	default:
-		m.status, m.errMessage = "", prefix+": "+err.Error()
+		_ = m.activity.fail(prefix + ": " + err.Error())
 	}
 }
 
@@ -1790,6 +1814,9 @@ func (m *spreadsheetModel) handleSheetTabClick(x int) bool {
 }
 
 func (m *spreadsheetModel) renderStatus() string {
+	if view := m.activity.View(); view != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
+	}
 	status := m.status
 	if m.errMessage != "" {
 		status = "Error: " + m.errMessage

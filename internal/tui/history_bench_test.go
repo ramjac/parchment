@@ -310,7 +310,7 @@ func BenchmarkHistoryPresentation(b *testing.B) {
 			if cmd == nil {
 				b.Fatalf("presentation save did not start: %s", model.errMessage)
 			}
-			_, _ = model.Update(cmd())
+			_, _ = model.Update(firstCmdMsg(cmd))
 			if model.errMessage != "" || model.editing {
 				b.Fatalf("presentation save failed: %s", model.errMessage)
 			}

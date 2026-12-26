@@ -389,6 +389,7 @@ type documentsScreen struct {
 	canRedo                   bool
 	status                    string
 	errMessage                string
+	activity                  activity
 
 	theme               Theme
 	newOperationContext func() (context.Context, context.CancelFunc)
@@ -454,6 +455,7 @@ func newDocumentsScreen(service *document.Service, path string, newContext func(
 		documentChangesState: newDocumentChangesState(),
 		documentReaderState:  newDocumentReaderState(),
 		newOperationContext:  newContext,
+		activity:             newActivity(),
 	}
 }
 
@@ -539,6 +541,8 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		return cmd
 	}
 	switch msg := message.(type) {
+	case activityTickMsg:
+		return s.activity.update(msg)
 	case documentDraftDiscardedMsg:
 		s.draftDiscarded(msg)
 	case documentAutosaveTickMsg:
@@ -659,20 +663,23 @@ func (s *documentsScreen) documentSaved(msg documentSavedMsg) tea.Cmd {
 	s.applyHistoryAvailability(msg.history)
 	if msg.err != nil {
 		if errors.Is(msg.err, context.Canceled) {
-			s.errMessage, s.status = "", "Save cancelled; unsaved changes remain"
-		} else {
-			s.errMessage = msg.err.Error()
+			s.errMessage, s.status = "", ""
+			return tea.Batch(s.activity.info("Save cancelled; unsaved changes remain"), s.resumeAutosave())
 		}
+		s.errMessage = ""
+		s.activity.fail(msg.err.Error())
 		return s.resumeAutosave()
 	}
 	s.body.ResetHistory()
 	s.markSaved(msg.document)
-	s.errMessage, s.status = "", "Saved “"+msg.document.Title+"”"
+	s.errMessage, s.status = "", ""
+	savedText := "Saved “" + msg.document.Title + "”"
 	if msg.cleanupErr != nil {
-		s.status += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
+		savedText += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
 	}
+	successCmd := s.activity.succeed(savedText)
 	s.applyHistoryAvailability(msg.history)
-	return s.resumeAutosave()
+	return tea.Batch(successCmd, s.resumeAutosave())
 }
 
 func (s *documentsScreen) documentReloaded(msg documentReloadedMsg) tea.Cmd {
@@ -680,7 +687,8 @@ func (s *documentsScreen) documentReloaded(msg documentReloadedMsg) tea.Cmd {
 	s.pending = false
 	s.applyHistoryAvailability(msg.history)
 	if msg.err != nil {
-		s.errMessage = msg.err.Error()
+		s.errMessage = ""
+		s.activity.fail(msg.err.Error())
 		return s.resumeAutosave()
 	}
 	if !s.dirty() || msg.showChanges {
@@ -711,21 +719,25 @@ func (s *documentsScreen) documentReloaded(msg documentReloadedMsg) tea.Cmd {
 	} else if s.reviewing {
 		s.setChangeReviewContent()
 	}
-	s.errMessage, s.status = "", msg.description
+	s.errMessage, s.status = "", ""
+	reloaded := msg.description
 	if msg.cleanupErr != nil {
-		s.status += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
+		reloaded += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
 	}
+	successCmd := s.activity.succeed(reloaded)
 	s.applyHistoryAvailability(msg.history)
-	return tea.Batch(readerCmd, s.resumeAutosave())
+	return tea.Batch(successCmd, readerCmd, s.resumeAutosave())
 }
 
 func (s *documentsScreen) documentChangesLoaded(msg documentChangesLoadedMsg) {
 	s.finishOperation()
 	s.pending = false
 	if msg.err != nil {
-		s.errMessage = msg.err.Error()
+		s.errMessage = ""
+		s.activity.fail(msg.err.Error())
 		return
 	}
+	s.activity.finish()
 	s.changes = msg.document.TrackedChanges
 	s.reviewSnapshot = msg.document
 	s.selectedChange = max(min(s.selectedChange, len(s.changes)-1), 0)
@@ -737,11 +749,12 @@ func (s *documentsScreen) imageLoaded(msg imageLoadedMsg) tea.Cmd {
 	s.finishOperation()
 	s.pending = false
 	if errors.Is(msg.err, context.Canceled) {
-		s.errMessage, s.status = "", "Image insert cancelled"
-		return nil
+		s.errMessage, s.status = "", ""
+		return s.activity.info("Image insert cancelled")
 	}
 	if msg.err != nil {
-		s.errMessage = msg.err.Error()
+		s.errMessage = ""
+		s.activity.fail(msg.err.Error())
 		return nil
 	}
 	s.errMessage = ""
@@ -751,10 +764,10 @@ func (s *documentsScreen) imageLoaded(msg imageLoadedMsg) tea.Cmd {
 		s.imagesDirty = true
 	}
 	s.insertBlock(artifact.ImageMarkdown(msg.alt, msg.image.Name))
-	s.status = "Inserted image " + msg.image.Name
+	successCmd := s.activity.succeed("Inserted image " + msg.image.Name)
 	cmd := s.focusBody()
 	s.layoutEditor()
-	return cmd
+	return tea.Batch(successCmd, cmd)
 }
 
 func (s *documentsScreen) exportPDF(path string, overwrite bool) tea.Cmd {
@@ -780,11 +793,13 @@ func (s *documentsScreen) exportPDF(path string, overwrite bool) tea.Cmd {
 		(s.snapshot.Tracking && (!s.body.ContentEqualsSaved() || s.workbookDirty))
 	ctx := s.startOperation()
 	s.pending = true
-	s.status, s.errMessage = "Exporting PDF…", ""
+	s.errMessage = ""
+	tick := s.activity.start("Exporting PDF…", "Ctrl+C cancels")
 	store, source := s.pdfStore, s.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		return documentPDFExportedMsg{pdfExportResult: writePDF(ctx, store, path, source, d, overwrite), tracked: tracked}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (s *documentsScreen) documentPDFExported(msg documentPDFExportedMsg) tea.Cmd {
@@ -792,22 +807,27 @@ func (s *documentsScreen) documentPDFExported(msg documentPDFExportedMsg) tea.Cm
 	s.pending = false
 	switch {
 	case errors.Is(msg.err, context.Canceled):
-		s.errMessage, s.status = "", "PDF export cancelled"
+		s.errMessage, s.status = "", ""
+		return tea.Batch(s.activity.info("PDF export cancelled"), s.resumeAutosave())
 	case errors.Is(msg.err, fs.ErrExist):
 		s.errMessage, s.status = "", ""
+		s.activity.finish()
 		s.pdfOverwritePath = msg.path
 		return s.openPrompt(promptPDFOverwrite, "PDF exists. Overwrite? [y/N] ", "")
 	case msg.err != nil:
-		s.errMessage, s.status = "PDF export failed: "+msg.err.Error(), ""
+		s.errMessage, s.status = "", ""
+		s.activity.fail("PDF export failed: " + msg.err.Error())
 	default:
 		s.lastPDFPath = msg.path
-		s.errMessage, s.status = "", "PDF exported to "+msg.path
+		s.errMessage, s.status = "", ""
+		exported := "PDF exported to " + msg.path
 		if msg.tracked {
-			s.status += " (pending tracked changes not exported)"
+			exported += " (pending tracked changes not exported)"
 		}
 		if msg.warning != nil {
-			s.status += " (could not remember PDF path: " + msg.warning.Error() + ")"
+			exported += " (could not remember PDF path: " + msg.warning.Error() + ")"
 		}
+		return tea.Batch(s.activity.succeed(exported), s.resumeAutosave())
 	}
 	return s.resumeAutosave()
 }
@@ -847,11 +867,13 @@ func (s *documentsScreen) loadChanges() tea.Cmd {
 	}
 	s.pending = true
 	ctx := s.startOperation()
+	tick := s.activity.start("Loading changes…", "Ctrl+C cancels")
 	service, path := s.service, s.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		d, err := service.Get(ctx, path)
 		return documentChangesLoadedMsg{document: d, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 // reload runs an operation that changes the file, then reads the document and
@@ -861,8 +883,9 @@ func (s *documentsScreen) reload(showChanges bool, run func(context.Context) (st
 	s.pending = true
 	s.errMessage = ""
 	ctx := s.startOperation()
+	tick := s.activity.start("Working…", "Ctrl+C cancels")
 	service, path := s.service, s.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		description, err := run(ctx)
 		if err != nil {
 			return documentReloadedMsg{
@@ -883,6 +906,7 @@ func (s *documentsScreen) reload(showChanges bool, run func(context.Context) (st
 			showChanges: showChanges, err: err,
 		}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (s *documentsScreen) updateChangesKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -1168,9 +1192,12 @@ func (s *documentsScreen) statusLine() string {
 	if s.canRedo || s.body.CanRedo() {
 		redo = "redo available"
 	}
-	message := s.status
-	if s.errMessage != "" {
-		message = "Error: " + s.errMessage
+	message := s.activity.View()
+	if message == "" {
+		message = s.status
+		if s.errMessage != "" {
+			message = "Error: " + s.errMessage
+		}
 	}
 	if message == "" {
 		message = "Ready"
