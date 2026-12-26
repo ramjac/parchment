@@ -504,6 +504,17 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 }
 
 func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
+	if m.stage == stageNote && !m.pending && m.pdfPrompt == promptNone && !m.find.active && msg.Y == 0 && msg.Action == mousePress && msg.Button == mouseLeft {
+		if wantEdit, ok := editPreviewTabHit(msg.X, m.width, "parchment  ·  "+sanitizeTerminalLine(m.path), !m.previewing); ok && wantEdit != !m.previewing {
+			if wantEdit {
+				return m, m.enterEdit()
+			}
+			m.enterPreview(m.width, m.height)
+			m.searchPreview(m.find.query())
+			return m, nil
+		}
+		return m, nil
+	}
 	if m.stage == stageNote && !m.pending && !m.previewing && m.pdfPrompt == promptNone {
 		mouseMsg := msg
 		mouseMsg.Y = msg.Y - 3
@@ -679,7 +690,7 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.find.active {
 		return m.updateFindKey(msg)
 	}
-	if key != "esc" && key != "ctrl+c" {
+	if key != "esc" && key != "ctrl+c" && key != "q" {
 		m.discardWarning = false
 	}
 	if m.previewing {
@@ -703,10 +714,12 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 		switch key {
 		case "ctrl+p":
 			return m.openNotePDFPrompt()
-		case "esc", "f5", "q":
-			m.previewing = false
+		case "esc", "f5":
+			return m.enterEdit()
+		case "q":
+			return m.requestClose("q")
 		case "ctrl+c":
-			return m.requestClose()
+			return m.requestClose("Ctrl+C")
 		default:
 			m.preview, _ = m.preview.Update(msg)
 		}
@@ -723,16 +736,15 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.bodyInput, cmd = m.bodyInput.Update(msg)
 			return cmd
 		}
-		return m.requestClose()
+		return m.requestClose("Ctrl+C")
 	case "esc":
-		return m.requestClose()
+		return m.requestClose("Esc")
 	case "ctrl+s":
 		m.stopAutosave()
 		m.pending = true
 		return m.saveNote()
 	case "f5":
-		m.previewing = true
-		m.resizePreview()
+		m.enterPreview(m.width, m.height)
 		m.searchPreview(m.find.query())
 		return nil
 	case "ctrl+z", "ctrl+r", "ctrl+y", "ctrl+shift+z":
@@ -759,10 +771,11 @@ func (m *Model) updateNoteInput(msg tea.Msg) tea.Cmd {
 }
 
 // requestClose quits, first asking for confirmation when edits are unsaved.
-func (m *Model) requestClose() tea.Cmd {
+// again names the key whose second press confirms the close.
+func (m *Model) requestClose(again string) tea.Cmd {
 	if m.dirty() && !m.discardWarning {
 		m.discardWarning = true
-		m.status = "Unsaved changes: Ctrl+S saves, Esc again discards and quits"
+		m.status = "Unsaved changes: Ctrl+S saves, " + again + " again discards and quits"
 		return nil
 	}
 	return m.close()
@@ -970,12 +983,13 @@ func (m Model) viewContent() string {
 	case stagePresentation:
 		return m.deck.View().Content
 	}
+	header = withEditPreviewTabs(header, m.width, !m.previewing)
 	state := "Editing note"
 	if m.dirty() {
 		state += " • unsaved"
 	}
 	if m.previewing {
-		shortcuts := ansi.Truncate("Preview  ·  Ctrl+P PDF  ·  ↑/↓ scroll  ·  Esc returns to the editor", m.width, "…")
+		shortcuts := ansi.Truncate("Preview  ·  F5 Edit  ·  Ctrl+P PDF  ·  ↑/↓ scroll  ·  Esc Edit  ·  q quit", m.width, "…")
 		content := m.preview.View()
 		if m.pdfPrompt != promptNone {
 			content = m.pdfInput.View() + "\n" + content
@@ -986,7 +1000,7 @@ func (m Model) viewContent() string {
 		}
 		return chromeLayout(m.width, m.height, header, shortcuts, content, status, m.theme.BorderColor)
 	}
-	shortcuts := ansi.Truncate(state+"  ·  Ctrl+F find  ·  Ctrl+S saves  ·  Ctrl+P PDF  ·  F5 preview  ·  Ctrl+Z/Ctrl+R undo/redo  ·  Esc quits", m.width, "…")
+	shortcuts := ansi.Truncate(state+"  ·  Ctrl+F find  ·  Ctrl+S saves  ·  Ctrl+P PDF  ·  F5 Preview  ·  Ctrl+Z/Ctrl+R undo/redo  ·  Esc quits", m.width, "…")
 	content := m.bodyInput.View()
 	if m.pdfPrompt != promptNone {
 		content = m.pdfInput.View() + "\n" + content

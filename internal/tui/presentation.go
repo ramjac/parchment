@@ -88,6 +88,9 @@ type presentationEditorState struct {
 	editing        bool
 	editor         editor.Model
 	discardWarning bool
+	// editLoaded reports that the editor buffer holds a draft (fresh or
+	// recovered) that tab switches must preserve instead of reloading.
+	editLoaded bool
 }
 
 type renderedPresentationImage struct {
@@ -412,6 +415,16 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		return m, cmd
 	case mouseEvent:
+		if msg.Y == 0 && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
+			m.embeddedEditor == nil && msg.Action == mousePress && msg.Button == mouseLeft {
+			if wantEdit, ok := editPreviewTabHit(msg.X, m.width, m.plainHeader(), m.editing); ok && wantEdit != m.editing {
+				if wantEdit {
+					return m, m.enterEdit()
+				}
+				m.switchToPreview()
+			}
+			return m, nil
+		}
 		if m.editing && !m.pending && m.pdfPrompt == promptNone {
 			mouseMsg := msg
 			mouseMsg.Y = msg.Y - 2
@@ -442,7 +455,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 					if !found {
 						line, column = preferredLine, 0
 					}
-					cmd := m.beginEdit()
+					cmd := m.enterEdit()
 					m.editor.SetCursorAtRow(editor.Point{Line: line, Col: column}, row-m.scroll)
 					return m, cmd
 				}
@@ -477,7 +490,7 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 		m.cancelPending()
-		return tea.Quit
+		return m.requestClose("Ctrl+C")
 	}
 	if m.pending {
 		if key == "esc" {
@@ -505,6 +518,8 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.openPDFPrompt()
 	case "ctrl+s":
 		return m.save()
+	case "f5":
+		return m.toggleTab()
 	case "ctrl+shift+e":
 		return m.openEmbeddedSpreadsheet()
 	case "ctrl+z", "ctrl+r", "ctrl+y", "ctrl+shift+z":
@@ -521,13 +536,8 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return m.history("Redid", m.service.Redo)
 	case "esc":
-		if m.dirty() && !m.discardWarning {
-			m.discardWarning = true
-			m.status, m.errMessage = "Unsaved changes: esc again discards, ctrl+s saves", ""
-			return nil
-		}
-		m.leaveEditor()
-		m.status, m.errMessage = "Edit cancelled", ""
+		m.switchToPreview()
+		m.status, m.errMessage = "", ""
 		return nil
 	}
 	m.discardWarning = false
@@ -573,6 +583,9 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.active && !isPresentationPageNavigationKey(key, m.find.visible) {
 		m.cancelPageTransition()
 	}
+	if key != "q" && key != "esc" && key != "ctrl+c" {
+		m.discardWarning = false
+	}
 	if m.find.visible && !m.pending {
 		switch key {
 		case "n":
@@ -588,10 +601,10 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch key {
 	case "ctrl+c":
 		m.cancelPending()
-		return tea.Quit
+		return m.requestClose("Ctrl+C")
 	case "q":
 		m.cancelPending()
-		return m.close()
+		return m.requestClose("q")
 	case "esc":
 		if m.pending {
 			pdfPending := m.pdfPending
@@ -603,16 +616,24 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		m.cancelPending()
-		return m.close()
+		return m.requestClose("Esc")
 	}
 	if m.pending {
 		m.status = "Working… (esc cancels)"
 		return nil
 	}
 	if key == "r" {
+		if m.dirty() {
+			m.status = "Unsaved changes: Ctrl+S saves before reloading"
+			return nil
+		}
 		return m.load()
 	}
 	if !m.loaded {
+		return nil
+	}
+	if m.dirty() && (key == "f" || key == "u" || key == "ctrl+z" || key == "ctrl+r" || key == "ctrl+y" || key == "ctrl+shift+z") {
+		m.status = "Unsaved changes: save or discard before changing the saved file"
 		return nil
 	}
 	if key == "/" || key == "ctrl+f" {
@@ -622,6 +643,8 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch key {
 	case "ctrl+p":
 		return m.openPDFPrompt()
+	case "f5":
+		return m.toggleTab()
 	case "right", "l", "n", "space", "pgdown":
 		return m.navigateToPage(m.page + 1)
 	case "left", "h", "p", "pgup":
@@ -659,7 +682,7 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 			return presentationSavedMsg{seq: seq, item: item, err: err}
 		}
 	case "enter", "e":
-		return m.beginEdit()
+		return m.enterEdit()
 	case "u", "ctrl+z":
 		return m.history("Undid", m.service.Undo)
 	case "ctrl+r", "ctrl+y", "ctrl+shift+z":
@@ -831,7 +854,7 @@ func (m *presentationModel) beginEdit() tea.Cmd {
 			line, col, row = mappedLine, mappedCol, mappedRow
 		}
 	}
-	m.editing, m.discardWarning = true, false
+	m.editing, m.discardWarning, m.editLoaded = true, false, true
 	m.status, m.errMessage = "", ""
 	m.editor.SetValue(m.item.Source)
 	m.editor.MarkContentSaved()
@@ -843,7 +866,7 @@ func (m *presentationModel) beginEdit() tea.Cmd {
 }
 
 func (m *presentationModel) restoreDraft(source string, workbook spreadsheet.Workbook) tea.Cmd {
-	m.editing, m.discardWarning = true, false
+	m.editing, m.discardWarning, m.editLoaded = true, false, true
 	m.errMessage = ""
 	m.draftStored = true
 	m.editor.SetValue(source)
@@ -872,8 +895,51 @@ func (m *presentationModel) openEmbeddedSpreadsheet() tea.Cmd {
 	return cmd
 }
 
+// enterEdit switches to the Edit tab. A loaded draft is restored with its
+// cursor, selection, and workbook untouched; otherwise the editor starts
+// from the saved source at the current slide.
+func (m *presentationModel) enterEdit() tea.Cmd {
+	if !m.editLoaded {
+		return m.beginEdit()
+	}
+	m.editing, m.discardWarning = true, false
+	m.status, m.errMessage = "", ""
+	m.startAutosaveSession()
+	return tea.Batch(m.editor.Focus(), m.scheduleAutosave(m.autosaveSession))
+}
+
+// switchToPreview switches to the Preview tab on the slide containing the
+// cursor, preserving the editor draft, workbook, and recovery state.
+func (m *presentationModel) switchToPreview() {
+	m.goToPage(pageForSourceLine(m.editor.Value(), m.editor.Cursor.Line))
+	m.editing, m.discardWarning = false, false
+	m.editor.Blur()
+	m.stopAutosave()
+}
+
+// toggleTab switches between the Edit and Preview tabs.
+func (m *presentationModel) toggleTab() tea.Cmd {
+	if m.editing {
+		m.switchToPreview()
+		return nil
+	}
+	return m.enterEdit()
+}
+
+// requestClose closes the presentation, first asking for confirmation when
+// the draft has unsaved edits from either tab. again names the key whose
+// second press confirms the close.
+func (m *presentationModel) requestClose(again string) tea.Cmd {
+	if m.dirty() && !m.discardWarning {
+		m.discardWarning = true
+		m.status, m.errMessage = "Unsaved changes: Ctrl+S saves, "+again+" again discards and closes", ""
+		return nil
+	}
+	return m.close()
+}
+
 func (m *presentationModel) dirty() bool {
-	if !m.editing {
+	if !m.editing && !m.editLoaded {
 		return false
 	}
 	if !m.editor.ContentEqualsSaved() || m.workbookDirty {
@@ -1575,7 +1641,7 @@ func (m *presentationModel) imageViewState() presentationImageViewState {
 	}
 }
 
-func (m *presentationModel) renderHeader(chrome lipgloss.Style) string {
+func (m *presentationModel) plainHeader() string {
 	header := "Presentation"
 	if m.loaded {
 		header = sanitizeTerminalLine(m.deck.Title)
@@ -1588,7 +1654,12 @@ func (m *presentationModel) renderHeader(chrome lipgloss.Style) string {
 	if m.path != "" {
 		header += "  " + sanitizeTerminalLine(m.path)
 	}
-	return chrome.Render(runewidth.Truncate(header, m.width, "…"))
+	return header
+}
+
+func (m *presentationModel) renderHeader(chrome lipgloss.Style) string {
+	header := withEditPreviewTabs(m.plainHeader(), m.width, m.editing)
+	return chrome.Render(runewidth.Truncate(header, max(m.width, 1), "…"))
 }
 
 func (m *presentationModel) renderSlideContent() string {
@@ -1659,14 +1730,17 @@ func (m *presentationModel) renderStatus() string {
 		} else {
 			status = fmt.Sprintf("Slide %d of %d", m.page, len(m.deck.Slides))
 		}
+		if m.dirty() {
+			status = "Unsaved changes • " + status
+		}
 	}
 	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, "…")
 }
 
 func (m *presentationModel) renderHelp(muted lipgloss.Style) string {
-	help := "ctrl+p PDF • ←/→ slide • ↑/↓ scroll • e edit • s notes • f font • u undo • ctrl+r redo • r reload • esc/q quit"
+	help := "ctrl+p PDF • ←/→ slide • ↑/↓ scroll • F5 Edit • e edit • s notes • f font • u undo • ctrl+r redo • r reload • esc/q quit"
 	if m.editing {
-		help = "ctrl+f find • ctrl+p PDF • ctrl+s save • esc cancel • ctrl+c quit • ctrl+shift+e sheet"
+		help = "ctrl+f find • ctrl+p PDF • ctrl+s save • F5 Preview • esc Preview • ctrl+c quit • ctrl+shift+e sheet"
 	} else if !m.loaded {
 		help = "r retry • esc/q quit"
 	}

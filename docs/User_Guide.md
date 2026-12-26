@@ -105,10 +105,13 @@ parchment note print ~/Documents/ideas.md
 parchment note print ~/Documents/ideas.md --format pdf -o ideas.pdf
 ```
 
-In the note editor, `Ctrl+S` saves, `F5` toggles a rendered Markdown preview,
-`Ctrl+F` finds text, and `Ctrl+Z` / `Ctrl+R` undo and redo. Preview is a view
-of the source; it does not replace the Markdown saved in the file. `Ctrl+P`
-exports the current text, including unsaved edits, to PDF.
+In the note editor, `Ctrl+S` saves, `F5` toggles between the Edit and Preview
+tabs (or click the tab in the header), `Ctrl+F` finds text, and `Ctrl+Z` /
+`Ctrl+R` undo and redo. Preview is a view of the source; it does not replace
+the Markdown saved in the file. Switching tabs keeps unsaved edits and the
+editor cursor; `Esc` in Preview returns to Edit, and `q` or `Ctrl+C` asks
+before discarding unsaved changes. `Ctrl+P` exports the current text,
+including unsaved edits, to PDF.
 
 ### External plain-text notes
 
@@ -476,6 +479,11 @@ it does not affect terminal output.
 Embedded spreadsheet sheets appear as bounded tables in text output. PDF
 views render embedded charts graphically; DOCX and ODT document export uses
 visible static approximations and emits a warning for each embedded object.
+In the viewer, the slide view is the Preview tab and the Markdown source
+editor is the Edit tab. `F5` or a click on the header tab switches between
+them, keeping unsaved edits, the editor cursor, and the active slide;
+recovered drafts open in Edit. `Esc` in Edit returns to Preview, and `q`,
+`Esc`, or `Ctrl+C` in Preview asks before discarding unsaved changes.
 Slide navigation animates between text-only slides; slides with embedded images
 and terminals smaller than 40×10 switch immediately.
 
