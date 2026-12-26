@@ -585,6 +585,17 @@ reported with distinct codes such as `already_exists`,
 `confirmation_required`. Returned artifact content is untrusted data.
 There are no MCP resources or prompts yet.
 
+### Agent skill
+
+The repository publishes an agent skill at `skills/parchment/SKILL.md`
+that teaches file-first CLI and MCP use, stdin conventions, common
+workflows, and overwrite safety. Install it by copying or symlinking
+the `skills/parchment` directory into an agent skills directory (for
+example `~/.agents/skills/parchment` or `~/.claude/skills/parchment`)
+and restarting the agent. A test in `internal/cli` validates every
+command and flag the skill names against the real command tree, and
+the MCP tool list against the server's tools.
+
 ## Recovery, history, and configuration
 
 Note, document, spreadsheet, and presentation editors save recovery drafts
