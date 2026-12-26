@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -547,24 +548,33 @@ func queryHistory[T any](r *Repository, ctx context.Context, path string, query 
 }
 
 func (r *Repository) CanUndo(ctx context.Context, path string) (bool, error) {
-	return queryHistory(r, ctx, path, func(manifest history.Manifest) (bool, error) {
+	start := time.Now()
+	result, err := queryHistory(r, ctx, path, func(manifest history.Manifest) (bool, error) {
 		return len(manifest.Entries) > 0 && manifest.HeadIndex > 0, nil
 	})
+	logRepo(slog.LevelDebug, "history", path, start, err, "action", "can-undo")
+	return result, err
 }
 
 func (r *Repository) CanRedo(ctx context.Context, path string) (bool, error) {
-	return queryHistory(r, ctx, path, func(manifest history.Manifest) (bool, error) {
+	start := time.Now()
+	result, err := queryHistory(r, ctx, path, func(manifest history.Manifest) (bool, error) {
 		return len(manifest.Entries) > 0 && manifest.HeadIndex < len(manifest.Entries)-1, nil
 	})
+	logRepo(slog.LevelDebug, "history", path, start, err, "action", "can-redo")
+	return result, err
 }
 
 func (r *Repository) Log(ctx context.Context, path string) ([]history.Entry, int, error) {
+	start := time.Now()
 	manifest, err := queryHistory(r, ctx, path, func(manifest history.Manifest) (history.Manifest, error) {
 		return manifest, nil
 	})
 	if err != nil {
+		logRepo(slog.LevelInfo, "history", path, start, err, "action", "log")
 		return nil, 0, err
 	}
+	logRepo(slog.LevelDebug, "history", path, start, nil, "action", "log", "entries", len(manifest.Entries))
 	return manifest.Entries, manifest.HeadIndex, nil
 }
 
@@ -577,6 +587,7 @@ func (r *Repository) Redo(ctx context.Context, path string) (string, error) {
 }
 
 func (r *Repository) moveHistoryHead(ctx context.Context, path string, delta int) (description string, resultErr error) {
+	start := time.Now()
 	err := r.withLock(ctx, func() error {
 		canonical, dir, err := r.historyPaths(path)
 		if err != nil {
@@ -629,10 +640,16 @@ func (r *Repository) moveHistoryHead(ctx context.Context, path string, delta int
 		}
 		return nil
 	})
+	action := "redo"
+	if delta < 0 {
+		action = "undo"
+	}
+	logRepo(slog.LevelInfo, "history", path, start, err, "action", action)
 	return description, err
 }
 
 func (r *Repository) Restore(ctx context.Context, path, stepID string) (string, error) {
+	start := time.Now()
 	var description string
 	err := r.withLock(ctx, func() error {
 		canonical, dir, err := r.historyPaths(path)
@@ -727,6 +744,7 @@ func (r *Repository) Restore(ctx context.Context, path, stepID string) (string, 
 		description = targetEntry.Description
 		return nil
 	})
+	logRepo(slog.LevelInfo, "history", path, start, err, "action", "restore", "step", stepID)
 	return description, err
 }
 
@@ -874,7 +892,8 @@ func (r *Repository) recoverHistoryJournal(ctx context.Context, path, dir string
 }
 
 func (r *Repository) Clean(ctx context.Context, path string) error {
-	return r.withLock(ctx, func() error {
+	start := time.Now()
+	err := r.withLock(ctx, func() error {
 		_, dir, err := r.historyPaths(path)
 		if err != nil {
 			return err
@@ -887,10 +906,13 @@ func (r *Repository) Clean(ctx context.Context, path string) error {
 		}
 		return r.gcUnlocked(ctx)
 	})
+	logRepo(slog.LevelInfo, "history", path, start, err, "action", "clean")
+	return err
 }
 
 func (r *Repository) CleanAll(ctx context.Context) error {
-	return r.withLock(ctx, func() error {
+	start := time.Now()
+	err := r.withLock(ctx, func() error {
 		root := r.historyDir()
 		if err := ensureDirectory(root); err != nil {
 			return fmt.Errorf("inspect history directory: %w", err)
@@ -909,10 +931,15 @@ func (r *Repository) CleanAll(ctx context.Context) error {
 		}
 		return r.gcUnlocked(ctx)
 	})
+	logRepo(slog.LevelInfo, "history", "", start, err, "action", "clean-all")
+	return err
 }
 
 func (r *Repository) GC(ctx context.Context) error {
-	return r.withLock(ctx, func() error { return r.gcUnlocked(ctx) })
+	start := time.Now()
+	err := r.withLock(ctx, func() error { return r.gcUnlocked(ctx) })
+	logRepo(slog.LevelInfo, "history", "", start, err, "action", "gc")
+	return err
 }
 
 func (r *Repository) gcUnlocked(ctx context.Context) error {

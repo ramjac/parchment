@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"time"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/artifactfile"
@@ -31,6 +33,13 @@ type documentFileData struct {
 
 // GetDocument reads the document stored at path, including embedded images.
 func (r *Repository) GetDocument(ctx context.Context, path string) (document.Document, error) {
+	start := time.Now()
+	result, err := r.getDocument(ctx, path)
+	logRepo(slog.LevelDebug, "open", path, start, err, "kind", "document")
+	return result, err
+}
+
+func (r *Repository) getDocument(ctx context.Context, path string) (document.Document, error) {
 	if err := ctx.Err(); err != nil {
 		return document.Document{}, err
 	}

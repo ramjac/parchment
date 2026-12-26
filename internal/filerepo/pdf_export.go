@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const pdfPathStateFile = "last-pdf-path"
@@ -57,7 +59,8 @@ func (r *Repository) WriteTextExport(ctx context.Context, path, source string, d
 }
 
 func (r *Repository) writeExport(ctx context.Context, format, path, source string, data []byte, overwrite bool) error {
-	return r.withLock(ctx, func() error {
+	start := time.Now()
+	err := r.withLock(ctx, func() error {
 		target, err := resolve(path)
 		if err != nil {
 			return err
@@ -87,4 +90,6 @@ func (r *Repository) writeExport(ctx context.Context, format, path, source strin
 		}
 		return writeAtomic(ctx, target, data, info.Mode().Perm())
 	})
+	logRepo(slog.LevelInfo, "export", path, start, err, "format", format)
+	return err
 }
