@@ -68,11 +68,31 @@ func newDocumentCreateCmd(streams output) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			body, _, err := bodyFromFlags(cmd)
+			body, bodyChanged, err := bodyFromFlags(cmd)
 			if err != nil {
 				return err
 			}
 			layout := document.DefaultLayout()
+			if templateChanged(cmd) {
+				if bodyChanged {
+					return fmt.Errorf("--template cannot be combined with --body or --body-file")
+				}
+				templatePath, err := resolveTemplate(cmd, args[0])
+				if err != nil {
+					return err
+				}
+				if templateDoc, err := service.Get(cmd.Context(), templatePath); err == nil {
+					body, layout = templateDoc.Body, templateDoc.Layout
+				} else if isPlainTemplate(err) {
+					raw, err := readTemplateRaw(cmd, templatePath)
+					if err != nil {
+						return err
+					}
+					body = raw
+				} else {
+					return err
+				}
+			}
 			if err := applyLayoutFlags(cmd, &layout); err != nil {
 				return err
 			}
@@ -89,6 +109,7 @@ func newDocumentCreateCmd(streams output) *cobra.Command {
 		},
 	}
 	addBodyFlags(cmd)
+	addTemplateFlag(cmd)
 	addLayoutFlags(cmd)
 	addEditFlag(cmd)
 	return cmd
