@@ -144,6 +144,7 @@ type presentationModel struct {
 	// load, save, or restore of the deck item.
 	workbookDirty bool
 	loaded        bool
+	reducedMotion bool
 
 	recoveryStore       recovery.Store
 	autosaveScheduler   func(session uint64) tea.Cmd
@@ -457,7 +458,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 				if wantEdit {
 					return m, m.enterEdit()
 				}
-				m.switchToPreview()
+				return m, m.switchToPreview()
 			}
 			return m, nil
 		}
@@ -516,6 +517,9 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 
 func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	if m.active && key != "f5" && key != "esc" {
+		m.cancelPageTransition()
+	}
 	if m.find.active {
 		return m.updateFindKey(msg)
 	}
@@ -573,9 +577,9 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return m.history("Redid", m.service.Redo)
 		case "previewEsc":
-			m.switchToPreview()
+			cmd := m.switchToPreview()
 			m.status, m.errMessage = "", ""
-			return nil
+			return cmd
 		}
 		return nil
 	}
@@ -619,7 +623,8 @@ func (m *presentationModel) updateFindKey(msg tea.Msg) tea.Cmd {
 
 func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
-	if m.active && !isPresentationPageNavigationKey(key, m.find.visible) {
+	if m.active && !isPresentationPageNavigationKey(key, m.find.visible) &&
+		key != "enter" && key != "e" && key != "f5" {
 		m.cancelPageTransition()
 	}
 	if key != "q" && key != "esc" && key != "ctrl+c" {
@@ -773,8 +778,7 @@ func (m *presentationModel) navigateToPage(page int) tea.Cmd {
 	fromPage := m.page
 	outgoing := ""
 	// Terminal image placements cannot be composited safely as text frames.
-	animate := !m.editing && m.loaded && m.width >= 40 && m.height >= 10 &&
-		!m.pageHasImageDirectiveAt(fromPage) && !m.pageHasImageDirectiveAt(page)
+	animate := !m.editing && m.canAnimate(m.pageHasImageDirectiveAt(fromPage) || m.pageHasImageDirectiveAt(page))
 	if animate {
 		outgoing = m.renderSlideContent()
 	}
@@ -784,6 +788,24 @@ func (m *presentationModel) navigateToPage(page int) tea.Cmd {
 		return nil
 	}
 	m.startPageTransition(outgoing, page-fromPage)
+	return m.schedulePageTransition(m.generation)
+}
+
+// canAnimate reports whether a text-frame transition may run: motion is
+// enabled, the terminal is large enough, and neither side uses graphics.
+func (m *presentationModel) canAnimate(graphics bool) bool {
+	return !m.reducedMotion && m.loaded && !graphics && m.width >= 40 && m.height >= 10 &&
+		!m.pending && m.embeddedEditor == nil && m.pdfPrompt == promptNone && !m.helpState.open
+}
+
+// startContentTransition begins a transition from a captured frame, or
+// leaves the destination shown immediately when animation is ineligible.
+func (m *presentationModel) startContentTransition(from string, direction int, graphics bool) tea.Cmd {
+	if from == "" || !m.canAnimate(graphics) {
+		m.cancelPageTransition()
+		return nil
+	}
+	m.startPageTransition(from, direction)
 	return m.schedulePageTransition(m.generation)
 }
 
@@ -948,31 +970,47 @@ func (m *presentationModel) openEmbeddedSpreadsheet() tea.Cmd {
 
 // enterEdit switches to the Edit tab. A loaded draft is restored with its
 // cursor, selection, and workbook untouched; otherwise the editor starts
-// from the saved source at the current slide.
+// from the saved source at the current slide. The switch itself is
+// immediate; only the View blends from the captured preview frame.
 func (m *presentationModel) enterEdit() tea.Cmd {
-	if !m.editLoaded {
-		return m.beginEdit()
+	if m.editing {
+		return nil
 	}
-	m.editing, m.discardWarning = true, false
-	m.status, m.errMessage = "", ""
-	m.startAutosaveSession()
-	return tea.Batch(m.editor.Focus(), m.scheduleAutosave(m.autosaveSession))
+	outgoing := m.visibleContent()
+	graphics := m.pageHasImageDirectiveAt(m.page)
+	var cmd tea.Cmd
+	if !m.editLoaded {
+		cmd = m.beginEdit()
+	} else {
+		m.editing, m.discardWarning = true, false
+		m.status, m.errMessage = "", ""
+		m.startAutosaveSession()
+		cmd = tea.Batch(m.editor.Focus(), m.scheduleAutosave(m.autosaveSession))
+	}
+	return tea.Batch(cmd, m.startContentTransition(outgoing, -1, graphics))
 }
 
 // switchToPreview switches to the Preview tab on the slide containing the
-// cursor, preserving the editor draft, workbook, and recovery state.
-func (m *presentationModel) switchToPreview() {
-	m.goToPage(pageForSourceLine(m.editor.Value(), m.editor.Cursor.Line))
+// cursor, preserving the editor draft, workbook, and recovery state. As
+// with enterEdit, the switch is immediate and only the View blends.
+func (m *presentationModel) switchToPreview() tea.Cmd {
+	if !m.editing {
+		return nil
+	}
+	outgoing := m.visibleContent()
+	destination := pageForSourceLine(m.editor.Value(), m.editor.Cursor.Line)
+	graphics := m.pageHasImageDirectiveAt(destination)
+	m.goToPage(destination)
 	m.editing, m.discardWarning = false, false
 	m.editor.Blur()
 	m.stopAutosave()
+	return m.startContentTransition(outgoing, 1, graphics)
 }
 
 // toggleTab switches between the Edit and Preview tabs.
 func (m *presentationModel) toggleTab() tea.Cmd {
 	if m.editing {
-		m.switchToPreview()
-		return nil
+		return m.switchToPreview()
 	}
 	return m.enterEdit()
 }
@@ -1654,12 +1692,7 @@ func (m *presentationModel) presentationView() string {
 	if m.width < 20 || m.height < presentationChromeLines+2 {
 		return clearImages + "Terminal too small. Press q to quit."
 	}
-	var content string
-	if m.editing {
-		content = m.editor.View()
-	} else {
-		content = m.renderSlideContent()
-	}
+	content := m.visibleContent()
 	if m.pdfPrompt != promptNone {
 		content = m.pdfPromptView() + "\n" + content
 	}
@@ -1674,6 +1707,23 @@ func (m *presentationModel) presentationView() string {
 		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.presentationFrameSpec(), m.theme)
 	}
 	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, m.presentationFrameSpec(), m.theme)
+}
+
+// visibleContent returns the content frame as currently shown: the raw
+// editor or slide frame, or the blend between the captured outgoing frame
+// and that destination while a transition is active. It never mutates
+// editor, cursor, selection, or viewport state.
+func (m *presentationModel) visibleContent() string {
+	if m.editing {
+		current := m.editor.View()
+		if !m.active {
+			return current
+		}
+		return strings.Join(presentationTransitionLines(
+			strings.Split(m.from, "\n"), strings.Split(current, "\n"),
+			max(m.width-4, 1), m.position, m.direction), "\n")
+	}
+	return m.renderSlideContent()
 }
 
 func (m *presentationModel) pageHasImageDirective() bool {
