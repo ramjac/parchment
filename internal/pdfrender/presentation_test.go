@@ -5,6 +5,8 @@ import (
 	"context"
 	"image"
 	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,6 +86,52 @@ func TestPresentationHorizontalRuleScalesWithSlide(t *testing.T) {
 		}
 	}
 	t.Fatal("presentation is missing the horizontal rule")
+}
+
+func TestPresentationPDFHeadingIsLargerAndCodeHighlightFallback(t *testing.T) {
+	measure := newMeasurePDF(297, 210, "Courier")
+	var refs []imageRef
+	elements, _, err := presentationSection(context.Background(), "# Big\n\nBody", 100, "courier", measure, nil, &refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var headingSize, bodySize float64
+	for _, element := range elements {
+		if element.Text == "Big" {
+			headingSize = element.FontSize
+		}
+		if element.Text == "Body" {
+			bodySize = element.FontSize
+		}
+	}
+	if headingSize != 16 || bodySize != 12 {
+		t.Fatalf("heading/body font sizes = %v/%v, want 16/12", headingSize, bodySize)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "snippet.go"), []byte("func f() {\n\treturn 1 // HL\n\treturn 2\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item := presentation.Presentation{
+		Artifact: artifact.Artifact{Path: filepath.Join(dir, "talk.md")},
+		Source:   "# Deck\n\n## Code\n\n.code snippet.go\n",
+	}
+	file, err := presentationPDF(context.Background(), item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	highlighted, leaked := false, false
+	for _, element := range file.Pages[1].Elements {
+		if strings.Contains(element.Text, "return 1") && strings.Contains(element.Text, ">") {
+			highlighted = true
+		}
+		if strings.Contains(element.Text, "// HL") {
+			leaked = true
+		}
+	}
+	if !highlighted || leaked {
+		t.Fatalf("PDF code highlight fallback = highlighted:%v leaked:%v", highlighted, leaked)
+	}
 }
 
 func TestPresentationPDFRejectsOversizedNotes(t *testing.T) {

@@ -647,6 +647,32 @@ func TestPresentationSlideTransitionSkipsMediaAndSmallTerminals(t *testing.T) {
 	}
 }
 
+func TestPresentationViewCodeHighlightFallback(t *testing.T) {
+	m, _, path := newPresentationTestModel(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "snippet.go"),
+		[]byte("func f() {\n\treturn 1 // HL\n\treturn 2\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.setItem(presentation.Presentation{
+		Artifact: artifact.Artifact{Path: path},
+		Source:   "# Deck\n\n## Code\n\n.code snippet.go\n",
+	})
+	m.page = 1
+	plain := ansi.Strip(m.View().Content)
+	highlighted, unhighlighted := false, false
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.Contains(line, "return 1") {
+			highlighted = strings.Contains(line, ">")
+		}
+		if strings.Contains(line, "return 2") {
+			unhighlighted = !strings.Contains(line, ">")
+		}
+	}
+	if !highlighted || !unhighlighted || strings.Contains(plain, "// HL") {
+		t.Fatalf("slide view highlight fallback missing or wrong:\n%s", plain)
+	}
+}
+
 func TestPresentationViewRendersEmbeddedImages(t *testing.T) {
 	m, _, _ := newPresentationTestModel(t)
 	var encoded bytes.Buffer

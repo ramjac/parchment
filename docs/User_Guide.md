@@ -525,6 +525,18 @@ recovered drafts open in Edit. `Esc` in Edit returns to Preview, and `q`,
 Slide navigation animates between text-only slides; slides with embedded images
 and terminals smaller than 40×10 switch immediately.
 
+Richer presentation features use existing conventions only. Slide headings
+stay larger in PDF (16 pt for the slide title, 12 pt body text) and are bold
+with a rule under the title in the terminal, where font size cannot change.
+In a `.code` inclusion, a trailing `// HL` marks a line for emphasis: the
+marker is removed and the line is prefixed with `> ` in the terminal, text
+print, and PDF, so emphasis survives limited terminals without any
+terminal-only styling. Code snippets are read as text and never executed.
+Embedded sheets (`parchment-sheet:`) are editable in the native spreadsheet
+editor and their formulas are evaluated for previews, charts, and PDF.
+Columns and background regions have no syntax yet; plain Markdown remains
+the fallback and any such syntax must be agreed before it is introduced.
+
 ## Images
 
 Standalone PNG and JPEG files open in a native viewer/editor. Parchment can
