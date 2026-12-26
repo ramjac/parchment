@@ -22,8 +22,12 @@ func TestSpreadsheetPrintCLI(t *testing.T) {
 	if len(strings.Split(text, "\f")) != 7 || !strings.Contains(text, "24") || !strings.Contains(text, "other") {
 		t.Fatalf("unexpected printed workbook: %q", text)
 	}
-	pdf := c.must("spreadsheet", "print", "budget.md", "--format", "pdf")
-	if !strings.HasPrefix(pdf, "%PDF-") || !strings.Contains(pdf, "/Count 7") {
+	if _, err := c.run("spreadsheet", "print", "budget.md", "--format", "pdf"); err == nil {
+		t.Fatal("PDF without -o succeeded")
+	}
+	c.must("spreadsheet", "print", "budget.md", "--format", "pdf", "-o", "stdout.pdf")
+	pdf, err := os.ReadFile("stdout.pdf")
+	if err != nil || !strings.HasPrefix(string(pdf), "%PDF-") || !strings.Contains(string(pdf), "/Count 7") {
 		t.Fatal("PDF did not contain all seven pages")
 	}
 	c.must("spreadsheet", "print", "budget.md", "--format", "pdf", "-o", "budget.pdf")

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ramjac/parchment/internal/artifact"
+	"github.com/ramjac/parchment/internal/artifactfile"
 	"github.com/ramjac/parchment/internal/spreadsheet"
 )
 
@@ -89,18 +90,28 @@ func newSpreadsheetCreateCmd(streams output) *cobra.Command {
 			csvPath, _ := cmd.Flags().GetString("csv-file")
 			var rows [][]spreadsheet.Cell
 			if csvPath != "" {
-				file, err := os.Open(csvPath)
-				if err != nil {
-					return err
+				var input io.Reader
+				var file *os.File
+				if csvPath == "-" {
+					input = cmd.InOrStdin()
+				} else {
+					var err error
+					file, err = os.Open(csvPath)
+					if err != nil {
+						return err
+					}
+					input = file
 				}
 				var readErr error
-				rows, readErr = readSpreadsheetCSV(file, 32<<20)
-				closeErr := file.Close()
-				if readErr != nil {
-					return errors.Join(readErr, closeErr)
-				}
-				if closeErr != nil {
-					return fmt.Errorf("close CSV input: %w", closeErr)
+				rows, readErr = readSpreadsheetCSV(input, artifactfile.MaxFileSize)
+				if file != nil {
+					if closeErr := file.Close(); readErr == nil && closeErr != nil {
+						return fmt.Errorf("close CSV input: %w", closeErr)
+					} else if readErr != nil {
+						return errors.Join(readErr, closeErr)
+					}
+				} else if readErr != nil {
+					return readErr
 				}
 			}
 			path, err := filepath.Abs(args[0])
@@ -115,7 +126,7 @@ func newSpreadsheetCreateCmd(streams output) *cobra.Command {
 			return finishCreate(cmd, streams, book.Path, artifact.SpreadsheetKind)
 		},
 	}
-	create.Flags().String("csv-file", "", "initialize cells from a CSV file")
+	create.Flags().String("csv-file", "", "initialize cells from a CSV file (- for standard input)")
 	addEditFlag(create)
 	return create
 }
