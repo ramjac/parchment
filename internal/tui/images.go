@@ -67,6 +67,7 @@ type imageModel struct {
 	status   string
 	err      string
 	pending  bool
+	activity activity
 	seq      uint64
 	quitting bool
 
@@ -86,6 +87,7 @@ type imageModel struct {
 func newImageModel(service *imageedit.Service, img *imageedit.Image, theme Theme, undoLimit int) *imageModel {
 	return &imageModel{
 		service: service, session: imageedit.NewSession(img, undoLimit), theme: theme,
+		activity: newActivity(),
 		protocol: termimg.DetectProtocol(),
 		newOperationContext: func() (context.Context, context.CancelFunc) {
 			return context.WithCancel(context.Background())
@@ -97,6 +99,8 @@ func (m *imageModel) Init() tea.Cmd { return m.renderPreview() }
 
 func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
+	case activityTickMsg:
+		return m, m.activity.update(msg)
 	case tea.WindowSizeMsg:
 		if m.width == msg.Width && m.height == msg.Height {
 			return m, nil
@@ -122,29 +126,32 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.err = msg.err.Error()
+			m.err = ""
+			m.activity.fail(msg.err.Error())
 			return m, nil
 		}
 		changed := m.session.Apply(msg.img)
-		m.status = "Image unchanged"
+		text := "Image unchanged"
 		if changed {
-			m.status = "Edited image"
+			text = "Edited image"
 			if !m.session.CanUndo() {
-				m.status += "; undo unavailable (history memory limit)"
+				text += "; undo unavailable (history memory limit)"
 			}
 		}
-		return m, m.closePrompt()
+		return m, tea.Batch(m.activity.succeed(text), m.closePrompt())
 	case imagePreparedMsg:
 		if msg.seq != m.seq {
 			return m, nil
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.err = msg.err.Error()
+			m.err = ""
+			m.activity.fail(msg.err.Error())
 			return m, nil
 		}
 		m.prepared = msg
 		if msg.confirm {
+			m.activity.finish()
 			m.prompt, m.fields = imageConfirmSave, nil
 			return m, m.renderPreview()
 		}
@@ -155,7 +162,8 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.err = msg.err.Error()
+			m.err = ""
+			m.activity.fail(msg.err.Error())
 			// A new attempt must prepare a fresh target and ask again.
 			m.prepared = imagePreparedMsg{}
 			if m.prompt == imageConfirmSave {
@@ -164,9 +172,9 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.session.Saved(msg.img)
-		m.status = "Saved " + msg.img.Path()
+		m.status = ""
 		m.prepared = imagePreparedMsg{}
-		return m, m.closePrompt()
+		return m, tea.Batch(m.activity.succeed("Saved "+msg.img.Path()), m.closePrompt())
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
 	}
@@ -333,7 +341,8 @@ func (m *imageModel) submit() tea.Cmd {
 	}
 	img, prompt := m.session.Image(), m.prompt
 	ctx, seq := m.startOperation()
-	return func() tea.Msg {
+	tick := m.activity.start("Processing image…", "Ctrl+C cancels")
+	op := func() tea.Msg {
 		if err := ctx.Err(); err != nil {
 			return imageEditedMsg{seq: seq, err: err}
 		}
@@ -349,6 +358,7 @@ func (m *imageModel) submit() tea.Cmd {
 		}
 		return imageEditedMsg{seq: seq, img: result, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *imageModel) startOperation() (context.Context, uint64) {
@@ -372,7 +382,8 @@ func (m *imageModel) finishOperation() {
 func (m *imageModel) prepareSave(path string, inPlace bool) tea.Cmd {
 	img, service := m.session.SavingImage(), m.service
 	ctx, seq := m.startOperation()
-	return func() tea.Msg {
+	tick := m.activity.start("Preparing save…", "Ctrl+C cancels")
+	op := func() tea.Msg {
 		target, err := service.PrepareSave(ctx, img, path, inPlace, false)
 		confirm := inPlace
 		if !inPlace && errors.Is(err, fs.ErrExist) {
@@ -381,15 +392,18 @@ func (m *imageModel) prepareSave(path string, inPlace bool) tea.Cmd {
 		}
 		return imagePreparedMsg{seq: seq, img: img, target: target, confirm: confirm, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *imageModel) save() tea.Cmd {
 	prepared, service := m.prepared, m.service
 	ctx, seq := m.startOperation()
-	return func() tea.Msg {
+	tick := m.activity.start("Saving image…", "Ctrl+C cancels")
+	op := func() tea.Msg {
 		img, err := service.SaveRebased(ctx, prepared.img, prepared.target)
 		return imageSavedMsg{seq: seq, img: img, err: err}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *imageModel) quit() tea.Cmd {
@@ -533,12 +547,12 @@ func (m *imageModel) viewContent() string {
 			content = append(content, m.preview)
 		}
 	}
-	status := m.status
+	status := m.activity.View()
+	if status == "" {
+		status = m.status
+	}
 	if status == "" {
 		status = "Ready"
-	}
-	if m.pending {
-		status = "Working... Ctrl+C cancels"
 	}
 	status = sanitizeTerminalLine(status)
 	if m.err != "" {

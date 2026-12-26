@@ -170,7 +170,7 @@ func TestDocumentReaderSearchIgnoresStaleResults(t *testing.T) {
 	if first == nil || !screen.readerSearching || !strings.Contains(screen.readerStatus(), "Searching") {
 		t.Fatal("large reader search did not start asynchronously")
 	}
-	stale := first()
+	stale := firstCmdMsg(first)
 	screen.find.input.SetValue("beta")
 	second := screen.searchReader("beta")
 	screen.moveReaderMatch(1)
@@ -179,7 +179,7 @@ func TestDocumentReaderSearchIgnoresStaleResults(t *testing.T) {
 	if !screen.readerSearching || len(screen.readerMatches) != 0 {
 		t.Fatal("stale search result replaced the current search")
 	}
-	_, _ = model.Update(second())
+	_, _ = model.Update(firstCmdMsg(second))
 	if screen.readerSearching || len(screen.readerMatches) != 2 || screen.readerMatch != 1 || screen.reader.YOffset() != 1 {
 		t.Fatalf("current search = %+v, match=%d, offset=%d", screen.readerMatches, screen.readerMatch, screen.reader.YOffset())
 	}
@@ -187,7 +187,7 @@ func TestDocumentReaderSearchIgnoresStaleResults(t *testing.T) {
 	cancelled := screen.searchReader("alpha")
 	screen.find.close()
 	screen.searchReader("")
-	screen.update(cancelled())
+	screen.update(firstCmdMsg(cancelled))
 	if screen.readerSearching || len(screen.readerMatches) != 0 {
 		t.Fatal("closed search accepted a cancelled result")
 	}
@@ -251,7 +251,7 @@ func TestDocumentReaderSearchCancelWhileRunning(t *testing.T) {
 	screen.find.input.SetValue("absent")
 	cmd := screen.searchReader("absent")
 	done := make(chan tea.Msg, 1)
-	go func() { done <- cmd() }()
+	go func() { done <- firstCmdMsg(cmd) }()
 	screen.cancelReaderSearch()
 	select {
 	case result := <-done:
@@ -295,7 +295,7 @@ func TestSpreadsheetSearchIncludesOtherSheetsAndRawFormulas(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	driveSheet(t, m, m.load()())
+	driveSheet(t, m, firstCmdMsg(m.load()))
 	driveSheet(t, m, tea.KeyPressMsg{Code: []rune(string("/"))[0], Text: string("/")})
 	driveSheet(t, m, tea.KeyPressMsg{Code: []rune(string("1+2"))[0], Text: string("1+2")})
 	if !m.find.active || len(m.searchMatches) != 1 || m.sheet != 1 || m.row != 0 || m.column != 0 {
@@ -514,7 +514,7 @@ func TestSpreadsheetSearchInvalidatedByWorkbookChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	driveSheet(t, m, m.load()())
+	driveSheet(t, m, firstCmdMsg(m.load()))
 	search := func() {
 		t.Helper()
 		driveSheet(t, m, sheetKey("/"))

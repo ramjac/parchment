@@ -146,6 +146,7 @@ type Model struct {
 	pending       bool
 	status        string
 	errMessage    string
+	activity      activity
 
 	newOperationContext func() (context.Context, context.CancelFunc)
 	cancelOperation     context.CancelFunc
@@ -183,6 +184,7 @@ func NewModel(config Config) Model {
 		undoLimit:     undoLimit,
 		noteEncoding:  config.NoteEncoding,
 		noteEditor:    newNoteEditor(undoLimit, resolvedTheme),
+		activity:      newActivity(),
 		newOperationContext: func() (context.Context, context.CancelFunc) {
 			return context.WithCancel(context.Background())
 		},
@@ -220,6 +222,7 @@ func (m *Model) Init() tea.Cmd {
 func (m *Model) openFile(kind artifact.Kind) tea.Cmd {
 	m.kind, m.stage, m.pending = kind, stageOpening, true
 	ctx := m.startOperation()
+	tick := m.activity.start("Opening…", "Ctrl+C cancels")
 	path, notes, store, encoding := m.path, m.service, m.recoveryStore, m.noteEncoding
 	sheets, decks := m.spreadsheets, m.presentations
 	images := m.images
@@ -227,7 +230,7 @@ func (m *Model) openFile(kind artifact.Kind) tea.Cmd {
 	if m.documents != nil {
 		documents = m.documents.service
 	}
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		msg := fileOpenedMsg{kind: kind}
 		if kind == artifact.NoteKind && store != nil {
 			msg.draft, msg.hasDraft, msg.err = store.LoadRecovery(ctx, path)
@@ -284,6 +287,7 @@ func (m *Model) openFile(kind artifact.Kind) tea.Cmd {
 		}
 		return msg
 	}
+	return tea.Batch(op, tick)
 }
 
 // Update applies a terminal message to the editor.
@@ -328,6 +332,8 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	switch msg := message.(type) {
+	case activityTickMsg:
+		return m, m.activity.update(msg)
 	case fileOpenedMsg:
 		return m.handleFileOpened(msg)
 	case recoveryDiscardedMsg:
@@ -392,12 +398,10 @@ func (m *Model) handleFileOpened(msg fileOpenedMsg) (tea.Model, tea.Cmd) {
 	m.pending = false
 	if msg.err != nil {
 		m.stage, m.errMessage = stageFailed, msg.err.Error()
+		_ = m.activity.fail(msg.err.Error())
 		return m, nil
 	}
 	m.opened = msg
-	if msg.created {
-		m.status = "Created " + m.path
-	}
 	if msg.kind == artifact.NoteKind {
 		m.applyHistoryAvailability(msg.history)
 	} else if msg.kind == artifact.DocumentKind && m.documents != nil {
@@ -405,9 +409,38 @@ func (m *Model) handleFileOpened(msg fileOpenedMsg) (tea.Model, tea.Cmd) {
 	}
 	if msg.hasDraft {
 		m.stage = stageRecovery
+		if msg.created {
+			return m, m.activity.succeed("Created " + m.path)
+		}
+		m.activity.finish()
 		return m, nil
 	}
-	return m, m.enterEditor()
+	editorCmd := m.enterEditor()
+	if !msg.created {
+		m.activity.finish()
+		return m, editorCmd
+	}
+	createdText := "Created " + m.path
+	m.activity.finish()
+	switch msg.kind {
+	case artifact.SpreadsheetKind:
+		if m.sheet != nil {
+			return m, tea.Batch(m.sheet.activity.succeed(createdText), editorCmd)
+		}
+	case artifact.PresentationKind:
+		if m.deck != nil {
+			return m, tea.Batch(m.deck.activity.succeed(createdText), editorCmd)
+		}
+	case artifact.DocumentKind:
+		if m.documents != nil {
+			return m, tea.Batch(m.documents.activity.succeed(createdText), editorCmd)
+		}
+	case artifact.ImageKind:
+		if m.image != nil {
+			return m, tea.Batch(m.image.activity.succeed(createdText), editorCmd)
+		}
+	}
+	return m, tea.Batch(m.activity.succeed(createdText), editorCmd)
 }
 
 func (m *Model) handleRecoveryDiscarded(msg recoveryDiscardedMsg) (tea.Model, tea.Cmd) {
@@ -453,13 +486,16 @@ func (m *Model) handleNoteSaved(msg noteSavedMsg) (tea.Model, tea.Cmd) {
 	m.pending = false
 	m.applyHistoryAvailability(msg.history)
 	if msg.err != nil {
+		var infoCmd tea.Cmd
 		if errors.Is(msg.err, context.Canceled) {
-			m.errMessage, m.status = "", "Save cancelled; unsaved changes remain"
+			m.errMessage, m.status = "", ""
+			infoCmd = m.activity.info("Save cancelled; unsaved changes remain")
 		} else {
-			m.errMessage = msg.err.Error()
+			m.errMessage = ""
+			_ = m.activity.fail(msg.err.Error())
 		}
 		m.startAutosaveSession()
-		return m, m.scheduleAutosave(m.autosaveSession)
+		return m, tea.Batch(infoCmd, m.scheduleAutosave(m.autosaveSession))
 	}
 	m.bodyInput.ResetHistory()
 	if msg.text != nil {
@@ -467,13 +503,15 @@ func (m *Model) handleNoteSaved(msg noteSavedMsg) (tea.Model, tea.Cmd) {
 	} else {
 		m.markSaved(msg.note)
 	}
-	m.errMessage, m.status = "", "Saved “"+msg.note.Title+"”"
+	m.errMessage, m.status = "", ""
+	savedText := "Saved “" + msg.note.Title + "”"
 	if msg.cleanupErr != nil {
-		m.status += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
+		savedText += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
 	}
+	successCmd := m.activity.succeed(savedText)
 	m.applyHistoryAvailability(msg.history)
 	m.startAutosaveSession()
-	return m, m.scheduleAutosave(m.autosaveSession)
+	return m, tea.Batch(successCmd, m.scheduleAutosave(m.autosaveSession))
 }
 
 func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd) {
@@ -481,7 +519,8 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 	m.pending = false
 	m.applyHistoryAvailability(msg.history)
 	if msg.err != nil {
-		m.errMessage = msg.err.Error()
+		m.errMessage = ""
+		_ = m.activity.fail(msg.err.Error())
 		if msg.changed {
 			m.stage = stageFailed
 		}
@@ -490,17 +529,19 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 	if msg.text != nil {
 		if !m.startTextEdit(*msg.text) {
 			m.stage = stageFailed
+			_ = m.activity.fail("History operation failed")
 			return m, nil
 		}
 	} else {
 		m.loadNote(msg.note)
 	}
-	m.errMessage, m.status = "", msg.description
+	m.errMessage, m.status = "", ""
+	successCmd := m.activity.succeed(msg.description)
 	m.applyHistoryAvailability(msg.history)
 	if msg.text != nil {
-		return m, m.scheduleAutosave(m.autosaveSession)
+		return m, tea.Batch(successCmd, m.scheduleAutosave(m.autosaveSession))
 	}
-	return m, nil
+	return m, successCmd
 }
 
 func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
@@ -801,12 +842,13 @@ func closeEditor(store recovery.Store, path string) tea.Cmd {
 func (m *Model) history(undo bool) tea.Cmd {
 	m.pending = true
 	ctx := m.startOperation()
+	tick := m.activity.start("Working…", "Ctrl+C cancels")
 	service, path, requested := m.service, m.path, m.noteEncoding
 	fallback := ""
 	if m.textSnapshot != nil {
 		fallback = m.textSnapshot.Format.Encoding
 	}
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		run, prefix := service.Redo, "Redid "
 		if undo {
 			run, prefix = service.Undo, "Undid "
@@ -835,6 +877,7 @@ func (m *Model) history(undo bool) tea.Cmd {
 		}
 		return msg
 	}
+	return tea.Batch(op, tick)
 }
 
 // View renders the current model without performing application operations.
@@ -1046,9 +1089,12 @@ func (m Model) statusLine() string {
 	if m.canRedo || m.bodyInput.CanRedo() {
 		redo = "redo available"
 	}
-	message := m.status
-	if m.errMessage != "" {
-		message = "Error: " + m.errMessage
+	message := m.activity.View()
+	if message == "" {
+		message = m.status
+		if m.errMessage != "" {
+			message = "Error: " + m.errMessage
+		}
 	}
 	if message == "" {
 		message = "Ready"
@@ -1110,7 +1156,8 @@ func (m *Model) saveNote() tea.Cmd {
 	}
 	store, path, service := m.recoveryStore, m.path, m.service
 	ctx := m.startOperation()
-	return func() tea.Msg {
+	tick := m.activity.start("Saving…", "Ctrl+C cancels")
+	op := func() tea.Msg {
 		var n note.Note
 		var savedText *note.TextSnapshot
 		var err error
@@ -1132,6 +1179,7 @@ func (m *Model) saveNote() tea.Cmd {
 			err: err, cleanupErr: cleanupErr,
 		}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *Model) startOperation() context.Context {

@@ -454,6 +454,7 @@ func (s *documentsScreen) showReaderPreamble() {
 
 func (s *documentsScreen) launchReaderRender() tea.Cmd {
 	s.readerRenderRunning = true
+	tick := s.activity.start("Rendering…", "")
 	var ctx context.Context
 	if s.newOperationContext != nil {
 		ctx, s.readerRenderCancel = s.newOperationContext()
@@ -491,10 +492,10 @@ func (s *documentsScreen) launchReaderRender() tea.Cmd {
 			}
 		}
 		if len(doc.Body) < asyncReaderSearchBytes || len(s.readerLines) >= s.reader.Height() {
-			return index
+			return tea.Batch(index, tick)
 		}
 		height := s.reader.Height()
-		return func() tea.Msg {
+		return tea.Batch(func() tea.Msg {
 			results := make(chan tea.Msg, 1)
 			go func() { results <- index() }()
 			body := earlyReaderPrefix(doc.Body)
@@ -511,9 +512,9 @@ func (s *documentsScreen) launchReaderRender() tea.Cmd {
 				}
 			}
 			return documentReaderEarlyMsg{session: session, lines: lines, next: results}
-		}
+		}, tick)
 	}
-	return func() tea.Msg {
+	return tea.Batch(func() tea.Msg {
 		renderer := &documentsScreen{theme: theme}
 		lines, outline, rows, links, err := renderer.renderReaderDocumentContext(ctx, doc, width)
 		var rowIndex []readerSectionRow
@@ -524,7 +525,7 @@ func (s *documentsScreen) launchReaderRender() tea.Cmd {
 			session: session, lines: lines, outline: outline, rows: rows,
 			rowIndex: rowIndex, links: links, images: renderer.imageState, err: err,
 		}
-	}
+	}, tick)
 }
 
 func earlyReaderPrefix(body string) string {
@@ -763,12 +764,15 @@ func (s *documentsScreen) readerRenderFinished(msg documentReaderRenderMsg) tea.
 		if s.reading && s.readerRendering {
 			return s.launchReaderRender()
 		}
+		s.activity.finish()
 		return nil
 	}
 	if !s.reading || !s.readerRendering {
+		s.activity.finish()
 		return nil
 	}
 	s.readerRendering = false
+	s.activity.finish()
 	offset := s.readerOffset()
 	section := s.currentSection()
 	if s.readerReflowTarget {
@@ -1091,8 +1095,9 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 		}
 		s.readerSearchCancel = cancel
 		s.readerSearching = true
+		tick := s.activity.start("Searching…", "")
 		session, lines, source := s.readerSearchSession, s.readerLines, s.readerCache
-		return func() tea.Msg {
+		op := func() tea.Msg {
 			if source != nil {
 				matches, err := source.matches(ctx, query, len(lines), maxReaderSearchMatches)
 				return documentReaderSearchMsg{session: session, query: query, matches: matches, err: err}
@@ -1100,6 +1105,7 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 			matches, err := renderedReaderMatchesContext(ctx, lines, query, maxReaderSearchMatches)
 			return documentReaderSearchMsg{session: session, query: query, matches: matches, err: err}
 		}
+		return tea.Batch(op, tick)
 	}
 	s.rebuildReaderMatches(query)
 	if len(s.readerMatches) > 0 {
@@ -1110,7 +1116,11 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 }
 
 func (s *documentsScreen) readerSearchFinished(msg documentReaderSearchMsg) {
-	if msg.session != s.readerSearchSession || !s.reading || !s.find.visible || msg.query != s.find.query() {
+	if msg.session != s.readerSearchSession {
+		return
+	}
+	s.activity.finish()
+	if !s.reading || !s.find.visible || msg.query != s.find.query() {
 		return
 	}
 	steps := s.readerSearchSteps

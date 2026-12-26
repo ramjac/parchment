@@ -298,7 +298,8 @@ func (m *spreadsheetModel) prepareChartFormPreview(msg spreadsheetChartFormPrevi
 	_, cols, _, _, rows := m.chartFormSize()
 	monochrome := terminalColorProfile == colorprofile.Ascii
 	theme := m.theme
-	return func() tea.Msg {
+	tick := m.activity.start("Updating chart preview…", "")
+	op := func() tea.Msg {
 		result := spreadsheetChartFormPreviewMsg{seq: msg.seq}
 		data, err := spreadsheet.EvaluateChart(&book, draft)
 		if err != nil {
@@ -315,6 +316,7 @@ func (m *spreadsheetModel) prepareChartFormPreview(msg spreadsheetChartFormPrevi
 		}
 		return result
 	}
+	return tea.Batch(op, tick)
 }
 
 func spreadsheetChartFormSummary(data spreadsheet.ChartData) string {
@@ -335,6 +337,7 @@ func (m *spreadsheetModel) chartFormPreviewed(msg spreadsheetChartFormPreviewMsg
 	if ui.mode != chartForm || msg.seq != ui.formSeq {
 		return
 	}
+	m.activity.finish()
 	if msg.err != nil {
 		ui.formError = msg.err.Error()
 	} else {

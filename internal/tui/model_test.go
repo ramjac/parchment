@@ -250,7 +250,7 @@ func (h *harness) run(c tea.Cmd) {
 		return
 	}
 	switch result.(type) {
-	case nil:
+	case nil, activityTickMsg:
 	case tea.QuitMsg:
 		h.quit = true
 	default:
@@ -392,8 +392,8 @@ func TestQuitAtKindPromptCreatesNothing(t *testing.T) {
 
 func TestMissingFileWithKindIsCreatedDirectly(t *testing.T) {
 	h := newHarness(t, artifact.NoteKind)
-	if h.m.stage != stageNote || !strings.Contains(h.m.status, "Created") {
-		t.Fatalf("stage = %d, status = %q", h.m.stage, h.m.status)
+	if h.m.stage != stageNote || !strings.Contains(h.m.activity.View(), "Created") {
+		t.Fatalf("stage = %d, activity = %q", h.m.stage, h.m.activity.View())
 	}
 	if n, err := h.notes.Get(context.Background(), h.path); err != nil || n.Title != "report" {
 		t.Fatalf("created note = %+v, %v", n, err)
@@ -549,8 +549,8 @@ func TestPendingSaveCancellationKeepsEditorOpen(t *testing.T) {
 		t.Fatal("Ctrl+C did not cancel the pending save")
 	}
 	h.send(noteSavedMsg{err: context.Canceled})
-	if h.m.pending || h.m.stage != stageNote || !strings.Contains(h.m.status, "unsaved changes remain") {
-		t.Fatalf("completed cancelled save: pending=%t stage=%d status=%q", h.m.pending, h.m.stage, h.m.status)
+	if h.m.pending || h.m.stage != stageNote || !strings.Contains(h.m.activity.View(), "unsaved changes remain") {
+		t.Fatalf("completed cancelled save: pending=%t stage=%d activity=%q", h.m.pending, h.m.stage, h.m.activity.View())
 	}
 }
 
@@ -634,8 +634,8 @@ func TestNoteSaveRejectsConcurrentExternalChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.key("ctrl+s")
-	if h.m.stage != stageNote || !strings.Contains(h.m.errMessage, "changed since it was loaded") {
-		t.Fatalf("stage = %d, error = %q", h.m.stage, h.m.errMessage)
+	if h.m.stage != stageNote || !strings.Contains(h.m.activity.View(), "changed since it was loaded") {
+		t.Fatalf("stage = %d, activity = %q", h.m.stage, h.m.activity.View())
 	}
 	current, err := h.notes.Get(ctx, h.path)
 	if err != nil || current.Body != external.Body {
@@ -845,8 +845,8 @@ func TestPresentationRecoveryWarnsWhenFileChangedAfterDraft(t *testing.T) {
 	if !h.m.deck.editing {
 		t.Fatal("editor closed on save failure")
 	}
-	if !strings.Contains(h.m.deck.errMessage, "Save failed:") {
-		t.Fatalf("errMessage = %q, want 'Save failed:'", h.m.deck.errMessage)
+	if !strings.Contains(h.m.deck.activity.View(), "Save failed:") {
+		t.Fatalf("activity = %q, want 'Save failed:'", h.m.deck.activity.View())
 	}
 }
 
@@ -1001,8 +1001,8 @@ func TestSpreadsheetRecoveryWarnsWhenFileChangedAfterDraft(t *testing.T) {
 		t.Fatalf("status = %q, want conflict warning", hSheet.m.sheet.status)
 	}
 	hSheet.key("ctrl+s")
-	if !strings.Contains(hSheet.m.sheet.errMessage, "changed since it was loaded") {
-		t.Fatalf("save error = %q, want external-edit conflict", hSheet.m.sheet.errMessage)
+	if !strings.Contains(hSheet.m.sheet.activity.View(), "changed since it was loaded") {
+		t.Fatalf("save error = %q, want external-edit conflict", hSheet.m.sheet.activity.View())
 	}
 	stored, err := hSheet.sheets.Get(ctx, hSheet.path)
 	if err != nil {
@@ -1328,7 +1328,7 @@ func TestDocumentOpensBeforeTerminalSize(t *testing.T) {
 		if size != nil {
 			_, _ = m.Update(*size)
 		}
-		_, _ = m.Update(m.Init()())
+		_, _ = m.Update(firstCmdMsg(m.Init()))
 		return &m
 	}
 	m := open(nil)
@@ -1397,8 +1397,24 @@ func TestModelUpdateFileOpenedMsg(t *testing.T) {
 		if h.m.pending {
 			t.Error("expected pending=false")
 		}
-		if !strings.Contains(h.m.status, "Created "+h.m.path) {
-			t.Errorf("status = %q, want containing 'Created %s'", h.m.status, h.m.path)
+		if !strings.Contains(h.m.activity.View(), "Created "+h.m.path) {
+			t.Errorf("activity = %q, want containing 'Created %s'", h.m.activity.View(), h.m.path)
+		}
+		if h.m.stage != stageNote {
+			t.Errorf("stage = %v, want stageNote", h.m.stage)
+		}
+	})
+
+	t.Run("existing file clears opening activity", func(t *testing.T) {
+		h := newHarness(t, artifact.NoteKind)
+		_ = h.m.activity.start("Opening…", "Ctrl+C cancels")
+		h.m.pending = true
+		h.m.Update(fileOpenedMsg{
+			kind: artifact.NoteKind,
+			note: note.Note{Artifact: artifact.Artifact{Title: "report"}, Body: "hello"},
+		})
+		if h.m.activity.active() {
+			t.Errorf("activity still active after open: %q", h.m.activity.View())
 		}
 		if h.m.stage != stageNote {
 			t.Errorf("stage = %v, want stageNote", h.m.stage)
@@ -1459,8 +1475,8 @@ func TestModelUpdateNoteSavedMsg(t *testing.T) {
 		if h.m.errMessage != "" {
 			t.Errorf("expected empty errMessage, got %q", h.m.errMessage)
 		}
-		if !strings.Contains(h.m.status, "Saved “My Note”") || !strings.Contains(h.m.status, "could not remove recovery draft: cannot delete draft") {
-			t.Errorf("unexpected status: %q", h.m.status)
+		if !strings.Contains(h.m.activity.View(), "Saved “My Note”") || !strings.Contains(h.m.activity.View(), "could not remove recovery draft: cannot delete draft") {
+			t.Errorf("unexpected activity: %q", h.m.activity.View())
 		}
 	})
 
@@ -1476,8 +1492,8 @@ func TestModelUpdateNoteSavedMsg(t *testing.T) {
 		if h.m.pending {
 			t.Error("expected pending=false")
 		}
-		if h.m.errMessage != "permission denied" {
-			t.Errorf("errMessage = %q, want 'permission denied'", h.m.errMessage)
+		if !strings.Contains(h.m.activity.View(), "permission denied") {
+			t.Errorf("activity = %q, want 'permission denied'", h.m.activity.View())
 		}
 	})
 }
@@ -1495,8 +1511,8 @@ func TestModelUpdateHistoryChangedMsg(t *testing.T) {
 		if h.m.pending {
 			t.Error("expected pending=false")
 		}
-		if h.m.errMessage != "history error" {
-			t.Errorf("errMessage = %q, want 'history error'", h.m.errMessage)
+		if !strings.Contains(h.m.activity.View(), "history error") {
+			t.Errorf("activity = %q, want 'history error'", h.m.activity.View())
 		}
 	})
 
@@ -1516,8 +1532,8 @@ func TestModelUpdateHistoryChangedMsg(t *testing.T) {
 		if h.m.errMessage != "" {
 			t.Errorf("errMessage = %q, want empty", h.m.errMessage)
 		}
-		if h.m.status != "Undid edit" {
-			t.Errorf("status = %q, want 'Undid edit'", h.m.status)
+		if !strings.Contains(h.m.activity.View(), "Undid edit") {
+			t.Errorf("activity = %q, want 'Undid edit'", h.m.activity.View())
 		}
 		if h.m.bodyInput.Value() != "Restored" {
 			t.Errorf("bodyInput = %q, want 'Restored'", h.m.bodyInput.Value())
@@ -1824,7 +1840,7 @@ func TestModelInit_returns_openFile_cmd_for_kinds(t *testing.T) {
 			}
 
 			// Execute the command returned by Init()
-			msg := cmd()
+			msg := firstCmdMsg(cmd)
 			openedMsg, ok := msg.(fileOpenedMsg)
 			if !ok {
 				t.Fatalf("expected fileOpenedMsg, got %T", msg)
@@ -1852,7 +1868,7 @@ func TestModelInit_returns_error_msg_when_opening_unsupported_kind(t *testing.T)
 	if cmd == nil {
 		t.Fatal("expected non-nil cmd when kind is unsupported, got nil")
 	}
-	msg := cmd()
+	msg := firstCmdMsg(cmd)
 	openedMsg, ok := msg.(fileOpenedMsg)
 	if !ok {
 		t.Fatalf("expected fileOpenedMsg, got %T", msg)
@@ -1921,7 +1937,7 @@ func TestModelInit_loads_existing_files_without_creating(t *testing.T) {
 			if cmd == nil {
 				t.Fatalf("expected non-nil cmd for %s", tc.name)
 			}
-			msg := cmd()
+			msg := firstCmdMsg(cmd)
 			openedMsg, ok := msg.(fileOpenedMsg)
 			if !ok {
 				t.Fatalf("expected fileOpenedMsg, got %T", msg)
@@ -1982,7 +1998,7 @@ func TestModelInit_detects_recovery_draft_for_note_and_document(t *testing.T) {
 			if cmd == nil {
 				t.Fatalf("expected non-nil cmd from Init for %s", tc.name)
 			}
-			msg := cmd()
+			msg := firstCmdMsg(cmd)
 			openedMsg, ok := msg.(fileOpenedMsg)
 			if !ok {
 				t.Fatalf("expected fileOpenedMsg, got %T", msg)
@@ -2017,7 +2033,7 @@ func TestModelInit_returns_error_when_service_is_nil_for_requested_kind(t *testi
 	if cmd == nil {
 		t.Fatal("expected non-nil cmd")
 	}
-	msg := cmd()
+	msg := firstCmdMsg(cmd)
 	openedMsg, ok := msg.(fileOpenedMsg)
 	if !ok {
 		t.Fatalf("expected fileOpenedMsg, got %T", msg)
@@ -2047,7 +2063,7 @@ func TestModelInit_returns_error_when_file_load_fails_with_filesystem_error(t *t
 	if cmd == nil {
 		t.Fatal("expected non-nil cmd")
 	}
-	msg := cmd()
+	msg := firstCmdMsg(cmd)
 	openedMsg, ok := msg.(fileOpenedMsg)
 	if !ok {
 		t.Fatalf("expected fileOpenedMsg, got %T", msg)
