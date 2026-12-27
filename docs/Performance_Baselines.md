@@ -2,8 +2,10 @@
 
 These are exploratory measurements, not responsiveness targets. Bubble Tea
 model benchmarks do not measure terminal transport or human input. Physical
-terminal latency, graphical image protocols, near-limit images, and many
-editing positions remain to be measured. Allocations are not peak memory.
+terminal latency and many editing positions remain to be measured; graphical
+image protocols and near-limit images are measured in-process under
+[Media memory and rendering costs](#media-memory-and-rendering-costs-task-31).
+Allocations are not peak memory.
 
 ## Inputs
 
@@ -191,6 +193,101 @@ Substitute `^BenchmarkGuideNoteWorkflow/Preview/80x24$`,
 `^BenchmarkEmbeddedMedia/DocumentReader80x24$`, or
 `^BenchmarkEmbeddedMedia/PresentationSlide80x24$` for the selector to measure
 the other scenarios.
+
+## Media memory and rendering costs (TASK-31)
+
+`BenchmarkMediaPaging` pages through every image in an eight-image
+512x512 document reader and every slide in a matching deck, once per
+iteration, with fixture generation outside the timed section. Protocol is
+forced through the environment (`TERM=dumb`, `KITTY_WINDOW_ID`,
+`TERM_PROGRAM=iTerm.app`, `TERM=xterm-sixel`), so the Kitty, iTerm2, and
+Sixel paths are exercised in-process rather than on a physical terminal.
+`BenchmarkImageDecodeAndRender` isolates decode plus protocol encoding.
+Medians of three single-iteration runs, `GOMEMLIMIT=512MiB`, same machine
+as above; allocations are cumulative, not live memory.
+
+| Paging all images, 80x24 | Median time | Allocated/op |
+| --- | ---: | ---: |
+| Document, half-block | 27.4 ms | 12.7 MB |
+| Document, Kitty | 53.1 ms | 45.0 MB |
+| Document, iTerm2 | 57.2 ms | 42.0 MB |
+| Document, Sixel | 100.0 ms | 35.9 MB |
+| Presentation, half-block | 19.6 ms | 10.5 MB |
+| Presentation, Kitty | 272.5 ms | 128.1 MB |
+| Presentation, iTerm2 | 253.7 ms | 74.6 MB |
+| Presentation, Sixel | 108.4 ms | 35.8 MB |
+
+At 120x40 the document costs rise (half-block 34.4 ms, Kitty 85.2 ms,
+iTerm2 87.0 ms, Sixel 165.0 ms) while presentation costs are flat
+(half-block 20.4 ms, Kitty 273.3 ms, iTerm2 260.3 ms, Sixel 107.1 ms):
+presentation graphics cost is dominated by per-slide full-resolution
+PNG encoding, not by terminal size.
+
+| Decode + render one image, 80x24 | Median time | Allocated/op |
+| --- | ---: | ---: |
+| Noise 512x512, half-block | 4.21 ms | 1.72 MB |
+| Noise 512x512, Kitty | 33.4 ms | 13.7 MB |
+| Noise 512x512, iTerm2 | 32.9 ms | 9.65 MB |
+| Noise 512x512, Sixel | 47.1 ms | 12.7 MB |
+| Noise 1560x1560 (7.3 MB encoded), half-block | 20.5 ms | 10.4 MB |
+| Noise 1560x1560, Kitty | 281 ms | 117 MB |
+| Noise 1560x1560, iTerm2 | 275 ms | 71.5 MB |
+| Noise 1560x1560, Sixel | 67.5 ms | 21.4 MB |
+| Solid 4096x4096 (0.36 MB encoded), half-block | 72.6 ms | 67.8 MB |
+| Solid 4096x4096, Kitty | 208 ms | 73.3 MB |
+| Solid 4096x4096, iTerm2 | 207 ms | 72.1 MB |
+| Solid 4096x4096, Sixel | 71.9 ms | 68.5 MB |
+
+Fresh-process peak RSS for one paging pass at 80x24 (single samples,
+fixture generation included, so the ~40 MiB floor is setup, not paging):
+
+| Scenario | Peak RSS (KiB) |
+| --- | ---: |
+| Document, half-block / Kitty / iTerm2 / Sixel | 43,680 / 45,568 / 45,564 / 44,352 |
+| Presentation, half-block / Kitty / iTerm2 / Sixel | 39,516 / 59,200 / 49,608 / 42,744 |
+
+Retained memory is isolated by `TestMediaPagingRetainedMemory`, which
+pages through eight 256x256 images, forces GC, and samples heap before
+and after: document paging retains about +0.6 MiB heap (524,288 bytes of
+bounded scaled pixels); presentation paging retains +0.7 MiB (half-block),
++3.3 MiB (Kitty), +2.1 MiB (Sixel) of heap, dominated by the bounded
+render cache (8 entries / 40 KB half-block, 2.6 MB Kitty, 1.4 MB Sixel).
+A second paging pass does not grow the cache. Paging 80 distinct images
+evicts down to the 64-entry presentation cache bound
+(`TestPresentationImageRenderCacheEvictsBeyondEntryBound`).
+
+Findings:
+
+- Both retained caches are bounded and enforced: the document reader
+  caps scaled image bytes at 64 MiB / 4,096 images, and the presentation
+  render cache at 64 entries / 64 MiB (TASK-17). No unbounded retention
+  was found, and no cache change was made here.
+- The presentation graphics path encodes the full-resolution decoded
+  image on each cache miss, then retains both that base64 output and a
+  scaled pixel copy; the document path scales first and encodes the
+  small result. Scaling before encoding in the presentation path is the
+  largest available win (Kitty paging would approach the document cost),
+  but it trades terminal sharpness for speed and is left as a follow-up
+  decision.
+- iTerm2 encodes a PNG and then discards it when the sequence exceeds
+  1 MiB, paying the full encode cost for a half-block fallback; a cheap
+  pre-encode size estimate would avoid most of that waste.
+- Near the limits, decode is safe: `DecodeConfig` rejects dimensions
+  over 16,777,216 pixels before allocating pixels, and the 10 MiB
+  per-image encoded cap keeps incompressible decode cost proportional.
+  A compressible 4096x4096 image still decodes to 64 MiB of RGBA, so
+  decode cost tracks pixel count, not encoded size.
+- Per-view re-encoding from retained scaled pixels (documents and
+  presentations) is bounded by the scaled geometry and was not a
+  dominant cost at these sizes.
+
+```sh
+PARCHMENT_BENCH_MEDIA=1 GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkMediaPaging$' -benchmem -benchtime=1x -count=3
+go test ./internal/tui/termimg -run '^$' -bench '^BenchmarkImageDecodeAndRender$' -benchmem -benchtime=1x -count=3
+go test ./internal/tui -run '^(TestMediaPagingRetainedMemory|TestPresentationImageRenderCacheEvictsBeyondEntryBound)$' -count=1 -v
+go test -c -o /absolute/path/tui-benchmark.test ./internal/tui
+PARCHMENT_BENCH_MEDIA=1 GOMEMLIMIT=512MiB /usr/bin/time -v /absolute/path/tui-benchmark.test -test.run '^$' -test.bench '^BenchmarkMediaPaging/Presentation/kitty/80x24$' -test.benchmem -test.benchtime=1x -test.count=1
+```
 
 ## Manual terminal check
 
