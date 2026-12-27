@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,7 +20,8 @@ func (c cliRunner) runStdin(stdin string, args ...string) (string, error) {
 	cmd := New(&stdout, &stderr)
 	cmd.SetIn(strings.NewReader(stdin))
 	cmd.SetArgs(args)
-	return stdout.String(), cmd.Execute()
+	err := cmd.Execute()
+	return stdout.String(), err
 }
 
 func (c cliRunner) mustStdin(stdin string, args ...string) string {
@@ -29,6 +31,17 @@ func (c cliRunner) mustStdin(stdin string, args ...string) string {
 		c.t.Fatalf("%v: %v", args, err)
 	}
 	return out
+}
+
+func TestRunStdinReturnsCommandOutput(t *testing.T) {
+	c := newCLI(t)
+	out, err := c.runStdin("body", "note", "create", "piped.md", "--body-file", "-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out); got != filepath.Join(c.dir, "piped.md") {
+		t.Fatalf("runStdin stdout = %q, want created path", out)
+	}
 }
 
 func TestNoteBodyFileFromStdin(t *testing.T) {

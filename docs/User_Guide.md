@@ -92,9 +92,11 @@ limit, and oversized input fails before any file is written.
 Text output goes to stdout by default: `show`, `preview`, text `print`,
 CSV export, and SVG chart export. Binary output requires an explicit
 output path with `-o`/`--output`: PDF `print` and chart export, image
-extraction, and DOCX/ODF document export. Spreadsheet `show` already
-emits the workbook as JSON; there is no `--json` flag or JSON input
-format for spreadsheets, and piped content does not open a TUI draft.
+extraction, and DOCX/ODF document export. Spreadsheet `show` emits the
+workbook as a Markdown artifact containing an embedded JSON block, not a
+JSON document, so its output cannot be piped directly into JSON tools;
+there is no `--json` flag or JSON input format for spreadsheets, and
+piped content does not open a TUI draft.
 
 To turn an existing plain Markdown file into a typed artifact in place, use
 `convert`:

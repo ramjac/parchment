@@ -82,5 +82,5 @@ Asked 2026-12-26T17:52:37Z by @runner
 
 Answered 2026-12-26T17:52:37Z by @runner
 
-> No. Spreadsheet create accepts CSV only (JSON input would be a new import format); show commands already emit plain text (spreadsheet show emits workbook JSON) and no --json flag exists to add; the TUI is interactive and stdin is its terminal, so piped content never becomes a TUI draft. All three are deferred; TASK-19 covers --body-file/--csv-file "-" plus the stdout audit only.
+> No. Spreadsheet create accepts CSV only (JSON input would be a new import format); show commands already emit plain text (spreadsheet show emits a Markdown artifact with an embedded JSON workbook block, not a JSON document) and no --json flag exists to add; the TUI is interactive and stdin is its terminal, so piped content never becomes a TUI draft. All three are deferred; TASK-19 covers --body-file/--csv-file "-" plus the stdout audit only.
 <!-- SECTION:QUESTIONS:END -->
