@@ -12,6 +12,7 @@ import (
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/filerepo"
+	"github.com/ramjac/parchment/internal/note"
 	"github.com/ramjac/parchment/internal/presentation"
 	"github.com/ramjac/parchment/internal/spreadsheet"
 )
@@ -191,6 +192,7 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, noteOutput{}, codedError(err)
 			}
+			s.rememberSnapshot(path, n)
 			return textResult(fmt.Sprintf("Created note %s", path)), noteOutput{artifactMeta: meta(path, n.Artifact), Body: n.Body}, nil
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "note_show", Description: "Show a note's Markdown body. " + untrustedNote},
@@ -205,6 +207,7 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, noteOutput{}, codedError(err)
 			}
+			s.rememberSnapshot(path, n)
 			return textResult(fmt.Sprintf("Note %s (%s)", path, n.Title)), noteOutput{artifactMeta: meta(path, n.Artifact), Body: n.Body}, nil
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "note_edit", Description: "Replace a note's Markdown body. Fails with external_edit_conflict if the file changed since it was loaded."},
@@ -219,10 +222,16 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, noteOutput{}, err
 			}
-			n, err := s.notes.Update(ctx, path, body)
+			var n note.Note
+			if expected, ok := snapshotOf[note.Note](s, path); ok {
+				n, err = s.notes.UpdateExpected(ctx, expected, body)
+			} else {
+				n, err = s.notes.Update(ctx, path, body)
+			}
 			if err != nil {
 				return nil, noteOutput{}, codedError(err)
 			}
+			s.rememberSnapshot(path, n)
 			return textResult(fmt.Sprintf("Updated note %s", path)), noteOutput{artifactMeta: meta(path, n.Artifact), Body: n.Body}, nil
 		})
 
@@ -242,6 +251,7 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, documentOutput{}, codedError(err)
 			}
+			s.rememberSnapshot(path, d)
 			return textResult(fmt.Sprintf("Created document %s", path)), docOut(path, d), nil
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "document_show", Description: "Show a document's Markdown body, layout, and tracking state. " + untrustedNote},
@@ -256,6 +266,7 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, documentOutput{}, codedError(err)
 			}
+			s.rememberSnapshot(path, d)
 			return textResult(fmt.Sprintf("Document %s (%s)", path, d.Title)), docOut(path, d), nil
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "document_edit", Description: "Replace a document's Markdown body. Fails with external_edit_conflict if the file changed since it was loaded."},
@@ -270,13 +281,19 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, documentOutput{}, err
 			}
-			d, err := s.docs.Modify(ctx, path, "Edit document", func(d *document.Document) error {
-				d.Body = body
-				return nil
-			})
+			expected, ok := snapshotOf[document.Document](s, path)
+			if !ok {
+				var err error
+				expected, err = s.docs.Get(ctx, path)
+				if err != nil {
+					return nil, documentOutput{}, codedError(err)
+				}
+			}
+			d, err := s.docs.Save(ctx, expected, document.Draft{Body: body, Layout: expected.Layout, Images: expected.Images, Workbook: expected.Workbook})
 			if err != nil {
 				return nil, documentOutput{}, codedError(err)
 			}
+			s.rememberSnapshot(path, d)
 			return textResult(fmt.Sprintf("Updated document %s", path)), docOut(path, d), nil
 		})
 
@@ -296,6 +313,7 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, presentationOutput{}, codedError(err)
 			}
+			s.rememberSnapshot(path, item)
 			return textResult(fmt.Sprintf("Created presentation %s", path)), presOut(path, item), nil
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "presentation_show", Description: "Show a presentation's Markdown source. " + untrustedNote},
@@ -310,6 +328,7 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, presentationOutput{}, codedError(err)
 			}
+			s.rememberSnapshot(path, item)
 			return textResult(fmt.Sprintf("Presentation %s (%d slides)", path, slideCount(item.Source))), presOut(path, item), nil
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "presentation_edit", Description: "Replace a presentation's Markdown source, checked against the loaded snapshot. Fails with external_edit_conflict if the file changed since it was loaded."},
@@ -324,14 +343,19 @@ func (s *Server) registerTools(server *mcp.Server) {
 			if err != nil {
 				return nil, presentationOutput{}, err
 			}
-			current, err := s.pres.Get(ctx, path)
+			expected, ok := snapshotOf[presentation.Presentation](s, path)
+			if !ok {
+				var err error
+				expected, err = s.pres.Get(ctx, path)
+				if err != nil {
+					return nil, presentationOutput{}, codedError(err)
+				}
+			}
+			item, err := s.pres.Update(ctx, expected, source)
 			if err != nil {
 				return nil, presentationOutput{}, codedError(err)
 			}
-			item, err := s.pres.Update(ctx, current, source)
-			if err != nil {
-				return nil, presentationOutput{}, codedError(err)
-			}
+			s.rememberSnapshot(path, item)
 			return textResult(fmt.Sprintf("Updated presentation %s", path)), presOut(path, item), nil
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "presentation_preview", Description: "Print a slide-by-slide plain-text preview of a presentation."},
@@ -411,17 +435,25 @@ func (s *Server) registerTools(server *mcp.Server) {
 				if in.Formula {
 					cell = spreadsheet.Cell{Formula: *in.Value}
 				}
-				if _, err := s.sheets.SetCellInSheet(ctx, path, spreadsheet.SetCellOptions{
+				book, err := s.sheets.SetCellInSheet(ctx, path, spreadsheet.SetCellOptions{
 					Sheet: sheetName, Row: row, Column: column, Cell: cell,
-				}); err != nil {
+				})
+				if err != nil {
 					return nil, cellOutput{}, codedError(err)
 				}
-				out := cellOutput{Path: path, Sheet: sheetName, Reference: in.Reference, Display: *in.Value}
-				if in.Formula {
-					out.Formula = *in.Value
-				} else {
-					out.Value = *in.Value
+				index, err := spreadsheet.SheetIndex(book, sheetName)
+				if err != nil {
+					return nil, cellOutput{}, codedError(err)
 				}
+				stored := spreadsheet.Cell{}
+				if row <= len(book.Sheets[index].Rows) && column <= len(book.Sheets[index].Rows[row-1]) {
+					stored = book.Sheets[index].Rows[row-1][column-1]
+				}
+				display := stored.Value
+				if value, err := spreadsheet.Evaluate(&book, index, row, column); err == nil {
+					display = value.Display()
+				}
+				out := cellOutput{Path: path, Sheet: sheetName, Reference: in.Reference, Value: stored.Value, Formula: stored.Formula, Display: display}
 				return textResult(fmt.Sprintf("Set %s %s", sheetName, in.Reference)), out, nil
 			}
 			book, err := s.sheets.Get(ctx, path)

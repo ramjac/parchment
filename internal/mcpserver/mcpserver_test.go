@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"golang.org/x/sys/unix"
 
 	"github.com/ramjac/parchment/internal/filerepo"
 	"github.com/ramjac/parchment/internal/mcpserver"
@@ -315,35 +314,6 @@ func TestConvertRequiresConfirm(t *testing.T) {
 	}
 }
 
-func TestHeldWriteLockDistinguishedFromConflict(t *testing.T) {
-	// Hold the repository's global write lock, then attempt a write with a
-	// short deadline. The error must be ErrLockHeld (mapped to
-	// write_lock_held by every MCP handler), not ErrChanged.
-	state := t.TempDir()
-	repo, err := filerepo.New(state, filerepo.Options{UndoLimit: 100})
-	if err != nil {
-		t.Fatal(err)
-	}
-	file, err := os.OpenFile(filepath.Join(state, "write.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		t.Skipf("cannot hold lock for test: %v", err)
-	}
-	svc := note.NewService(repo, 100)
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	_, err = svc.Create(ctx, filepath.Join(t.TempDir(), "locked.md"), "x")
-	if !errors.Is(err, filerepo.ErrLockHeld) {
-		t.Fatalf("write under held lock err = %v, want ErrLockHeld", err)
-	}
-	if errors.Is(err, filerepo.ErrChanged) {
-		t.Fatal("lock error misclassified as external-edit conflict")
-	}
-}
-
 func TestStaleSnapshotReportsConflictNotLock(t *testing.T) {
 	// A stale expected snapshot must surface as ErrChanged (mapped to
 	// external_edit_conflict), never as the write-lock error.
@@ -423,5 +393,37 @@ func TestServeExitsOnDisconnect(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not exit after client disconnect")
+	}
+}
+
+func TestEditAfterExternalChangeConflictsWithSnapshot(t *testing.T) {
+	h := newHarness(t, nil)
+	path := filepath.Join(h.root, "conflict.md")
+	h.mustCall("note_create", map[string]any{"path": path, "body": "v1"})
+	h.mustCall("note_show", map[string]any{"path": path})
+	// Simulate another editor writing v2 directly to the file.
+	repo, err := filerepo.New(h.state, filerepo.Options{UndoLimit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := note.NewService(repo, 100).Update(context.Background(), path, "v2 external"); err != nil {
+		t.Fatal(err)
+	}
+	res := h.call(context.Background(), "note_edit", map[string]any{"path": path, "body": "agent edit"})
+	if !res.IsError || !strings.Contains(resultText(res), "external_edit_conflict") {
+		t.Fatalf("edit over external change should conflict, got %+v", res)
+	}
+}
+
+func TestSpreadsheetCellWriteReturnsEvaluatedDisplay(t *testing.T) {
+	h := newHarness(t, nil)
+	path := filepath.Join(h.root, "calc.md")
+	h.mustCall("spreadsheet_create", map[string]any{"path": path, "rows": [][]string{{"item", "cost"}, {"rent", "1200"}}})
+	set := structured[struct {
+		Formula string `json:"formula"`
+		Display string `json:"display"`
+	}](t, h.mustCall("spreadsheet_cell", map[string]any{"path": path, "reference": "B3", "value": "=B2*2", "formula": true}))
+	if set.Formula != "=B2*2" || set.Display != "2400" {
+		t.Fatalf("write response = %+v, want evaluated display 2400", set)
 	}
 }

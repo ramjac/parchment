@@ -54,6 +54,37 @@ type Server struct {
 	roots  []string
 	cwd    string
 	mu     sync.Mutex
+	// snapshots holds the last artifact returned by a read or write for
+	// each path, so edits can be checked against what the client last
+	// saw instead of silently overwriting intervening external edits.
+	snapshots     map[string]any
+	snapshotOrder []string
+}
+
+const maxSnapshots = 32
+
+func (s *Server) rememberSnapshot(path string, value any) {
+	if s.snapshots == nil {
+		s.snapshots = make(map[string]any)
+	}
+	if _, ok := s.snapshots[path]; !ok {
+		s.snapshotOrder = append(s.snapshotOrder, path)
+		for len(s.snapshotOrder) > maxSnapshots {
+			delete(s.snapshots, s.snapshotOrder[0])
+			s.snapshotOrder = s.snapshotOrder[1:]
+		}
+	}
+	s.snapshots[path] = value
+}
+
+func snapshotOf[T any](s *Server, path string) (T, bool) {
+	if value, ok := s.snapshots[path]; ok {
+		if typed, ok := value.(T); ok {
+			return typed, true
+		}
+	}
+	var zero T
+	return zero, false
 }
 
 // New returns a server backed by repo.
@@ -149,11 +180,59 @@ func (s *Server) resolvePath(ctx context.Context, req *mcp.CallToolRequest, raw 
 		return "", err
 	}
 	for _, root := range roots {
-		if canonical == root || strings.HasPrefix(canonical, root+string(filepath.Separator)) {
+		if withinRoot(canonical, root) {
+			if err := verifyWithinRoot(root, canonical); err != nil {
+				return "", err
+			}
 			return canonical, nil
 		}
 	}
 	return "", fmt.Errorf("path_outside_roots: %s is outside the allowed roots", canonical)
+}
+
+// withinRoot reports whether canonical is root itself or a descendant of
+// it. A root of "/" matches every absolute path.
+func withinRoot(canonical, root string) bool {
+	root = filepath.Clean(root)
+	if root == string(filepath.Separator) {
+		return filepath.IsAbs(canonical)
+	}
+	root = strings.TrimSuffix(root, string(filepath.Separator))
+	return canonical == root || strings.HasPrefix(canonical, root+string(filepath.Separator))
+}
+
+// verifyWithinRoot re-checks containment through a directory handle opened
+// on the root, so a directory component swapped for an out-of-root symlink
+// after canonicalization is rejected instead of followed.
+func verifyWithinRoot(root, canonical string) error {
+	rootHandle, err := os.OpenRoot(root)
+	if err != nil {
+		return fmt.Errorf("path_outside_roots: cannot open root %q: %w", root, err)
+	}
+	defer rootHandle.Close()
+	rel, err := filepath.Rel(root, canonical)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("path_outside_roots: %s is outside the allowed roots", canonical)
+	}
+	if rel == "." {
+		return nil
+	}
+	info, err := rootHandle.Lstat(rel)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("path_outside_roots: %s: %w", canonical, err)
+		}
+		// New file: its parent must exist inside the root and not be a link.
+		parent, err := rootHandle.Lstat(filepath.Dir(rel))
+		if err != nil || !parent.IsDir() || parent.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("path_outside_roots: %s has no in-root parent directory", canonical)
+		}
+		return nil
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("path_outside_roots: %s is a symbolic link", canonical)
+	}
+	return nil
 }
 
 // allowedRoots resolves the root set for one call: explicit --root flags
@@ -171,21 +250,34 @@ func (s *Server) allowedRoots(ctx context.Context, req *mcp.CallToolRequest) ([]
 		return roots, nil
 	}
 	if req != nil && req.Session != nil {
-		fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if result, err := req.Session.ListRoots(fetchCtx, nil); err == nil && len(result.Roots) > 0 {
-			roots := make([]string, 0, len(result.Roots))
-			for _, root := range result.Roots {
-				if path, ok := rootURIToPath(root.URI); ok {
-					if canonical, err := canonicalizeRoot(path); err == nil {
-						roots = append(roots, canonical)
+		caps := req.ClientCapabilities()
+		if caps != nil && caps.RootsV2 != nil {
+			fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			result, err := req.Session.ListRoots(fetchCtx, nil)
+			cancel()
+			if err != nil {
+				// A roots-capable client whose roots request failed must
+				// not silently fall back to the working directory.
+				return nil, fmt.Errorf("roots_unavailable: %w", err)
+			}
+			if len(result.Roots) > 0 {
+				roots := make([]string, 0, len(result.Roots))
+				for _, root := range result.Roots {
+					if path, ok := rootURIToPath(root.URI); ok {
+						if canonical, err := canonicalizeRoot(path); err == nil {
+							roots = append(roots, canonical)
+						}
 					}
 				}
-			}
-			if len(roots) > 0 {
+				if len(roots) == 0 {
+					return nil, errors.New("invalid_argument: client supplied roots but none are usable file paths")
+				}
 				return roots, nil
 			}
+			// A successful empty roots response means the client has no
+			// roots to restrict to; fall through to the working directory.
 		}
+		// Clients without roots support fall back to the working directory.
 	}
 	canonical, err := canonicalizeRoot(s.cwd)
 	if err != nil {
@@ -236,14 +328,16 @@ func canonicalizeRoot(root string) (string, error) {
 	return abs, nil
 }
 
-// rootURIToPath converts a file:// root URI to a local path.
+// rootURIToPath converts a file:// root URI to a local path. url.Parse
+// already unescapes Path, so it is used directly: unescaping again would
+// corrupt roots containing literal percent sequences.
 func rootURIToPath(uri string) (string, bool) {
 	parsed, err := url.Parse(uri)
 	if err != nil || parsed.Scheme != "file" {
 		return "", false
 	}
-	path, err := url.PathUnescape(parsed.Path)
-	if err != nil || path == "" {
+	path := parsed.Path
+	if path == "" {
 		return "", false
 	}
 	if parsed.Host != "" && parsed.Host != "localhost" {
