@@ -186,7 +186,7 @@ func TestLoadEnvironmentOverrides(t *testing.T) {
 		LogLevel:    "debug",
 		LogFormat:   "json",
 		LocalBackup: "",
-		Theme:       Theme{Mode: "light"},
+		Theme:       Theme{Name: "light", Mode: "light"},
 	}
 
 	if settings != expected {

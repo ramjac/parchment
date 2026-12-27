@@ -207,6 +207,7 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newHistoryCmd())
 	root.AddCommand(newMCPCommand())
 	root.AddCommand(newLogsCmd())
+	root.AddCommand(settingsCommand())
 	root.AddCommand(tuiCommand())
 	styleCommandTree(root)
 	wrapCommandLogging(root)
@@ -310,7 +311,7 @@ func styleCommandTree(root *cobra.Command) {
 	groups := map[string]string{
 		"note": "artifacts", "document": "artifacts", "spreadsheet": "artifacts",
 		"presentation": "artifacts", "image": "artifacts",
-		"convert": "utilities", "history": "utilities", "mcp": "utilities", "tui": "utilities", "logs": "utilities",
+		"convert": "utilities", "history": "utilities", "mcp": "utilities", "tui": "utilities", "logs": "utilities", "settings": "utilities",
 	}
 	var walk func(*cobra.Command)
 	walk = func(cmd *cobra.Command) {

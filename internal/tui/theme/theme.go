@@ -44,6 +44,7 @@ func Resolve(c config.Theme) Theme { return ResolveASCII(c, false) }
 
 // ResolveASCII resolves the theme for a terminal on the Ascii profile.
 func ResolveASCII(c config.Theme, ascii bool) Theme {
+	c = applyPreset(c)
 	dark := c.Mode == "dark"
 	if c.Mode == "auto" || c.Mode == "" {
 		dark = AutoDark()
@@ -76,13 +77,43 @@ func ResolveBackground(c config.Theme, dark bool) Theme {
 
 // ResolveBackgroundASCII is ResolveBackground for the Ascii profile.
 func ResolveBackgroundASCII(c config.Theme, dark, ascii bool) Theme {
+	c = applyPreset(c)
 	if c.Mode != "" && c.Mode != "auto" {
 		return ResolveASCII(c, ascii)
 	}
 	return resolve(c, dark, ascii)
 }
 
+// applyPreset fills unset fields from the named built-in preset. Explicit
+// configuration values always win.
+func applyPreset(c config.Theme) config.Theme {
+	preset, ok := config.LookupBuiltInTheme(c.Name)
+	if !ok {
+		return c
+	}
+	if c.Mode == "" {
+		c.Mode = preset.Mode
+	}
+	if c.Primary == "" {
+		c.Primary = preset.Primary
+	}
+	if c.Border == "" {
+		c.Border = preset.Border
+	}
+	if c.Error == "" {
+		c.Error = preset.Error
+	}
+	if c.Selection == "" {
+		c.Selection = preset.Selection
+	}
+	if c.Match == "" {
+		c.Match = preset.Match
+	}
+	return c
+}
+
 func resolve(c config.Theme, dark bool, ascii bool) Theme {
+	c = applyPreset(c)
 	colors := palette{
 		accent:      terminalColor(c.Primary, "#805500", "#f2c66d", dark),
 		chrome:      terminalColor("", "#3e796d", "#72bfb0", dark),

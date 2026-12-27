@@ -672,6 +672,7 @@ level = "warn"
 format = "text"
 
 [theme]
+name = "default"
 mode = "auto"
 
 [backup.local]
@@ -681,13 +682,23 @@ destination = ""
 reduced_motion = false
 ```
 
+Run `parchment settings` to preview and edit these values in a TUI: move
+with ↑/↓, change a value with ←/→, and press Ctrl+S to write the file
+atomically. The screen previews the selected built-in theme (headings,
+links, selection, errors, Find matches, and chrome) and lists any
+environment overrides in effect. Built-in themes are `default` (auto),
+`light`, `dark`, `sepia`, and `high-contrast`; select one with
+`[theme] name`, and explicit hex overrides still win over the preset.
+
 Environment overrides include `PARCHMENT_UNDO_LIMIT`, `PARCHMENT_THEME`,
 `PARCHMENT_LOG_LEVEL`, `PARCHMENT_LOG_FORMAT`, `PARCHMENT_REDUCED_MOTION`, and
-`PARCHMENT_BACKUP_DESTINATION`. Theme mode accepts `auto`, `light`, or
-`dark`; optional six-digit hex overrides include `primary`, `border`, `error`,
-`selection`, and `match`. Logging level accepts `debug`, `info`, `warn`,
-`error`, or `off`, and format accepts `text` or `json`. Local backup snapshots
-are disabled unless a destination is configured. `reduced_motion` switches
-presentation transitions to immediate redraws. See the
+`PARCHMENT_BACKUP_DESTINATION`; they win over the file until unset.
+`PARCHMENT_THEME` accepts a built-in theme name or a mode. Theme mode accepts
+`auto`, `light`, or `dark`; optional six-digit hex overrides include
+`primary`, `border`, `error`, `selection`, and `match`. Logging level accepts
+`debug`, `info`, `warn`, `error`, or `off`, and format accepts `text` or
+`json`. Local backup snapshots are disabled unless a destination is
+configured. `reduced_motion` switches presentation transitions to immediate
+redraws. See the
 [Technical Guide](Technical_Guide.md) for the file format and application-state
 boundaries, including persistent history storage.

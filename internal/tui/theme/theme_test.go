@@ -138,6 +138,24 @@ func TestAutoDarkUsesEnvironmentWithoutTerminalIO(t *testing.T) {
 	}
 }
 
+func TestResolveAppliesBuiltInPresetWithExplicitOverrideWinning(t *testing.T) {
+	got := Resolve(config.Theme{Name: "sepia"})
+	if got.Accent.GetForeground() != lipgloss.Color("#8a5a2b") {
+		t.Errorf("sepia accent = %v, want #8a5a2b", got.Accent.GetForeground())
+	}
+	if got.Selection.GetBackground() != lipgloss.Color("#f0d9a8") {
+		t.Errorf("sepia selection = %v, want #f0d9a8", got.Selection.GetBackground())
+	}
+	got = Resolve(config.Theme{Name: "sepia", Primary: "#123456"})
+	if got.Accent.GetForeground() != lipgloss.Color("#123456") {
+		t.Errorf("explicit primary should win over preset: %v", got.Accent.GetForeground())
+	}
+	high := Resolve(config.Theme{Name: "high-contrast"})
+	if high.BorderColor != lipgloss.Color("#ffffff") || high.Accent.GetForeground() != lipgloss.Color("#ffd700") {
+		t.Errorf("high-contrast = border %v accent %v", high.BorderColor, high.Accent.GetForeground())
+	}
+}
+
 func TestResolveBackgroundRespectsExplicitMode(t *testing.T) {
 	got := ResolveBackground(config.Theme{Mode: "light"}, true)
 	if got.Heading.GetForeground() != lipgloss.Color("#805500") {

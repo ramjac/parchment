@@ -14,8 +14,10 @@ import (
 
 const Version = 1
 
-// Theme defines the visual color mode and palette overrides.
+// Theme defines the visual color mode and palette overrides. Name selects
+// a built-in preset; explicit color fields override the preset.
 type Theme struct {
+	Name      string
 	Mode      string
 	Primary   string
 	Border    string
@@ -47,6 +49,7 @@ type fileConfig struct {
 		} `toml:"local"`
 	} `toml:"backup"`
 	Theme struct {
+		Name      *string `toml:"name"`
 		Mode      *string `toml:"mode"`
 		Primary   *string `toml:"primary"`
 		Border    *string `toml:"border"`
@@ -80,28 +83,40 @@ func Load(path string) (Settings, error) {
 	if err := applyEnvironment(&settings); err != nil {
 		return Settings{}, err
 	}
+	if err := validateSettings(settings); err != nil {
+		return Settings{}, err
+	}
+	return settings, nil
+}
+
+func validateSettings(settings Settings) error {
 	if settings.UndoLimit < 1 || settings.UndoLimit > 10000 {
-		return Settings{}, errors.New("undo_limit must be between 1 and 10000")
+		return errors.New("undo_limit must be between 1 and 10000")
+	}
+	if settings.Theme.Name != "" {
+		if _, ok := LookupBuiltInTheme(settings.Theme.Name); !ok {
+			return fmt.Errorf("invalid theme name %q", settings.Theme.Name)
+		}
 	}
 	if settings.Theme.Mode != "auto" && settings.Theme.Mode != "light" && settings.Theme.Mode != "dark" {
-		return Settings{}, fmt.Errorf("invalid theme mode %q (must be auto, light, or dark)", settings.Theme.Mode)
+		return fmt.Errorf("invalid theme mode %q (must be auto, light, or dark)", settings.Theme.Mode)
 	}
 	for _, hex := range []string{settings.Theme.Primary, settings.Theme.Border, settings.Theme.Error, settings.Theme.Selection, settings.Theme.Match} {
 		if hex != "" && !isValidHexColor(hex) {
-			return Settings{}, fmt.Errorf("invalid theme color %q (must be a 6-digit hex code like #RRGGBB)", hex)
+			return fmt.Errorf("invalid theme color %q (must be a 6-digit hex code like #RRGGBB)", hex)
 		}
 	}
 	switch settings.LogLevel {
 	case "debug", "info", "warn", "error", "off":
 	default:
-		return Settings{}, fmt.Errorf("invalid logging.level %q (want debug, info, warn, error, off)", settings.LogLevel)
+		return fmt.Errorf("invalid logging.level %q (want debug, info, warn, error, off)", settings.LogLevel)
 	}
 	switch settings.LogFormat {
 	case "text", "json":
 	default:
-		return Settings{}, fmt.Errorf("invalid logging.format %q (want text, json)", settings.LogFormat)
+		return fmt.Errorf("invalid logging.format %q (want text, json)", settings.LogFormat)
 	}
-	return settings, nil
+	return nil
 }
 
 func isValidHexColor(s string) bool {
@@ -246,6 +261,9 @@ func apply(settings *Settings, cfg fileConfig) {
 	if cfg.Backup.Local.Destination != nil {
 		settings.LocalBackup = *cfg.Backup.Local.Destination
 	}
+	if cfg.Theme.Name != nil {
+		settings.Theme.Name = *cfg.Theme.Name
+	}
 	if cfg.Theme.Mode != nil {
 		settings.Theme.Mode = *cfg.Theme.Mode
 	}
@@ -287,7 +305,11 @@ func applyEnvironment(settings *Settings) error {
 		settings.LogFormat = strings.ToLower(value)
 	}
 	if value, ok := os.LookupEnv("PARCHMENT_THEME"); ok {
-		settings.Theme.Mode = strings.ToLower(value)
+		if preset, ok := LookupBuiltInTheme(strings.ToLower(value)); ok {
+			settings.Theme.Name, settings.Theme.Mode = preset.Name, preset.Mode
+		} else {
+			settings.Theme.Mode = strings.ToLower(value)
+		}
 	}
 	if value, ok := os.LookupEnv("PARCHMENT_REDUCED_MOTION"); ok {
 		parsed, err := strconv.ParseBool(strings.ToLower(value))
