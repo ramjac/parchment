@@ -300,7 +300,8 @@ func documentReviewID(cmd *cobra.Command, args []string) (string, error) {
 
 func warnDocumentTracking(output io.Writer, d document.Document) {
 	if len(d.TrackedChanges) > 0 {
-		fmt.Fprintf(output, "warning: %d pending tracked change(s) not exported\n", len(d.TrackedChanges))
+		hint := "Run 'parchment document changes' with the file path as its only argument"
+		printWarning(output, fmt.Sprintf("%d pending tracked change(s) not exported", len(d.TrackedChanges)), hint)
 	}
 }
 
@@ -676,7 +677,7 @@ func newPrintCmd(kind artifact.Kind, streams output) *cobra.Command {
 					return err
 				}
 				if err := repo.SavePDFPath(cmd.Context(), path); err != nil {
-					fmt.Fprintf(streams.err, "warning: could not remember PDF path: %v\n", err)
+					printWarning(streams.err, fmt.Sprintf("could not remember PDF path: %v", err))
 				}
 				return nil
 			}
@@ -828,7 +829,7 @@ func newDocumentExportCmd(streams output) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			outputPath, _ := cmd.Flags().GetString("output")
 			if outputPath == "" {
-				return errors.New("output file is required (-o/--output)")
+				return &usageError{err: errors.New("output file is required (-o/--output)")}
 			}
 
 			format, _ := cmd.Flags().GetString("format")
@@ -886,8 +887,7 @@ func newDocumentExportCmd(streams output) *cobra.Command {
 				return referenceErrors[0]
 			}
 			for _, reference := range embeddedReferences {
-				fmt.Fprintf(streams.err, "Embedded %s %q was exported as a static Markdown approximation; editable office objects are unavailable.\n",
-					reference.Kind, reference.ID)
+				printWarning(streams.err, fmt.Sprintf("Embedded %s %q was exported as a static Markdown approximation; editable office objects are unavailable.", reference.Kind, reference.ID))
 			}
 
 			warnDocumentTracking(streams.err, doc)
@@ -898,7 +898,7 @@ func newDocumentExportCmd(streams output) *cobra.Command {
 				return err
 			}
 			for _, w := range warnings {
-				fmt.Fprintf(streams.err, "%s\n", w.Error())
+				printWarning(streams.err, strings.TrimPrefix(w.Error(), "warning: "))
 			}
 
 			// Write atomically beside target
@@ -1005,7 +1005,7 @@ func newDocumentImportCmd(streams output) *cobra.Command {
 				return err
 			}
 			for _, w := range warnings {
-				fmt.Fprintf(streams.err, "%s\n", w.Error())
+				printWarning(streams.err, strings.TrimPrefix(w.Error(), "warning: "))
 			}
 
 			repo, service, err := openDocuments(cmd)
