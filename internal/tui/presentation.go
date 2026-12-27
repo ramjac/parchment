@@ -314,16 +314,16 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("Load failed", msg.err)
-			return m, nil
+			return m, m.setError("Load failed", msg.err)
 		}
 		m.setItem(msg.item)
 		if m.loadedStatus != "" {
-			_ = m.activity.succeed(m.loadedStatus)
+			text := m.loadedStatus
 			m.loadedStatus = ""
-		} else {
-			m.activity.finish()
+			m.status = ""
+			return m, m.activity.succeed(text)
 		}
+		m.activity.finish()
 		m.status = ""
 		return m, nil
 	case presentationSavedMsg:
@@ -333,9 +333,8 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		m.finishOperation()
 		if msg.err != nil {
 			// Keep the editor open so the draft is not lost.
-			m.setError("Save failed", msg.err)
 			m.startAutosaveSession()
-			return m, m.scheduleAutosave(m.autosaveSession)
+			return m, tea.Batch(m.setError("Save failed", msg.err), m.scheduleAutosave(m.autosaveSession))
 		}
 		if m.editing {
 			m.editor.ResetHistory()
@@ -381,8 +380,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("History failed", msg.err)
-			return m, nil
+			return m, m.setError("History failed", msg.err)
 		}
 		cmd := m.load()
 		m.loadedStatus = msg.description
@@ -509,10 +507,9 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.cancelPending()
 			m.status, m.errMessage = "", ""
 			if pdfPending {
-				_ = m.activity.info("PDF export cancelled")
-			} else {
-				_ = m.activity.info("Save cancelled")
+				return m.activity.info("PDF export cancelled")
 			}
+			return m.activity.info("Save cancelled")
 		} else {
 			m.status = "Saving… (esc cancels)"
 			if m.pdfPending {
@@ -624,11 +621,9 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.cancelPending()
 			m.status, m.errMessage = "", ""
 			if pdfPending {
-				_ = m.activity.info("PDF export cancelled")
-			} else {
-				_ = m.activity.info("Cancelled")
+				return m.activity.info("PDF export cancelled")
 			}
-			return nil
+			return m.activity.info("Cancelled")
 		}
 		m.cancelPending()
 		return m.requestClose("Esc")
@@ -1243,15 +1238,15 @@ func (m *presentationModel) cancelPending() {
 	m.pdfPending = false
 }
 
-func (m *presentationModel) setError(prefix string, err error) {
+func (m *presentationModel) setError(prefix string, err error) tea.Cmd {
 	m.status, m.errMessage = "", ""
 	switch {
 	case errors.Is(err, context.Canceled):
-		_ = m.activity.info("Cancelled")
+		return m.activity.info("Cancelled")
 	case errors.Is(err, presentation.ErrNotFound):
-		_ = m.activity.fail(prefix + ": presentation not found")
+		return m.activity.fail(prefix + ": presentation not found")
 	default:
-		_ = m.activity.fail(prefix + ": " + err.Error())
+		return m.activity.fail(prefix + ": " + err.Error())
 	}
 }
 
@@ -1744,6 +1739,9 @@ func fitPresentationTransitionPart(part string, width int) string {
 }
 
 func (m *presentationModel) renderStatus() string {
+	if m.discardWarning && m.status != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(m.status), m.width, "…")
+	}
 	if view := m.activity.View(); view != "" {
 		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
 	}

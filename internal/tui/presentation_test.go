@@ -1806,8 +1806,8 @@ func TestPresentationUpdateEscWhilePendingInBrowseMode(t *testing.T) {
 	m.seq = 10
 
 	_, cmd := m.Update(sheetKey("esc"))
-	if cmd != nil {
-		t.Fatalf("expected nil cmd when esc pressed while pending in browse mode, got %v", cmd)
+	if cmd == nil {
+		t.Fatal("expected an activity tick cmd when esc pressed while pending in browse mode")
 	}
 	if m.pending {
 		t.Fatal("expected pending to be false after esc in browse mode")

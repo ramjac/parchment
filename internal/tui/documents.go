@@ -1185,6 +1185,9 @@ func (s *documentsScreen) viewChanges(header string) string {
 }
 
 func (s *documentsScreen) statusLine() string {
+	if s.discardWarning && s.status != "" {
+		return sanitizeTerminalLine(s.status)
+	}
 	undo, redo := "undo unavailable", "redo unavailable"
 	if s.canUndo || s.body.CanUndo() {
 		undo = "undo available"

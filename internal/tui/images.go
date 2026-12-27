@@ -514,6 +514,9 @@ func (m *imageModel) viewContent() string {
 		if m.err != "" {
 			lines = append(lines, "Error: "+sanitizeTerminalLine(m.err))
 		}
+		if view := m.activity.View(); view != "" {
+			lines = append(lines, sanitizeTerminalLine(view))
+		}
 		for i := range lines {
 			lines[i] = ansi.Truncate(lines[i], max(m.width, 0), "")
 		}

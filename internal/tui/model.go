@@ -327,7 +327,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.stage == stageDocument && m.documents != nil {
 		switch message.(type) {
-		case tea.KeyPressMsg, mouseEvent:
+		case tea.KeyPressMsg, mouseEvent, activityTickMsg:
 			return m, m.documents.update(message)
 		}
 	}
@@ -1082,6 +1082,9 @@ func chromeLayout(width, height int, header, shortcuts, content, status string, 
 }
 
 func (m Model) statusLine() string {
+	if m.discardWarning && m.status != "" {
+		return sanitizeTerminalLine(m.status)
+	}
 	undo, redo := "undo unavailable", "redo unavailable"
 	if m.canUndo || m.bodyInput.CanUndo() {
 		undo = "undo available"

@@ -454,7 +454,7 @@ func (s *documentsScreen) showReaderPreamble() {
 
 func (s *documentsScreen) launchReaderRender() tea.Cmd {
 	s.readerRenderRunning = true
-	tick := s.activity.start("Rendering…", "")
+	tick := s.activity.startOwned("reader-render", "Rendering…", "")
 	var ctx context.Context
 	if s.newOperationContext != nil {
 		ctx, s.readerRenderCancel = s.newOperationContext()
@@ -752,6 +752,7 @@ func (s *documentsScreen) cancelReaderRender() {
 	s.readerApproximate = false
 	s.readerPreviewBase = 0
 	s.readerWindowed = false
+	s.activity.finishOwned("reader-render")
 }
 
 func (s *documentsScreen) readerRenderFinished(msg documentReaderRenderMsg) tea.Cmd {
@@ -764,15 +765,15 @@ func (s *documentsScreen) readerRenderFinished(msg documentReaderRenderMsg) tea.
 		if s.reading && s.readerRendering {
 			return s.launchReaderRender()
 		}
-		s.activity.finish()
+		s.activity.finishOwned("reader-render")
 		return nil
 	}
 	if !s.reading || !s.readerRendering {
-		s.activity.finish()
+		s.activity.finishOwned("reader-render")
 		return nil
 	}
 	s.readerRendering = false
-	s.activity.finish()
+	s.activity.finishOwned("reader-render")
 	offset := s.readerOffset()
 	section := s.currentSection()
 	if s.readerReflowTarget {
@@ -1073,6 +1074,7 @@ func (s *documentsScreen) cancelReaderSearch() {
 		s.readerSearchCancel = nil
 	}
 	s.readerSearching = false
+	s.activity.finishOwned("reader-search")
 	s.readerSearchSteps = 0
 	s.readerSearchRestore = false
 }
@@ -1095,7 +1097,7 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 		}
 		s.readerSearchCancel = cancel
 		s.readerSearching = true
-		tick := s.activity.start("Searching…", "")
+		tick := s.activity.startOwned("reader-search", "Searching…", "")
 		session, lines, source := s.readerSearchSession, s.readerLines, s.readerCache
 		op := func() tea.Msg {
 			if source != nil {
@@ -1116,10 +1118,10 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 }
 
 func (s *documentsScreen) readerSearchFinished(msg documentReaderSearchMsg) {
+	s.activity.finishOwned("reader-search")
 	if msg.session != s.readerSearchSession {
 		return
 	}
-	s.activity.finish()
 	if !s.reading || !s.find.visible || msg.query != s.find.query() {
 		return
 	}
@@ -1861,6 +1863,9 @@ func (s *documentsScreen) readerStatus() string {
 		}
 		if s.readerApproximate {
 			return "Loading… link styling pending"
+		}
+		if view := s.activity.View(); view != "" {
+			return sanitizeTerminalLine(view)
 		}
 		return "Rendering document… some navigation pending"
 	}

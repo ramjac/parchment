@@ -177,6 +177,7 @@ func (m *spreadsheetModel) updateCharts(msg tea.KeyPressMsg) tea.Cmd {
 		case "esc":
 			ui.fields[ui.stage].Blur()
 			ui.formSeq++
+			m.activity.finishOwned("chart-preview")
 			ui.mode = ui.formReturn
 			m.errMessage = ""
 			return nil
@@ -273,6 +274,7 @@ func (m *spreadsheetModel) renderChartFormPreview() tea.Cmd {
 	_, err := m.chartFormDraft()
 	if err != nil {
 		ui.formError = err.Error()
+		m.activity.finishOwned("chart-preview")
 		return nil
 	}
 	ui.formText = "Updating preview…"
@@ -284,11 +286,13 @@ func (m *spreadsheetModel) renderChartFormPreview() tea.Cmd {
 func (m *spreadsheetModel) prepareChartFormPreview(msg spreadsheetChartFormPreviewRequest) tea.Cmd {
 	ui := &m.charts
 	if ui.mode != chartForm || msg.seq != ui.formSeq {
+		m.activity.finishOwned("chart-preview")
 		return nil
 	}
 	draft, err := m.chartFormDraft()
 	if err != nil {
 		ui.formError = err.Error()
+		m.activity.finishOwned("chart-preview")
 		return nil
 	}
 	if draft.ID == "" {
@@ -298,7 +302,7 @@ func (m *spreadsheetModel) prepareChartFormPreview(msg spreadsheetChartFormPrevi
 	_, cols, _, _, rows := m.chartFormSize()
 	monochrome := terminalColorProfile == colorprofile.Ascii
 	theme := m.theme
-	tick := m.activity.start("Updating chart preview…", "")
+	tick := m.activity.startOwned("chart-preview", "Updating chart preview…", "")
 	op := func() tea.Msg {
 		result := spreadsheetChartFormPreviewMsg{seq: msg.seq}
 		data, err := spreadsheet.EvaluateChart(&book, draft)
@@ -334,10 +338,10 @@ func spreadsheetChartFormSummary(data spreadsheet.ChartData) string {
 
 func (m *spreadsheetModel) chartFormPreviewed(msg spreadsheetChartFormPreviewMsg) {
 	ui := &m.charts
+	m.activity.finishOwned("chart-preview")
 	if ui.mode != chartForm || msg.seq != ui.formSeq {
 		return
 	}
-	m.activity.finish()
 	if msg.err != nil {
 		ui.formError = msg.err.Error()
 	} else {

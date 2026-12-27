@@ -15,7 +15,7 @@ type spreadsheetGridChartsMsg struct {
 }
 
 func (m *spreadsheetModel) prepareGridCharts() tea.Cmd {
-	tick := m.activity.start("Rendering charts…", "")
+	tick := m.chartActivity.start("Rendering charts…", "")
 	book := cloneSpreadsheetState(m.book)
 	sheet := m.sheet
 	seq := m.gridChartSeq
