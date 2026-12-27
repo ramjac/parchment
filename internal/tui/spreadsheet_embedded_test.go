@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -60,6 +61,25 @@ func TestEmbeddedTerminalChartSmallWidthKeepsText(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestVolatileTodayCacheInvalidatesAcrossUTCMidnight(t *testing.T) {
+	book := spreadsheet.Workbook{Sheets: []spreadsheet.Sheet{
+		{Name: "Sheet1", Rows: [][]spreadsheet.Cell{{{Formula: "=TODAY()"}}}},
+	}}
+	model := newEmbeddedSpreadsheetModel(book, 0, Theme{}, 10)
+	now := time.Date(2026, 1, 1, 23, 59, 59, 0, time.UTC)
+	model.clock = func() time.Time { return now }
+	model.computeValues()
+	first := model.displayValue(0, 0)
+	if first == "" {
+		t.Fatal("TODAY() produced no display value")
+	}
+	now = time.Date(2026, 1, 2, 0, 0, 1, 0, time.UTC)
+	model.computeValues()
+	if got := model.displayValue(0, 0); got == first {
+		t.Fatalf("TODAY() cache not invalidated across UTC midnight: still %q", got)
 	}
 }
 
