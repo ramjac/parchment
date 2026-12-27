@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -794,15 +796,23 @@ func TestPresentationImageRenderRejectsOversizedDimensions(t *testing.T) {
 	// A header claiming dimensions beyond the decode limit also fails cleanly.
 	huge := img
 	data := append([]byte(nil), img.Data...)
-	for i, b := range []byte{0, 1, 0x86, 0xa0} { // 100000
-		data[16+i] = b
-		data[24+i] = b
-	}
+	binary.BigEndian.PutUint32(data[16:20], 100000) // IHDR width
+	binary.BigEndian.PutUint32(data[20:24], 100000) // IHDR height
+	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(append([]byte("IHDR"), data[16:29]...)))
 	huge.Data = data
 	m.setItem(presentation.Presentation{Source: "# Deck\n\n## Slide\n", Images: []artifact.Image{huge}})
 	rendered = m.renderPresentationImage(huge.Name, "", "", 10, 20)
-	if rendered.rows != 1 || !strings.Contains(rendered.output, "could not render image") {
-		t.Fatalf("dimension-overflow image did not fail cleanly: %+v", rendered)
+	if rendered.rows != 1 || !strings.Contains(rendered.output, "image dimensions exceed terminal limits") {
+		t.Fatalf("dimension-overflow image did not fail with the dimension limit: %+v", rendered)
+	}
+}
+
+func TestPresentationImageScaledBytesRejectsHugeGeometry(t *testing.T) {
+	if got := presentationImageScaledBytes(4096, 1024); got <= maxPresentationImageCacheBytes {
+		t.Fatalf("4096x1024 scaled bytes = %d, want above cache bound %d", got, maxPresentationImageCacheBytes)
+	}
+	if got := presentationImageScaledBytes(10, 10); got != 10*10*documentImagePixelScale*2*documentImagePixelScale*4 {
+		t.Fatalf("10x10 scaled bytes = %d", got)
 	}
 }
 

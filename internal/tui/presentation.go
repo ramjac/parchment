@@ -1607,11 +1607,15 @@ func presentationImageScaledBytes(cols, rows int) int {
 		return 0
 	}
 	const bytesPerCell = documentImagePixelScale * 2 * documentImagePixelScale * 4
-	if int64(rows) > math.MaxInt64/bytesPerCell ||
-		int64(cols) > math.MaxInt64/(bytesPerCell*int64(rows)) {
+	// Compare against the cache bound before multiplying, in int64, so the
+	// guard holds on 32-bit builds where the int product would wrap.
+	if int64(rows) > int64(maxPresentationImageCacheBytes)/bytesPerCell {
 		return maxPresentationImageCacheBytes + 1
 	}
-	return cols * rows * bytesPerCell
+	if int64(cols) > int64(maxPresentationImageCacheBytes)/(bytesPerCell*int64(rows)) {
+		return maxPresentationImageCacheBytes + 1
+	}
+	return int(int64(cols) * int64(rows) * bytesPerCell)
 }
 
 func presentationImageRenderCacheCost(rendered renderedPresentationImage) int {
