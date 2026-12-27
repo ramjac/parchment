@@ -773,7 +773,7 @@ func bodyFromFlags(cmd *cobra.Command) (string, bool, error) {
 
 // readLimitedInput reads a --body-file/--csv-file-style flag value: "-"
 // reads stdin, anything else reads a file. Either source is capped at the
-// 16 MiB artifact limit so oversized input fails before any write.
+// 32 MiB artifact limit so oversized input fails before any write.
 func readLimitedInput(cmd *cobra.Command, path, label string) ([]byte, error) {
 	if path == "-" {
 		data, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), artifactfile.MaxFileSize+1))

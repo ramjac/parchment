@@ -170,7 +170,7 @@ func TestSkillCoversRequiredTopics(t *testing.T) {
 	skill := loadSkill(t)
 	for _, want := range []string{
 		"--body-file -", "--csv-file -", "--no-edit", "--force",
-		"--in-place", "--yes", "confirm: true", "16 MiB",
+		"--in-place", "--yes", "confirm: true", "32 MiB",
 		"history log", "untrusted", "never overwrites",
 		"parchment mcp", "--root", "spreadsheet_cell",
 	} {

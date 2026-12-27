@@ -60,7 +60,7 @@ editing positions remain to be measured. Allocations are not peak memory.
   uncompressed RGBA pixels total 8 MiB. These are separate from the text
   workloads. Measurements force ANSI half-block fallback at 80x24 rather than
   Kitty, Sixel, or iTerm2. Existing artifact-file tests exercise rejection
-  above the encoded-file limit, now 16 MiB.
+  above the encoded-file limit, now 32 MiB.
 
 ## Measurements
 
@@ -455,7 +455,7 @@ GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkNovelStream
 go test ./internal/tui -run '^TestNovelStreamingCheckpoints$' -count=1 -v
 ```
 
-Reader output is now limited to 256 MiB of rendered bytes, 1,048,576 lines,
+Reader output is now limited to 256 MiB of rendered bytes, 2,097,152 lines,
 and 4 MiB per line, with an error instead of displaying a partial preview on
 failure. Retained scaled image data is limited to 64 MiB and 4,096 distinct
 image/width combinations. Long-document streaming also refuses a Markdown
@@ -779,3 +779,43 @@ anchor, outline, cancellation and external-edit tests also pass
 commit because it fed a `tea.BatchMsg` result straight to `update`
 instead of unwrapping it with `firstCmdMsg`; the benchmark harness was
 fixed and now measures search completion (37.8 ms median above).
+
+## 32 MiB artifact cap (TASK-27)
+
+Synthetic deterministic workloads generated in `BenchmarkLargeArtifactLimits`
+(`internal/tui/limits_bench_test.go`): heading-rich prose and table-rich
+prose at 16, 20 and 32 MiB, a single 20 MiB Markdown block, and (with
+`PARCHMENT_BENCH_MEDIA=1`) eight 512x512 images plus prose to 20 MiB.
+Single-iteration runs, `GOMEMLIMIT=512MiB`, shared machine, warm cache.
+Navigation uses the background reader: the initial render and window
+commands are completed before timing, and each timed jump drains its
+window load before viewing.
+
+| Workload | Full render 80 | First frame 80x24 | Navigation |
+| --- | ---: | ---: | ---: |
+| Headings 16 MiB | 4.71 s, 2.01 GB allocs | 1.98 ms | 1.85 ms |
+| Headings 20 MiB | 5.74 s, 2.51 GB allocs | 1.78 ms | 1.96 ms |
+| Headings 32 MiB | 9.27 s, 4.01 GB allocs | 2.19 ms | 1.82 ms |
+| Tables 20 MiB | 7.20 s, 2.87 GB allocs | 1.49 ms | 1.83 ms |
+| Tables 32 MiB | 11.79 s, 4.60 GB allocs | 1.37 ms | 1.83 ms |
+| Media 20 MiB | 6.05 s, 2.52 GB allocs | — | — |
+| Single block 20 MiB | refused in 0.31 s (4 MiB block limit) | — | — |
+
+Before the change, 32 MiB heading/table workloads failed the synchronous
+80x24 render on the 1,048,576 rendered-line limit at narrow pane width;
+raising that limit to 2,097,152 fixes navigation without changing the
+256 MiB rendered-byte limit. Peak RSS for a fresh test process:
+FullRender 32 MiB 773 MiB (`GOMEMLIMIT=1GiB`), first frame 32 MiB
+180 MiB. First frame is preamble-bounded and independent of file size.
+The file cap was raised 16 -> 32 MiB together with the checkpoint-source,
+search-index and tracked-bytes caps that were tied to 16 MiB; the editor
+(1,000,000 bytes / 10,000 lines), 4 MiB block, 1 MiB non-streamable
+fallback, 10 MiB image, and spreadsheet/presentation domain limits were
+kept, because the editor uses full-buffer undo snapshots and a
+full-buffer `Value()` rebuild per insertion. Editor refusal for a 20 MiB
+document takes ~0.1 ms and preserves the source.
+
+```sh
+GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkLargeArtifactLimits' -benchmem -benchtime=1x -count=1
+PARCHMENT_BENCH_MEDIA=1 GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkLargeArtifactLimits/Media20MiB' -benchmem -benchtime=1x -count=1
+```

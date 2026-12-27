@@ -5,7 +5,7 @@ notes, documents, spreadsheets, presentations, and images. Each Markdown
 artifact stays in the ordinary file you name and place; Parchment does not
 require an account, workspace, or managed library.
 
-Parchment's supported upper file size limit is 16 MiB.
+Parchment's supported upper file size limit is 32 MiB.
 
 ## Features
 

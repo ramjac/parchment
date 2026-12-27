@@ -219,11 +219,11 @@ func TestDecodeMetadataValidationZeroModifiedAt(t *testing.T) {
 func TestMaxFileSizeConstraints(t *testing.T) {
 	oversized := make([]byte, MaxFileSize+1)
 
-	if _, err := Decode(oversized); err == nil || !strings.Contains(err.Error(), "larger than 16 MiB") {
+	if _, err := Decode(oversized); err == nil || !strings.Contains(err.Error(), "larger than 32 MiB") {
 		t.Fatalf("Decode oversized data error = %v", err)
 	}
 
-	if _, err := ReadMetadata(oversized); err == nil || !strings.Contains(err.Error(), "larger than 16 MiB") {
+	if _, err := ReadMetadata(oversized); err == nil || !strings.Contains(err.Error(), "larger than 32 MiB") {
 		t.Fatalf("ReadMetadata oversized data error = %v", err)
 	}
 
@@ -237,7 +237,7 @@ func TestMaxFileSizeConstraints(t *testing.T) {
 	}
 
 	oversizedMeta := "```parchment-meta\n" + strings.Repeat("a", MaxFileSize+1) + "\n```\n"
-	if _, err := ReadMetadataFrom(strings.NewReader(oversizedMeta)); err == nil || !strings.Contains(err.Error(), "larger than 16 MiB") {
+	if _, err := ReadMetadataFrom(strings.NewReader(oversizedMeta)); err == nil || !strings.Contains(err.Error(), "larger than 32 MiB") {
 		t.Fatalf("ReadMetadataFrom oversized stream error = %v", err)
 	}
 
@@ -268,7 +268,7 @@ func TestEncodeMaxFileSizeValidation(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when output exceeds MaxFileSize, got nil")
 	}
-	if !strings.Contains(err.Error(), "artifact file is larger than 16 MiB") {
+	if !strings.Contains(err.Error(), "artifact file is larger than 32 MiB") {
 		t.Fatalf("unexpected error message: %v", err)
 	}
 }

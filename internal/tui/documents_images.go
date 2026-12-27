@@ -45,7 +45,7 @@ const documentImagePixelScale = 8
 
 const (
 	maxReaderRenderedBytes = 256 << 20
-	maxReaderRenderedLines = 1 << 20
+	maxReaderRenderedLines = 2 << 20
 	maxReaderLineBytes     = 4 << 20
 	maxReaderImageBytes    = 64 << 20
 	maxReaderImages        = 4096
