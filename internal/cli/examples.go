@@ -91,6 +91,7 @@ var commandExamples = map[string]string{
 	"parchment spreadsheet show":           "  parchment spreadsheet show ~/Documents/budget.md",
 	"parchment spreadsheet span":           "  parchment spreadsheet span ~/Documents/budget.md A1:B1",
 	"parchment spreadsheet unspan":         "  parchment spreadsheet unspan ~/Documents/budget.md A1",
+	"parchment logs":                       "  parchment logs --level warn --operation save",
 	"parchment mcp":                        "  parchment mcp --root ~/Documents",
 	"parchment tui":                        "  parchment tui ~/Documents/report.md --kind document",
 }

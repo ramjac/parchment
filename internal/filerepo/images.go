@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/ramjac/parchment/internal/imageedit"
 )
@@ -118,7 +120,9 @@ func inspectImage(ctx context.Context, path string, read bool) ([]byte, *imageSn
 }
 
 func (r *Repository) ReadImage(ctx context.Context, path string) ([]byte, any, error) {
+	start := time.Now()
 	data, snapshot, err := inspectImage(ctx, path, true)
+	logRepo(slog.LevelDebug, "open", path, start, err, "kind", "image")
 	return data, snapshot, err
 }
 
@@ -190,6 +194,7 @@ func (r *Repository) writeImage(ctx context.Context, source, destination any, da
 		return nil, errors.New("save target belongs to another source image")
 	}
 	var committed *imageSnapshot
+	start := time.Now()
 	err := r.withLock(ctx, func() error {
 		if err := checkImageSnapshot(ctx, src); err != nil {
 			return err
@@ -224,5 +229,6 @@ func (r *Repository) writeImage(ctx context.Context, source, destination any, da
 		}
 		return err
 	})
+	logRepo(slog.LevelInfo, "save", dst.path, start, err, "kind", "image")
 	return committed, err
 }

@@ -631,6 +631,34 @@ parchment history clean --all
 parchment history gc
 ```
 
+### Logs
+
+Parchment writes private structured logs to `~/.parchment/parchment.log`
+(owner-only, rotated to `parchment.log.1` when it reaches 5 MiB). Read them
+with the CLI — logs are never shown in the TUI; use a pager, Glow, or an
+editor for the raw file:
+
+```sh
+parchment logs
+parchment logs --level warn --operation save
+parchment logs --since 2026-01-01 --until 2026-01-02T00:00:00Z
+parchment logs --format json --follow
+```
+
+`--level` filters by minimum level (`debug`, `info`, `warn`, `error`) and
+`--operation` by operation (`startup`, `open`, `save`, `recovery`,
+`history`, `import`, `export`, `render`, `capability`, `command`).
+Output is plain text when stdout is not a terminal or `NO_COLOR` is set.
+Logs record version, command, file base name, duration, and failure
+information only — never artifact content, clipboard text, or typed input.
+
+Level policy: `debug` for routine opens, recovery autosaves, and terminal
+capability probes; `info` for completed saves, history, import/export,
+rendering, and command completion; `warn` for recoverable problems such as
+recovery drafts and fallbacks; `error` for failed operations. The default
+level is `warn`, so routine successes are recorded only when you lower the
+level with `[logging] level` or `PARCHMENT_LOG_LEVEL`.
+
 Parchment creates `~/.parchment/parchment.toml` on first use. Set
 `PARCHMENT_CONFIG` to use a different existing configuration file. Settings
 use TOML with `version = 1`, then optional values such as:

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"log/slog"
+
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
@@ -20,7 +22,21 @@ import (
 	"github.com/ramjac/parchment/internal/presentation"
 	"github.com/ramjac/parchment/internal/spreadsheet"
 	"github.com/ramjac/parchment/internal/tui"
+	"github.com/ramjac/parchment/internal/tui/termimg"
 )
+
+func protocolName(p termimg.GraphicsProtocol) string {
+	switch p {
+	case termimg.ProtocolKitty:
+		return "kitty"
+	case termimg.ProtocolITerm2:
+		return "iterm2"
+	case termimg.ProtocolSixel:
+		return "sixel"
+	default:
+		return "none"
+	}
+}
 
 var editorKinds = []artifact.Kind{
 	artifact.NoteKind, artifact.DocumentKind, artifact.SpreadsheetKind, artifact.PresentationKind,
@@ -80,6 +96,8 @@ func runTUI(cmd *cobra.Command, arg string, requested artifact.Kind, edit bool) 
 	if err != nil {
 		return err
 	}
+	// One capability probe per session, not per render.
+	slog.Debug("terminal capability detected", "operation", "capability", "protocol", protocolName(termimg.DetectProtocol()))
 	lastPDFPath, err := repo.LastPDFPath(cmd.Context())
 	if err != nil {
 		printWarning(cmd.ErrOrStderr(), err.Error())

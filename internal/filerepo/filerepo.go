@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -222,7 +223,8 @@ func (r *Repository) updateWithCanonicalTarget(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return r.withLock(ctx, func() error {
+	start := time.Now()
+	err := r.withLock(ctx, func() error {
 		resolved, err := resolve(path)
 		if err != nil {
 			return err
@@ -263,6 +265,8 @@ func (r *Repository) updateWithCanonicalTarget(
 		}
 		return err
 	})
+	logRepo(slog.LevelInfo, "save", path, start, err, "create", create)
+	return err
 }
 
 func loadForUpdate(resolved, path string, create bool, notFound error) ([]byte, os.FileMode, error) {

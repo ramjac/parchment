@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"time"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/spreadsheet"
@@ -12,6 +14,13 @@ import (
 
 // GetSpreadsheet reads the spreadsheet stored at path.
 func (r *Repository) GetSpreadsheet(ctx context.Context, path string) (spreadsheet.Spreadsheet, error) {
+	start := time.Now()
+	result, err := r.getSpreadsheet(ctx, path)
+	logRepo(slog.LevelDebug, "open", path, start, err, "kind", "spreadsheet")
+	return result, err
+}
+
+func (r *Repository) getSpreadsheet(ctx context.Context, path string) (spreadsheet.Spreadsheet, error) {
 	if err := ctx.Err(); err != nil {
 		return spreadsheet.Spreadsheet{}, err
 	}

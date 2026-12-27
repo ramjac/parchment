@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/artifactfile"
@@ -16,6 +18,13 @@ import (
 // Get reads the note stored at path. An ordinary Markdown file without
 // Parchment metadata is returned as a note whose body is the whole file.
 func (r *Repository) Get(ctx context.Context, path string) (note.Note, error) {
+	start := time.Now()
+	result, err := r.get(ctx, path)
+	logRepo(slog.LevelDebug, "open", path, start, err, "kind", "note")
+	return result, err
+}
+
+func (r *Repository) get(ctx context.Context, path string) (note.Note, error) {
 	if err := ctx.Err(); err != nil {
 		return note.Note{}, err
 	}
