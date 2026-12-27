@@ -315,6 +315,7 @@ func TestDetectProtocol(t *testing.T) {
 		t.Setenv("TERM_PROGRAM", "")
 		t.Setenv("LC_TERMINAL", "")
 		t.Setenv("TMUX", "")
+		t.Setenv("STY", "")
 		t.Setenv("TERM", "")
 	}
 
@@ -383,6 +384,20 @@ func TestDetectProtocol(t *testing.T) {
 	t.Setenv("TERM", "xterm-kitty")
 	if DetectProtocol() != ProtocolNone {
 		t.Errorf("tmux must fall back to half-blocks, got %v", DetectProtocol())
+	}
+
+	clearEnv()
+	t.Setenv("STY", "1234.pts-0.host")
+	t.Setenv("TERM_PROGRAM", "iTerm.app")
+	if DetectProtocol() != ProtocolNone {
+		t.Errorf("screen must fall back to half-blocks, got %v", DetectProtocol())
+	}
+
+	clearEnv()
+	t.Setenv("STY", "1234.pts-0.host")
+	t.Setenv("TERM", "xterm-kitty")
+	if DetectProtocol() != ProtocolNone {
+		t.Errorf("screen must fall back to half-blocks, got %v", DetectProtocol())
 	}
 
 	clearEnv()
