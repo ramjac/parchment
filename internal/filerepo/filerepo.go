@@ -30,6 +30,16 @@ import (
 // ErrExists reports that a create operation targeted an existing path.
 var ErrExists = errors.New("file already exists")
 
+// ErrChanged reports that a file changed since it was loaded, typically
+// because it was edited outside this process. It is distinct from ErrLockHeld:
+// a conflict means the on-disk content no longer matches the caller's
+// snapshot, while a held lock means another writer is in progress.
+var ErrChanged = errors.New("file changed since it was loaded")
+
+// ErrLockHeld reports that the global write lock could not be acquired
+// (another writer holds it or inter-process locking is unsupported).
+var ErrLockHeld = errors.New("write lock held")
+
 // ErrNotArtifact reports that a file has no Parchment metadata envelope.
 var ErrNotArtifact = errors.New("file is not a Parchment artifact")
 
@@ -367,7 +377,7 @@ func (r *Repository) withLock(ctx context.Context, operation func() error) error
 	}
 	unlock, err := lockFile(ctx, file)
 	if err != nil {
-		return errors.Join(fmt.Errorf("acquire write lock: %w", err), file.Close())
+		return errors.Join(fmt.Errorf("acquire write lock: %w: %w", ErrLockHeld, err), file.Close())
 	}
 	operationErr := operation()
 	return errors.Join(operationErr, unlock(), file.Close())
@@ -434,7 +444,7 @@ func validateTarget(item artifact.Artifact, kind artifact.Kind) error {
 // changedError reports an optimistic-concurrency conflict, typically because
 // the file was edited outside this process.
 func changedError(path string) error {
-	return fmt.Errorf("%s changed since it was loaded; reload it and try again", path)
+	return fmt.Errorf("%s changed since it was loaded; reload it and try again: %w", path, ErrChanged)
 }
 
 func readRegularFile(path string, limit int64) ([]byte, error) {

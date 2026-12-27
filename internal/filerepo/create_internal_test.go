@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,7 +44,10 @@ func TestChangedError(t *testing.T) {
 	path := "/path/to/doc.md"
 	err := changedError(path)
 	wantMsg := "/path/to/doc.md changed since it was loaded; reload it and try again"
-	if got := err.Error(); got != wantMsg {
-		t.Fatalf("changedError.Error() = %q, want %q", got, wantMsg)
+	if got := err.Error(); !strings.HasPrefix(got, wantMsg) {
+		t.Fatalf("changedError.Error() = %q, want prefix %q", got, wantMsg)
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Fatalf("changedError should wrap ErrChanged, got %v", err)
 	}
 }
