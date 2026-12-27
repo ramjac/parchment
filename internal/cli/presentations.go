@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -34,11 +35,42 @@ func addPresentationCommands(root *cobra.Command, streams output) {
 			if err != nil {
 				return err
 			}
+			templateFont := ""
+			var templateDeck *presentation.Presentation
+			if templateChanged(cmd) {
+				if cmd.Flags().Changed("body-file") {
+					return fmt.Errorf("--template cannot be combined with --body-file")
+				}
+				templatePath, err := resolveTemplate(cmd, args[0])
+				if err != nil {
+					return err
+				}
+				if deck, err := service.Get(cmd.Context(), templatePath); err == nil {
+					templateDeck = &deck
+					source, templateFont = deck.Source, deck.Font
+				} else if isPlainTemplate(err) {
+					raw, err := readTemplateRaw(cmd, templatePath)
+					if err != nil {
+						return err
+					}
+					if strings.TrimSpace(raw) == "" {
+						return fmt.Errorf("--template %q is empty", templatePath)
+					}
+					source = raw
+				} else {
+					return err
+				}
+			}
 			path, err := filepath.Abs(args[0])
 			if err != nil {
 				return err
 			}
-			item, err := service.Create(cmd.Context(), path, source)
+			var item presentation.Presentation
+			if templateDeck != nil {
+				item, err = service.CreateFrom(cmd.Context(), path, *templateDeck)
+			} else {
+				item, err = service.Create(cmd.Context(), path, source)
+			}
 			if err != nil {
 				return err
 			}
@@ -49,12 +81,18 @@ func addPresentationCommands(root *cobra.Command, streams output) {
 				if err != nil {
 					return err
 				}
+			} else if templateFont != "" {
+				item, err = service.SetFont(cmd.Context(), item.Path, templateFont)
+				if err != nil {
+					return err
+				}
 			}
 			return finishCreate(cmd, streams, item.Path, artifact.PresentationKind)
 		},
 	}
 	create.Flags().String("body-file", "", "read Markdown presentation source from a file (- for standard input)")
 	create.Flags().String("font", "", "font family: courier, helvetica, or times")
+	addTemplateFlag(create)
 	addEditFlag(create)
 	group.AddCommand(create)
 

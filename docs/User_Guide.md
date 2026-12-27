@@ -72,6 +72,20 @@ parchment presentation create ~/Documents/tour.md
 Create commands refuse to overwrite existing files. Run
 `parchment <command> --help` for command-specific options.
 
+`note`, `document`, and `presentation` create accept `--template <file>` to
+start from an ordinary template file you name and place anywhere:
+
+```sh
+parchment note create ~/Documents/weekly.md --template ~/Documents/weekly-template.md
+```
+
+The template's content is copied verbatim, with no token substitution; the
+template file is never modified. A saved artifact of the same kind also
+contributes its document layout or presentation font, unless explicit flags
+override them. `--template` cannot be combined with `--body` or
+`--body-file`, and the template must differ from the destination. Parchment
+has no template library or templates directory.
+
 ### Piped input and output
 
 `note`, `document`, and `presentation` create/edit accept `--body-file -`,

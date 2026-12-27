@@ -127,9 +127,23 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			body, _, err := bodyFromFlags(cmd)
+			body, bodyChanged, err := bodyFromFlags(cmd)
 			if err != nil {
 				return err
+			}
+			if templateChanged(cmd) {
+				if bodyChanged {
+					return fmt.Errorf("--template cannot be combined with --body or --body-file")
+				}
+				templatePath, err := resolveTemplate(cmd, args[0])
+				if err != nil {
+					return err
+				}
+				template, err := service.Get(cmd.Context(), templatePath)
+				if err != nil {
+					return err
+				}
+				body = template.Body
 			}
 			n, err := service.Create(cmd.Context(), path, body)
 			if err != nil {
@@ -140,6 +154,7 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 		},
 	}
 	addBodyFlags(create)
+	addTemplateFlag(create)
 	addEditFlag(create)
 	notes.AddCommand(create)
 	notes.AddCommand(&cobra.Command{

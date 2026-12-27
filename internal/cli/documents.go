@@ -68,19 +68,44 @@ func newDocumentCreateCmd(streams output) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			body, _, err := bodyFromFlags(cmd)
+			body, bodyChanged, err := bodyFromFlags(cmd)
 			if err != nil {
 				return err
 			}
 			layout := document.DefaultLayout()
-			if err := applyLayoutFlags(cmd, &layout); err != nil {
+			var draft document.Draft
+			if templateChanged(cmd) {
+				if bodyChanged {
+					return fmt.Errorf("--template cannot be combined with --body or --body-file")
+				}
+				templatePath, err := resolveTemplate(cmd, args[0])
+				if err != nil {
+					return err
+				}
+				if templateDoc, err := service.Get(cmd.Context(), templatePath); err == nil {
+					body, layout = templateDoc.Body, templateDoc.Layout
+					draft = document.Draft{Body: body, Layout: layout, Images: templateDoc.Images, Workbook: templateDoc.Workbook}
+				} else if isPlainTemplate(err) {
+					raw, err := readTemplateRaw(cmd, templatePath)
+					if err != nil {
+						return err
+					}
+					body = raw
+					draft = document.Draft{Body: body, Layout: layout}
+				} else {
+					return err
+				}
+			} else {
+				draft = document.Draft{Body: body, Layout: layout}
+			}
+			if err := applyLayoutFlags(cmd, &draft.Layout); err != nil {
 				return err
 			}
 			path, err := filepath.Abs(args[0])
 			if err != nil {
 				return err
 			}
-			d, err := service.Create(cmd.Context(), path, document.Draft{Body: body, Layout: layout})
+			d, err := service.Create(cmd.Context(), path, draft)
 			if err != nil {
 				return err
 			}
@@ -89,6 +114,7 @@ func newDocumentCreateCmd(streams output) *cobra.Command {
 		},
 	}
 	addBodyFlags(cmd)
+	addTemplateFlag(cmd)
 	addLayoutFlags(cmd)
 	addEditFlag(cmd)
 	return cmd
