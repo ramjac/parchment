@@ -21,8 +21,12 @@ func TestNotePrintCLI(t *testing.T) {
 	if strings.Contains(text, "\f") || strings.Contains(text, "hidden") {
 		t.Fatalf("note treated a document page break as layout or exposed a private block: %q", text)
 	}
-	pdf := c.must("note", "print", "plain.md", "--format", "pdf")
-	if !strings.HasPrefix(pdf, "%PDF-") || !strings.Contains(pdf, "/Count 1") {
+	if _, err := c.run("note", "print", "plain.md", "--format", "pdf"); err == nil {
+		t.Fatal("PDF without -o succeeded")
+	}
+	c.must("note", "print", "plain.md", "--format", "pdf", "-o", "stdout.pdf")
+	pdf, err := os.ReadFile("stdout.pdf")
+	if err != nil || !strings.HasPrefix(string(pdf), "%PDF-") || !strings.Contains(string(pdf), "/Count 1") {
 		t.Fatal("note PDF is invalid or interprets document-only page breaks")
 	}
 	c.must("note", "print", "plain.md", "--format", "pdf", "-o", "note.pdf")
@@ -69,8 +73,9 @@ func TestNotePrintPaginatesLongMarkdown(t *testing.T) {
 	if !strings.Contains(text, "\f") {
 		t.Fatal("long note did not produce multiple text pages")
 	}
-	pdf := c.must("note", "print", "long.md", "--format", "pdf")
-	if !strings.HasPrefix(pdf, "%PDF-") || strings.Contains(pdf, "/Count 1\n") {
+	c.must("note", "print", "long.md", "--format", "pdf", "-o", "long.pdf")
+	pdf, err := os.ReadFile("long.pdf")
+	if err != nil || !strings.HasPrefix(string(pdf), "%PDF-") || strings.Contains(string(pdf), "/Count 1\n") {
 		t.Fatal("long note did not produce a multipage PDF")
 	}
 }

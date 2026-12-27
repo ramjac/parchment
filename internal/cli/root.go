@@ -127,7 +127,10 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			body, _ := cmd.Flags().GetString("body")
+			body, _, err := bodyFromFlags(cmd)
+			if err != nil {
+				return err
+			}
 			n, err := service.Create(cmd.Context(), path, body)
 			if err != nil {
 				return err
@@ -136,7 +139,7 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 			return finishCreate(cmd, streams, n.Path, artifact.NoteKind)
 		},
 	}
-	create.Flags().String("body", "", "initial Markdown content")
+	addBodyFlags(create)
 	addEditFlag(create)
 	notes.AddCommand(create)
 	notes.AddCommand(&cobra.Command{
@@ -161,10 +164,13 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !cmd.Flags().Changed("body") {
-				return fmt.Errorf("nothing to change: pass --body")
+			body, bodyChanged, err := bodyFromFlags(cmd)
+			if err != nil {
+				return err
 			}
-			body, _ := cmd.Flags().GetString("body")
+			if !bodyChanged {
+				return fmt.Errorf("nothing to change: pass --body or --body-file")
+			}
 			_, err = service.Update(cmd.Context(), args[0], body)
 			if err == nil {
 				drainWarnings(repo, streams)
@@ -172,7 +178,7 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 			return err
 		},
 	}
-	edit.Flags().String("body", "", "new Markdown content")
+	addBodyFlags(edit)
 	notes.AddCommand(edit)
 	notes.AddCommand(newPrintCmd(artifact.NoteKind, streams))
 	addDocumentCommands(root, streams)

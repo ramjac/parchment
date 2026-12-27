@@ -210,6 +210,9 @@ func addSpreadsheetChartCommands(group *cobra.Command, streams output) {
 				return errors.New("chart format must be svg or pdf")
 			}
 			path, _ := cmd.Flags().GetString("output")
+			if path == "" && format == "pdf" {
+				return errors.New("PDF chart export requires an output file (-o/--output)")
+			}
 			if path == "" {
 				_, err = streams.out.Write(data)
 				return err
@@ -230,7 +233,7 @@ func addSpreadsheetChartCommands(group *cobra.Command, streams output) {
 		},
 	}
 	export.Flags().String("format", "svg", "output format: svg or pdf")
-	export.Flags().StringP("output", "o", "", "output file (defaults to stdout)")
+	export.Flags().StringP("output", "o", "", "output file (defaults to stdout; required for --format pdf)")
 	export.Flags().Bool("force", false, "overwrite an existing output file")
 	chart.AddCommand(export)
 }

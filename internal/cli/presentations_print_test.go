@@ -27,8 +27,12 @@ func TestPresentationPrintCLI(t *testing.T) {
 		!strings.Contains(pages[1], "Speaker reminder") || !strings.Contains(pages[2], "Closing") {
 		t.Fatalf("unexpected text pages: %q", text)
 	}
-	pdf := c.must("presentation", "print", "talk.md", "--format", "pdf")
-	if !strings.HasPrefix(pdf, "%PDF-") || !strings.Contains(pdf, "/Count 3") {
+	if _, err := c.run("presentation", "print", "talk.md", "--format", "pdf"); err == nil {
+		t.Fatal("PDF without -o succeeded")
+	}
+	c.must("presentation", "print", "talk.md", "--format", "pdf", "-o", "stdout.pdf")
+	pdf, err := os.ReadFile("stdout.pdf")
+	if err != nil || !strings.HasPrefix(string(pdf), "%PDF-") || !strings.Contains(string(pdf), "/Count 3") {
 		t.Fatal("presentation PDF is invalid or does not contain three pages")
 	}
 	c.must("presentation", "print", "talk.md", "--format", "pdf", "-o", "slides.pdf")
@@ -60,11 +64,13 @@ func TestPrintExamplePresentationPDF(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newCLI(t)
-	if pdf := c.must("presentation", "print", example, "--format", "pdf"); !strings.HasPrefix(pdf, "%PDF-") {
-		t.Fatal("example presentation did not produce a PDF")
+	c.must("presentation", "print", example, "--format", "pdf", "-o", "example.pdf")
+	if data, err := os.ReadFile("example.pdf"); err != nil || !strings.HasPrefix(string(data), "%PDF-") {
+		t.Fatalf("example presentation did not produce a PDF: %v", err)
 	}
-	if pdf := c.must("presentation", "print", example, "--format", "pdf", "--slides-per-page", "2"); !strings.HasPrefix(pdf, "%PDF-") {
-		t.Fatal("example presentation did not produce a two-up PDF")
+	c.must("presentation", "print", example, "--format", "pdf", "--slides-per-page", "2", "-o", "example-two-up.pdf")
+	if data, err := os.ReadFile("example-two-up.pdf"); err != nil || !strings.HasPrefix(string(data), "%PDF-") {
+		t.Fatalf("example presentation did not produce a two-up PDF: %v", err)
 	}
 	if _, err := c.run("presentation", "print", example, "--slides-per-page", "2"); err == nil ||
 		!strings.Contains(err.Error(), "speaker notes do not fit") {
@@ -83,8 +89,9 @@ func TestPresentationPrintTwoUpCLI(t *testing.T) {
 	if len(strings.Split(text, "\f")) != 2 || !strings.Contains(text, "Reminder") || !strings.Contains(text, "+---") {
 		t.Fatalf("unexpected two-up text: %q", text)
 	}
-	pdf := c.must("presentation", "print", "talk.md", "--format", "pdf", "--slides-per-page", "2")
-	if !strings.HasPrefix(pdf, "%PDF-") || !strings.Contains(pdf, "/Count 2") {
+	c.must("presentation", "print", "talk.md", "--format", "pdf", "--slides-per-page", "2", "-o", "two-up.pdf")
+	pdf, err := os.ReadFile("two-up.pdf")
+	if err != nil || !strings.HasPrefix(string(pdf), "%PDF-") || !strings.Contains(string(pdf), "/Count 2") {
 		t.Fatal("two-up PDF is invalid or does not contain two pages")
 	}
 	if _, err := c.run("presentation", "print", "talk.md", "--slides-per-page", "3"); err == nil {

@@ -171,30 +171,9 @@ func readPresentationSource(cmd *cobra.Command) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	var data []byte
-	var err error
-	if path == "-" {
-		data, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), (32<<20)+1))
-	} else {
-		file, openErr := os.Open(path)
-		if openErr != nil {
-			return "", openErr
-		}
-		info, statErr := file.Stat()
-		if statErr != nil {
-			return "", errors.Join(statErr, file.Close())
-		}
-		if info.Size() > 32<<20 {
-			return "", errors.Join(errors.New("presentation source is larger than 32 MiB"), file.Close())
-		}
-		data, err = io.ReadAll(io.LimitReader(file, (32<<20)+1))
-		err = errors.Join(err, file.Close())
-	}
+	data, err := readLimitedInput(cmd, path, "presentation source")
 	if err != nil {
 		return "", err
-	}
-	if len(data) > 32<<20 {
-		return "", errors.New("presentation source is larger than 32 MiB")
 	}
 	return string(data), nil
 }
@@ -263,8 +242,7 @@ func newPresentationImageExtractCmd() *cobra.Command {
 			}
 			outPath, _ := cmd.Flags().GetString("output")
 			if outPath == "" {
-				_, err = os.Stdout.Write(img.Data)
-				return err
+				return errors.New("image extraction requires an output file (-o/--output)")
 			}
 			flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 			if force, _ := cmd.Flags().GetBool("force"); !force {
@@ -284,7 +262,7 @@ func newPresentationImageExtractCmd() *cobra.Command {
 			return f.Close()
 		},
 	}
-	cmd.Flags().StringP("output", "o", "", "write to a file instead of standard output")
+	cmd.Flags().StringP("output", "o", "", "output file (required)")
 	cmd.Flags().Bool("force", false, "overwrite output file if it exists")
 	return cmd
 }
