@@ -511,6 +511,33 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.updateBrowseKey(msg)
 	case mouseEvent:
+		if m.charts.mode != chartClosed {
+			return m, m.updateChartMouse(msg)
+		}
+		if m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
+			if m.pdfPrompt == promptPDFOverwrite {
+				if action, ok := buttonHitAt(msg.X, msg.Y, 5, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+					if action == "confirm" {
+						path := m.pdfOverwritePath
+						m.pdfOverwritePath = ""
+						return m, tea.Batch(m.closePDFPrompt(), m.exportPDF(path, true))
+					}
+					m.pdfOverwritePath = ""
+					m.status = "PDF export cancelled"
+					return m, m.closePDFPrompt()
+				}
+				return m, nil
+			}
+			if action, ok := buttonHitAt(msg.X, msg.Y, 5, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+				if action == "cancel" {
+					m.status = "PDF export cancelled"
+					return m, m.closePDFPrompt()
+				}
+				path := strings.TrimSpace(m.pdfInput.Value())
+				return m, tea.Batch(m.closePDFPrompt(), m.exportPDF(path, false))
+			}
+			return m, nil
+		}
 		if m.charts.mode == chartClosed && !m.pending && m.pdfPrompt == promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
 			if !m.editing && !m.find.active && m.showSheetTabs() && msg.Y == m.sheetTabRow() {
 				m.gridClicks.reset()

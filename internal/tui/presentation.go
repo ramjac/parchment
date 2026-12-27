@@ -451,6 +451,35 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		return m, cmd
 	case mouseEvent:
+		if m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
+			row := 5
+			if m.pdfPrompt == promptPDFOverwrite {
+				row = 4
+				if action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+					if action == "confirm" {
+						path := m.pdfOverwritePath
+						m.pdfOverwritePath = ""
+						m.closePDFPrompt()
+						return m, m.exportPDF(path, true)
+					}
+					m.pdfOverwritePath = ""
+					m.closePDFPrompt()
+					m.status = "PDF export cancelled"
+				}
+				return m, nil
+			}
+			if action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+				if action == "cancel" {
+					m.closePDFPrompt()
+					m.status = "PDF export cancelled"
+					return m, nil
+				}
+				path := strings.TrimSpace(m.pdfInput.Value())
+				m.closePDFPrompt()
+				return m, m.exportPDF(path, false)
+			}
+			return m, nil
+		}
 		if msg.Y == 0 && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
 			m.embeddedEditor == nil && msg.Action == mousePress && msg.Button == mouseLeft {
 			if wantEdit, ok := editPreviewTabHit(msg.X, m.width, m.plainHeader(), m.editing); ok && wantEdit != m.editing {

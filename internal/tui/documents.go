@@ -586,6 +586,9 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 	case imageLoadedMsg:
 		return s.imageLoaded(msg)
 	case tea.PasteMsg:
+		if s.choice != nil {
+			return nil
+		}
 		if s.reading && s.readerRendering {
 			if len(s.readerQueuedInput) < maxQueuedReaderInput {
 				s.readerQueuedInput = append(s.readerQueuedInput, msg)
@@ -622,6 +625,12 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		s.layoutEditor()
 		return cmd
 	case mouseEvent:
+		if s.choice != nil {
+			return s.updateChoiceMouse(msg)
+		}
+		if s.prompt != promptNone {
+			return s.updatePromptMouse(msg)
+		}
 		if s.reading && !s.pending && !s.showChanges {
 			return s.updateReaderMouse(msg)
 		}

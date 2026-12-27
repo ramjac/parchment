@@ -545,6 +545,48 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 }
 
 func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
+	if m.stage == stageRecovery && msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 6 {
+		_, areas := renderButtons([]string{"Recover draft", "Discard draft", "Quit"}, []string{"recover", "discard", "quit"}, m.recoveryFocus, m.theme)
+		if action, ok := hitAt(areas, msg.X, 0); ok {
+			switch action {
+			case "recover":
+				m.recoveryFocus = 0
+			case "discard":
+				m.recoveryFocus = 1
+			default:
+				m.recoveryFocus = 2
+			}
+			return m, m.updateRecoveryKey("enter")
+		}
+		return m, nil
+	}
+	if m.stage == stageNote && m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
+		if m.pdfPrompt == promptPDFOverwrite {
+			if action, ok := buttonHitAt(msg.X, msg.Y, 4, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+				if action == "confirm" {
+					path := m.pdfOverwritePath
+					m.pdfOverwritePath = ""
+					m.closeNotePDFPrompt()
+					return m, m.exportNotePDF(path, true)
+				}
+				m.pdfOverwritePath = ""
+				m.closeNotePDFPrompt()
+				m.status = "PDF export cancelled"
+			}
+			return m, nil
+		}
+		if action, ok := buttonHitAt(msg.X, msg.Y, 4, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+			if action == "cancel" {
+				m.closeNotePDFPrompt()
+				m.status = "PDF export cancelled"
+				return m, nil
+			}
+			path := strings.TrimSpace(m.pdfInput.Value())
+			m.closeNotePDFPrompt()
+			return m, m.exportNotePDF(path, false)
+		}
+		return m, nil
+	}
 	if m.stage == stageNote && !m.pending && m.pdfPrompt == promptNone && !m.find.active && msg.Y == 0 && msg.Action == mousePress && msg.Button == mouseLeft {
 		if wantEdit, ok := editPreviewTabHit(msg.X, m.width, "parchment  ·  "+sanitizeTerminalLine(m.path), !m.previewing); ok && wantEdit != !m.previewing {
 			if wantEdit {

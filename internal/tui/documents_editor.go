@@ -659,25 +659,6 @@ func (s *documentsScreen) closeChoice() {
 
 func (s *documentsScreen) updateChoiceKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
-	if s.choiceAction == "break" && s.choicePending == "c" {
-		s.choicePending = ""
-		switch key {
-		case "b", "B":
-			s.closeChoice()
-			return s.applyBreak("cb")
-		case "1", "2", "3", "4":
-			s.closeChoice()
-			return s.applyBreak(key + "c")
-		case "esc":
-			s.closeChoice()
-			return nil
-		}
-		return nil
-	}
-	if s.choiceAction == "break" && (key == "c" || key == "C") {
-		s.choicePending = "c"
-		return nil
-	}
 	value, selected, handled := s.choice.handleKey(key)
 	if !handled {
 		return nil
@@ -712,6 +693,70 @@ func (s *documentsScreen) updateChoiceKey(msg tea.KeyPressMsg) tea.Cmd {
 	return s.focusBody()
 }
 
+func (s *documentsScreen) updateChoiceMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress {
+		return nil
+	}
+	top := toolbarTop + s.toolbarRows() + 1
+	switch msg.Button {
+	case mouseWheelDown:
+		s.choice.move(1)
+		return nil
+	case mouseWheelUp:
+		s.choice.move(-1)
+		return nil
+	case mouseLeft:
+		idx := msg.Y - top - 1
+		if idx >= 0 && idx < len(s.choice.options) {
+			s.choice.selected = idx
+			return s.updateChoiceKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+		}
+	}
+	return nil
+}
+
+func (s *documentsScreen) updatePromptMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress || msg.Button != mouseLeft {
+		return nil
+	}
+	row := toolbarTop + s.toolbarRows() + 2
+	if s.prompt == promptPDFOverwrite {
+		action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, s.pdfConfirm.focus, s.theme)
+		if !ok {
+			return nil
+		}
+		if action == "confirm" {
+			path := s.pdfOverwritePath
+			s.pdfOverwritePath = ""
+			s.prompt = promptNone
+			s.promptInput.Blur()
+			return s.exportPDF(path, true)
+		}
+		s.pdfOverwritePath = ""
+		s.prompt = promptNone
+		s.promptInput.Blur()
+		s.status = "PDF export cancelled"
+		return nil
+	}
+	if s.prompt == promptPDF {
+		action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Export", "Cancel"}, []string{"export", "cancel"}, s.pdfFocus, s.theme)
+		if !ok {
+			return nil
+		}
+		if action == "cancel" {
+			s.prompt = promptNone
+			s.promptInput.Blur()
+			s.status = "PDF export cancelled"
+			return nil
+		}
+		value := strings.TrimSpace(s.promptInput.Value())
+		s.prompt = promptNone
+		s.promptInput.Blur()
+		return s.finishPrompt(promptPDF, value)
+	}
+	return nil
+}
+
 func (s *documentsScreen) openBreakChoice() {
 	s.openChoice("break", "Insert break", []pickerOption{
 		{label: "Page break", value: "p", accelerator: "p"},
@@ -727,8 +772,13 @@ func (s *documentsScreen) openPageChoice(action string) {
 	switch action {
 	case "margins":
 		var options []pickerOption
+		accelerators := map[string]string{"Narrow": "n", "Normal": "o", "Wide": "w"}
 		for _, preset := range marginPresets {
-			options = append(options, pickerOption{label: preset.name, value: preset.name, accelerator: string(preset.name[0])})
+			acc, ok := accelerators[preset.name]
+			if !ok {
+				acc = strings.ToLower(preset.name[:1])
+			}
+			options = append(options, pickerOption{label: preset.name, value: preset.name, accelerator: acc})
 		}
 		s.openChoice(action, "Margins", options, s.marginName())
 	case "size":
@@ -1179,10 +1229,12 @@ func (s *documentsScreen) openPrompt(kind promptKind, label, value string) tea.C
 
 func (s *documentsScreen) promptView() string {
 	if s.prompt == promptPDFOverwrite {
-		return "PDF exists. Overwrite?\n" + renderOverwriteButtons(s.pdfConfirm.focus, s.theme)
+		line, _ := renderOverwriteButtons(s.pdfConfirm.focus, s.theme)
+		return "PDF exists. Overwrite?\n" + line
 	}
 	if s.prompt == promptPDF {
-		return s.promptInput.View() + "\n" + renderPDFButtons(s.pdfFocus, s.theme)
+		line, _ := renderPDFButtons(s.pdfFocus, s.theme)
+		return s.promptInput.View() + "\n" + line
 	}
 	return s.promptInput.View()
 }
@@ -1221,15 +1273,19 @@ func (s *documentsScreen) updatePrompt(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return nil
 		case "left":
-			if s.pdfFocus == 1 {
-				s.pdfFocus = 0
+			if s.pdfFocus >= 0 {
+				if s.pdfFocus == 1 {
+					s.pdfFocus = 0
+				}
+				return nil
 			}
-			return nil
 		case "right":
-			if s.pdfFocus == 0 {
-				s.pdfFocus = 1
+			if s.pdfFocus >= 0 {
+				if s.pdfFocus == 0 {
+					s.pdfFocus = 1
+				}
+				return nil
 			}
-			return nil
 		case "enter":
 			if s.pdfFocus == 1 {
 				s.prompt = promptNone
@@ -1238,7 +1294,7 @@ func (s *documentsScreen) updatePrompt(msg tea.KeyPressMsg) tea.Cmd {
 				return nil
 			}
 		}
-		if s.pdfFocus >= 0 && msg.String() != "enter" {
+		if s.pdfFocus >= 0 && msg.String() != "enter" && msg.String() != "esc" {
 			return nil
 		}
 	}

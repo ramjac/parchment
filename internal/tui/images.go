@@ -112,7 +112,7 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.width, m.height = msg.Width, msg.Height
 		for i := range m.fields {
-			m.fields[i].SetWidth(max(1, m.width-18))
+			m.fields[i].SetWidth(m.imageFieldWidth(i, m.prompt))
 		}
 		return m, m.renderPreview()
 	case imagePreviewMsg:
@@ -183,6 +183,8 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.activity.succeed("Saved "+msg.img.Path()), m.closePrompt())
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
+	case mouseEvent:
+		return m, m.updateMouse(msg)
 	}
 	if len(m.fields) > 0 && !m.pending {
 		var cmd tea.Cmd
@@ -190,6 +192,81 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress || msg.Button != mouseLeft || m.width < 40 || m.height < 10 {
+		return nil
+	}
+	lines := m.formLines()
+	if len(lines) == 0 {
+		return nil
+	}
+	buttonRow := 4 + len(lines) - 1
+	if msg.Y == buttonRow {
+		switch m.prompt {
+		case imageConfirmSave, imageConfirmQuit:
+			labels := []string{"Cancel", "Replace"}
+			if m.prompt == imageConfirmQuit {
+				labels[1] = "Discard"
+			}
+			if action, ok := buttonHitAt(msg.X, msg.Y, buttonRow, labels, []string{"cancel", "confirm"}, m.confirm.focus, m.theme); ok {
+				if action == "confirm" {
+					if m.prompt == imageConfirmQuit {
+						return m.quit()
+					}
+					return m.save()
+				}
+				m.prepared = imagePreparedMsg{}
+				return m.closePrompt()
+			}
+			return nil
+		default:
+			if len(m.fields) == 0 {
+				return nil
+			}
+			hitX := msg.X
+			if m.onButtons {
+				hitX = msg.X - 2
+			}
+			if action, ok := buttonHitAt(hitX, msg.Y, buttonRow, []string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus, m.theme); ok {
+				m.onButtons = true
+				if action == "apply" {
+					m.btnFocus = 1
+					return m.submit()
+				}
+				m.btnFocus = 0
+				m.err = ""
+				return m.closePrompt()
+			}
+			return nil
+		}
+	}
+	if len(m.fields) == 0 {
+		return nil
+	}
+	fieldLine := func(index int) int {
+		switch m.prompt {
+		case imageCrop:
+			if m.height == 10 {
+				return 5 + index/2
+			}
+			return 5 + index
+		case imageResize:
+			return 5 + index
+		case imageSaveAs:
+			return 5
+		}
+		return -1
+	}
+	for i := range m.fields {
+		if msg.Y == fieldLine(i) {
+			m.onButtons = false
+			m.focus = i
+			return m.fields[i].Focus()
+		}
+	}
+	return nil
 }
 
 func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -234,6 +311,15 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 			case "shift+tab":
 				m.onButtons = false
 				return m.fields[m.focus].Focus()
+			case "tab":
+				if m.btnFocus == 1 {
+					m.btnFocus = 0
+				} else {
+					m.onButtons = false
+					m.focus = 0
+					return m.fields[0].Focus()
+				}
+				return nil
 			case "enter", "space", " ":
 				if m.btnFocus == 1 {
 					return m.submit()
@@ -319,6 +405,13 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+func (m *imageModel) imageFieldWidth(index int, prompt imagePrompt) int {
+	if m.height == 10 && prompt == imageCrop && index < 2 {
+		return max(1, (m.width-4-8)/2)
+	}
+	return max(1, m.width-18)
+}
+
 func (m *imageModel) openForm(prompt imagePrompt, values ...string) tea.Cmd {
 	m.prompt, m.focus, m.err = prompt, 0, ""
 	m.errField, m.onButtons, m.btnFocus = -1, false, 1
@@ -331,7 +424,7 @@ func (m *imageModel) openForm(prompt imagePrompt, values ...string) tea.Cmd {
 			field.CharLimit = 64 << 10
 			field.Placeholder = "output.png or output.jpg"
 		}
-		field.SetWidth(max(1, m.width-18))
+		field.SetWidth(m.imageFieldWidth(i, prompt))
 		setTextInputStyles(&field, m.theme.Chrome, m.theme.Image)
 		styles := field.Styles()
 		styles.Cursor.Color = m.theme.Accent.GetForeground()
@@ -354,13 +447,13 @@ func (m *imageModel) submit() tea.Cmd {
 	if m.prompt == imageSaveAs {
 		path := m.fields[0].Value()
 		if strings.TrimSpace(path) == "" {
-			m.err, m.errField = "An output path is required", 0
-			return nil
+			m.err, m.errField, m.focus = "An output path is required", 0, 0
+			return m.fields[0].Focus()
 		}
 		abs, err := filepath.Abs(path)
 		if err != nil {
-			m.err, m.errField = err.Error(), 0
-			return nil
+			m.err, m.errField, m.focus = err.Error(), 0, 0
+			return m.fields[0].Focus()
 		}
 		return m.prepareSave(abs, false)
 	}

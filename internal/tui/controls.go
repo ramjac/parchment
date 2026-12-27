@@ -106,6 +106,8 @@ func (c *confirmFocus) move(delta int) {
 }
 
 // handleKey returns (action, handled): action 0 cancels, 1 confirms.
+// Navigation moves focus and returns handled=false so callers do not
+// treat it as cancellation.
 func (c *confirmFocus) handleKey(key string) (int, bool) {
 	switch key {
 	case "tab", "right", "down":
@@ -114,14 +116,14 @@ func (c *confirmFocus) handleKey(key string) (int, bool) {
 		c.move(-1)
 	case "enter", "space", " ":
 		return c.focus, true
-	case "esc", "n", "N":
+	case "esc", "ctrl+c", "n", "N":
 		return 0, true
 	case "y", "Y":
 		return 1, true
 	default:
 		return 0, false
 	}
-	return 0, true
+	return 0, false
 }
 
 func (c *confirmFocus) reset() { c.focus = 0 }
@@ -154,9 +156,10 @@ type pickerOption struct {
 // picker is a small visible-choice list: arrows/Tab move, Enter selects,
 // Esc cancels, and the accelerator (for example p or 1c) selects directly.
 type picker struct {
-	title    string
-	options  []pickerOption
-	selected int
+	title         string
+	options       []pickerOption
+	selected      int
+	pendingPrefix string
 }
 
 func (p *picker) move(delta int) {
@@ -168,7 +171,16 @@ func (p *picker) move(delta int) {
 
 // handleKey returns (value, selected, handled). selected is false when the
 // key only moved the selection or was unhandled; value is set on selection.
+// A leading key of a two-key accelerator (for example 2 then c, or c
+// then b) is buffered until the following key completes it.
 func (p *picker) handleKey(key string) (string, bool, bool) {
+	if p.pendingPrefix != "" {
+		pending := p.pendingPrefix
+		p.pendingPrefix = ""
+		if v, ok := p.acceleratorMatch(pending + key); ok {
+			return v, true, true
+		}
+	}
 	switch key {
 	case "down", "tab", "right":
 		p.move(1)
@@ -184,12 +196,27 @@ func (p *picker) handleKey(key string) (string, bool, bool) {
 	case "esc":
 		return "", false, true
 	}
-	for _, opt := range p.options {
-		if opt.accelerator != "" && strings.EqualFold(key, opt.accelerator) {
-			return opt.value, true, true
+	if len(key) == 1 {
+		for _, opt := range p.options {
+			if len(opt.accelerator) > 1 && opt.accelerator[0] == key[0] {
+				p.pendingPrefix = key
+				return "", false, true
+			}
 		}
 	}
+	if v, ok := p.acceleratorMatch(key); ok {
+		return v, true, true
+	}
 	return "", false, false
+}
+
+func (p *picker) acceleratorMatch(key string) (string, bool) {
+	for _, opt := range p.options {
+		if opt.accelerator != "" && strings.EqualFold(key, opt.accelerator) {
+			return opt.value, true
+		}
+	}
+	return "", false
 }
 
 // view draws the title and one row per option. The selected row is marked
@@ -213,16 +240,25 @@ func (p *picker) view(theme Theme, width int) string {
 
 // renderPDFButtons draws the Export/Cancel actions under a PDF path input.
 // focus is -1 when the input has focus, otherwise the button index.
-func renderPDFButtons(focus int, theme Theme) string {
-	line, _ := renderButtons([]string{"Export", "Cancel"}, []string{"export", "cancel"}, focus, theme)
-	return line
+func renderPDFButtons(focus int, theme Theme) (string, []hitRect) {
+	return renderButtons([]string{"Export", "Cancel"}, []string{"export", "cancel"}, focus, theme)
 }
 
 // renderOverwriteButtons draws Cancel/Overwrite for a PDF overwrite confirm.
 // focus is the confirmFocus index (0 cancel, 1 overwrite).
-func renderOverwriteButtons(focus int, theme Theme) string {
-	line, _ := renderButtons([]string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, focus, theme)
-	return line
+func renderOverwriteButtons(focus int, theme Theme) (string, []hitRect) {
+	return renderButtons([]string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, focus, theme)
+}
+
+// buttonHitAt reports the action of a button row rendered by renderButtons
+// at absolute screen row `row`, given the click's absolute x. x is first
+// shifted by the pane's left border and padding (2 cells).
+func buttonHitAt(x, y, row int, labels, actions []string, focus int, theme Theme) (string, bool) {
+	if y != row {
+		return "", false
+	}
+	_, areas := renderButtons(labels, actions, focus, theme)
+	return hitAt(areas, x-2, 0)
 }
 
 // fieldErrorLine renders a validation message in the error role, keeping the
