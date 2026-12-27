@@ -779,14 +779,17 @@ Synthetic deterministic workloads generated in `BenchmarkLargeArtifactLimits`
 prose at 16, 20 and 32 MiB, a single 20 MiB Markdown block, and (with
 `PARCHMENT_BENCH_MEDIA=1`) eight 512x512 images plus prose to 20 MiB.
 Single-iteration runs, `GOMEMLIMIT=512MiB`, shared machine, warm cache.
+Navigation uses the background reader: the initial render and window
+commands are completed before timing, and each timed jump drains its
+window load before viewing.
 
 | Workload | Full render 80 | First frame 80x24 | Navigation |
 | --- | ---: | ---: | ---: |
-| Headings 16 MiB | 4.71 s, 2.01 GB allocs | 1.98 ms | 0.75 ms |
-| Headings 20 MiB | 5.74 s, 2.51 GB allocs | 1.78 ms | 0.81 ms |
-| Headings 32 MiB | 9.27 s, 4.01 GB allocs | 2.19 ms | 0.80 ms |
-| Tables 20 MiB | 7.20 s, 2.87 GB allocs | 1.49 ms | 0.77 ms |
-| Tables 32 MiB | 11.79 s, 4.60 GB allocs | 1.37 ms | 0.85 ms |
+| Headings 16 MiB | 4.71 s, 2.01 GB allocs | 1.98 ms | 1.85 ms |
+| Headings 20 MiB | 5.74 s, 2.51 GB allocs | 1.78 ms | 1.96 ms |
+| Headings 32 MiB | 9.27 s, 4.01 GB allocs | 2.19 ms | 1.82 ms |
+| Tables 20 MiB | 7.20 s, 2.87 GB allocs | 1.49 ms | 1.83 ms |
+| Tables 32 MiB | 11.79 s, 4.60 GB allocs | 1.37 ms | 1.83 ms |
 | Media 20 MiB | 6.05 s, 2.52 GB allocs | — | — |
 | Single block 20 MiB | refused in 0.31 s (4 MiB block limit) | — | — |
 

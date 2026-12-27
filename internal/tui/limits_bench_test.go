@@ -40,6 +40,39 @@ func syntheticLimitBody(target int, tables bool) string {
 	return body
 }
 
+// drainReaderCmd executes a reader command chain, feeding each resulting
+// message back into the screen, until no command remains.
+func drainReaderCmd(s *documentsScreen, cmd tea.Cmd) {
+	for cmd != nil {
+		msg := cmd()
+		switch m := msg.(type) {
+		case tea.BatchMsg:
+			for _, sub := range m {
+				drainReaderCmd(s, sub)
+			}
+			return
+		case documentReaderEarlyMsg:
+			cmd = s.readerEarlyFinished(m)
+		case documentReaderIndexMsg:
+			cmd = s.readerIndexFinished(m)
+		case documentReaderPreviewMsg:
+			cmd = s.readerPreviewFinished(m)
+		case documentReaderRenderMsg:
+			cmd = s.readerRenderFinished(m)
+		case documentReaderWindowMsg:
+			s.readerWindowFinished(m)
+			cmd = nil
+		default:
+			cmd = nil
+		}
+	}
+}
+
+// drainReaderWindow completes any window load queued by a navigation.
+func drainReaderWindow(s *documentsScreen) {
+	drainReaderCmd(s, s.dispatchReaderWindow())
+}
+
 func BenchmarkLargeArtifactLimits(b *testing.B) {
 	for _, tc := range []struct {
 		name   string
@@ -77,18 +110,19 @@ func BenchmarkLargeArtifactLimits(b *testing.B) {
 		b.Run(tc.name+"/Navigation80x24", func(b *testing.B) {
 			screen := newDocumentsScreen(nil, "", nil, Theme{}, 10)
 			screen.resize(80, 24)
-			if cmd := screen.startReading(doc); cmd != nil {
-				b.Fatal("synchronous reader unexpectedly returned a command")
-			}
+			screen.backgroundReader = true
+			drainReaderCmd(screen, screen.startReading(doc))
 			if screen.errMessage != "" || len(screen.readerRows) == 0 {
-				b.Fatalf("reader setup failed: %s rows=%d", screen.errMessage, len(screen.readerRows))
+				b.Fatalf("background reader setup failed: %s rows=%d", screen.errMessage, len(screen.readerRows))
 			}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
 				screen.gotoSection(len(screen.readerRows) - 1)
+				drainReaderWindow(screen)
 				_ = screen.view("")
 				screen.gotoSection(0)
+				drainReaderWindow(screen)
 				_ = screen.view("")
 			}
 			if screen.snapshot.Body != doc.Body {

@@ -46,7 +46,13 @@ func TestLargeDocumentBetweenOldAndNewFileCaps(t *testing.T) {
 	}
 	_ = saved
 
-	draft := recovery.Draft{Path: path, Kind: "document", Data: json.RawMessage(`{"body":"large"}`)}
+	payload, err := json.Marshal(struct {
+		Body string `json:"body"`
+	}{Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := recovery.Draft{Path: path, Kind: "document", Data: payload}
 	if err := repo.SaveRecovery(ctx, draft); err != nil {
 		t.Fatalf("save recovery draft for 20 MiB document: %v", err)
 	}
