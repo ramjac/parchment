@@ -99,3 +99,62 @@ func TestTemplatePresentationCopiesFont(t *testing.T) {
 		t.Fatal("--template with --body-file should fail")
 	}
 }
+
+func TestTemplateRejectsBodyFileBeforeReadingStdin(t *testing.T) {
+	c := newCLI(t)
+	writeTemplateFile(t, c.dir, "tpl.md", "x")
+	for _, args := range [][]string{
+		{"note", "create", "a.md", "--template", "tpl.md", "--body-file", "-"},
+		{"note", "create", "a.md", "--template", "tpl.md", "--body-file", ""},
+		{"document", "create", "a.md", "--template", "tpl.md", "--body-file", "-"},
+		{"presentation", "create", "a.md", "--template", "tpl.md", "--body-file", "-"},
+	} {
+		if _, err := c.run(args...); err == nil {
+			t.Fatalf("%v should fail", args)
+		}
+	}
+}
+
+func TestTemplatePresentationBlankTemplateRejected(t *testing.T) {
+	c := newCLI(t)
+	writeTemplateFile(t, c.dir, "blank.md", "  \n")
+	if _, err := c.run("presentation", "create", "new.md", "--template", "blank.md"); err == nil {
+		t.Fatal("blank presentation template should fail")
+	}
+	if _, err := os.Stat(filepath.Join(c.dir, "new.md")); !os.IsNotExist(err) {
+		t.Fatal("blank template must not write a destination")
+	}
+}
+
+func TestTemplateDocumentCarriesEmbeddedImages(t *testing.T) {
+	c := newCLI(t)
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x35\x81\x84\x00\x00\x00\x00IEND\xaeB`\x82")
+	if err := os.WriteFile(filepath.Join(c.dir, "pixel.png"), png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.must("document", "create", "seed.md", "--body", "# Seed\n")
+	c.must("document", "image", "seed.md", "pixel.png")
+	c.must("document", "create", "copy.md", "--template", "seed.md")
+	seedImages := c.must("document", "images", "seed.md")
+	copyImages := c.must("document", "images", "copy.md")
+	if copyImages != seedImages {
+		t.Fatalf("copy images = %q, want seed images %q", copyImages, seedImages)
+	}
+}
+
+func TestTemplatePresentationCarriesEmbeddedImages(t *testing.T) {
+	c := newCLI(t)
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x35\x81\x84\x00\x00\x00\x00IEND\xaeB`\x82")
+	if err := os.WriteFile(filepath.Join(c.dir, "pixel.png"), png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeTemplateFile(t, c.dir, "slides.md", "# Deck\n\n## Slide 1\n\nhello\n")
+	c.must("presentation", "create", "seed.md", "--body-file", "slides.md")
+	c.must("presentation", "image", "seed.md", "pixel.png")
+	c.must("presentation", "create", "copy.md", "--template", "seed.md")
+	seedImages := c.must("presentation", "images", "seed.md")
+	copyImages := c.must("presentation", "images", "copy.md")
+	if copyImages != seedImages {
+		t.Fatalf("copy images = %q, want seed images %q", copyImages, seedImages)
+	}
+}

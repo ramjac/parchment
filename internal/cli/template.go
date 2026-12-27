@@ -15,6 +15,17 @@ import (
 // templates directory. Content is copied verbatim: no token substitution.
 func addTemplateFlag(cmd *cobra.Command) {
 	cmd.Flags().String("template", "", "create from an existing file, copying its content verbatim")
+	// Reject --template combined with inline body input at flag validation
+	// time, before any handler reads stdin or a body file.
+	var bodyFlags []string
+	for _, name := range []string{"body", "body-file"} {
+		if cmd.Flags().Lookup(name) != nil {
+			bodyFlags = append(bodyFlags, name)
+		}
+	}
+	if len(bodyFlags) > 0 {
+		cmd.MarkFlagsMutuallyExclusive(append([]string{"template"}, bodyFlags...)...)
+	}
 }
 
 // templateChanged reports whether --template was supplied.

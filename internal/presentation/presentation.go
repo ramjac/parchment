@@ -134,6 +134,47 @@ func (s *Service) Create(ctx context.Context, path, source string) (Presentation
 	return s.repository.GetPresentation(ctx, path)
 }
 
+// CreateFrom creates a new presentation copying the template's source,
+// font, embedded images, and workbook with fresh identity and timestamps.
+// A blank template source is rejected rather than replaced with a
+// generated default deck.
+func (s *Service) CreateFrom(ctx context.Context, path string, template Presentation) (Presentation, error) {
+	if strings.TrimSpace(template.Source) == "" {
+		return Presentation{}, errors.New("template source is empty")
+	}
+	if _, err := Parse(template.Source); err != nil {
+		return Presentation{}, err
+	}
+	id, err := artifact.NewID(artifact.PresentationKind)
+	if err != nil {
+		return Presentation{}, err
+	}
+	now := s.now().UTC()
+	font := template.Font
+	if font == "" {
+		font = "courier"
+	}
+	item := Presentation{
+		Artifact: artifact.Artifact{
+			ID: id, Kind: artifact.PresentationKind,
+			CreatedAt: now, ModifiedAt: now, FormatVersion: artifact.FormatVersion,
+			Path: path,
+		},
+		Version:  FileVersion,
+		Source:   template.Source,
+		Font:     font,
+		Images:   clonePresentationImages(template.Images),
+		Workbook: template.Workbook.Clone(),
+	}
+	if err := normalize(&item); err != nil {
+		return Presentation{}, err
+	}
+	if err := s.repository.TransitionPresentation(ctx, path, nil, &item); err != nil {
+		return Presentation{}, err
+	}
+	return s.repository.GetPresentation(ctx, path)
+}
+
 // SetFont updates the core font.
 func (s *Service) SetFont(ctx context.Context, path, font string) (Presentation, error) {
 	current, err := s.Get(ctx, path)
