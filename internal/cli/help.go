@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/colorprofile"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/term"
@@ -22,6 +23,7 @@ import (
 type helpStyle struct {
 	enabled bool
 	dark    bool
+	profile colorprofile.Profile
 }
 
 func (s helpStyle) color(hex string, bold bool) func(string) string {
@@ -29,8 +31,52 @@ func (s helpStyle) color(hex string, bold bool) func(string) string {
 		return func(v string) string { return v }
 	}
 	r, g, b := hexToRGB(hex)
-	code := fmt.Sprintf("\x1b[%s38;2;%d;%d;%dm", map[bool]string{true: "1;", false: ""}[bold], r, g, b)
+	var code string
+	switch s.profile {
+	case colorprofile.TrueColor:
+		code = fmt.Sprintf("\x1b[%s38;2;%d;%d;%dm", map[bool]string{true: "1;", false: ""}[bold], r, g, b)
+	case colorprofile.ANSI256:
+		code = fmt.Sprintf("\x1b[%s38;5;%dm", map[bool]string{true: "1;", false: ""}[bold], hexToANSI256(r, g, b))
+	case colorprofile.ANSI:
+		code = fmt.Sprintf("\x1b[%s%dm", map[bool]string{true: "1;", false: ""}[bold], hexToANSI16(r, g, b))
+	default:
+		if !bold {
+			return func(v string) string { return v }
+		}
+		code = "\x1b[1m"
+	}
 	return func(v string) string { return code + v + "\x1b[0m" }
+}
+
+// hexToANSI256 quantizes a color to the xterm 256-color cube or grayscale ramp.
+func hexToANSI256(r, g, b int) int {
+	if r == g && g == b {
+		if r < 8 {
+			return 16
+		}
+		if r > 248 {
+			return 231
+		}
+		return 232 + (r-8)*24/247
+	}
+	quant := func(v int) int { return (v*5 + 127) / 255 }
+	return 16 + 36*quant(r) + 6*quant(g) + quant(b)
+}
+
+// hexToANSI16 returns the nearest of the 16 basic ANSI foreground codes.
+func hexToANSI16(r, g, b int) int {
+	palette := [][3]int{{0, 0, 0}, {205, 0, 0}, {0, 205, 0}, {205, 205, 0}, {0, 0, 238}, {205, 0, 205}, {0, 205, 205}, {229, 229, 229}, {127, 127, 127}, {255, 0, 0}, {0, 255, 0}, {255, 255, 0}, {92, 92, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255}}
+	best, bestDist := 30, 1<<30
+	for i, p := range palette {
+		d := (r-p[0])*(r-p[0]) + (g-p[1])*(g-p[1]) + (b-p[2])*(b-p[2])
+		if d < bestDist {
+			best, bestDist = i, d
+		}
+	}
+	if best < 8 {
+		return 30 + best
+	}
+	return 90 + best - 8
 }
 
 func (s helpStyle) heading(v string) string { return s.color(s.pick("#3e796d", "#72bfb0"), true)(v) }
@@ -65,6 +111,18 @@ func outputColorEnabled(w io.Writer) bool {
 	return colorEnabled(w, os.LookupEnv, isTerminal)
 }
 
+// outputProfile detects the color profile for w, or Ascii for non-files.
+var outputProfile = func(w io.Writer) colorprofile.Profile {
+	if file, ok := w.(*os.File); ok {
+		return colorprofile.Detect(file, os.Environ())
+	}
+	return colorprofile.Ascii
+}
+
+func outputStyle(w io.Writer) helpStyle {
+	return helpStyle{enabled: outputColorEnabled(w), dark: theme.AutoDark(), profile: outputProfile(w)}
+}
+
 func outputWidth(w io.Writer) int {
 	if file, ok := w.(*os.File); ok {
 		if width, _, err := term.GetSize(int(file.Fd())); err == nil && width > 0 {
@@ -93,7 +151,11 @@ func clampWidth(width int) int {
 // line budget; styled selects ANSI output. Plain and styled help share
 // order, headings, alignment, and wording.
 func renderHelp(w io.Writer, cmd *cobra.Command, width int, styled bool) {
-	style := helpStyle{enabled: styled, dark: theme.AutoDark()}
+	style := helpStyle{enabled: styled, dark: theme.AutoDark(), profile: colorprofile.TrueColor}
+	renderHelpWithStyle(w, cmd, width, style)
+}
+
+func renderHelpWithStyle(w io.Writer, cmd *cobra.Command, width int, style helpStyle) {
 	write := func(s string) { fmt.Fprint(w, s) }
 	description := cmd.Long
 	if description == "" {
@@ -110,7 +172,9 @@ func renderHelp(w io.Writer, cmd *cobra.Command, width int, styled bool) {
 	}
 	write(style.heading("  USAGE") + "\n")
 	for _, line := range usageLines(cmd) {
-		write("    " + styleUsage(style, line) + "\n")
+		for _, wrapped := range wrapWords(line, width, 4, 4) {
+			write("    " + styleUsage(style, wrapped) + "\n")
+		}
 	}
 	if len(cmd.Aliases) > 0 {
 		write("    Aliases: " + style.muted(strings.Join(cmd.Aliases, ", ")) + "\n")
@@ -136,7 +200,10 @@ func renderHelp(w io.Writer, cmd *cobra.Command, width int, styled bool) {
 		}
 	}
 	if len(visibleCommands(cmd)) > 0 {
-		write("\n" + style.muted(fmt.Sprintf("Use %q for more information about a command.", cmd.CommandPath()+" [command] --help")) + "\n")
+		write("\n")
+		for _, wrapped := range wrapWords(fmt.Sprintf("Use %q for more information about a command.", cmd.CommandPath()+" [command] --help"), width, 0, 0) {
+			write(style.muted(wrapped) + "\n")
+		}
 	}
 }
 
@@ -173,7 +240,7 @@ func styleUsage(style helpStyle, line string) string {
 func visibleCommands(cmd *cobra.Command) []*cobra.Command {
 	var out []*cobra.Command
 	for _, child := range cmd.Commands() {
-		if child.IsAvailableCommand() && child.Name() != "completion" {
+		if child.IsAvailableCommand() || child.Name() == "help" || child.Name() == "completion" {
 			out = append(out, child)
 		}
 	}
@@ -324,6 +391,11 @@ func renderFlagSections(w io.Writer, style helpStyle, sections []flagSection, wi
 		}
 		descIndent := 4 + nameWidth + 2
 		for i, f := range section.flags {
+			if width-descIndent < 20 {
+				fmt.Fprintf(w, "    %s\n", names[i])
+				writeWrapped(w, style, flagDescription(f), width, 4, 4, 4, true)
+				continue
+			}
 			fmt.Fprintf(w, "    %s%s", names[i], strings.Repeat(" ", nameWidth-utf8.RuneCountInString(names[i])+2))
 			writeWrapped(w, style, flagDescription(f), width, descIndent, descIndent, 0, true)
 		}

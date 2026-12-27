@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 
+	"github.com/charmbracelet/colorprofile"
+
 	"github.com/ramjac/parchment/internal/tui/theme"
 )
 
@@ -13,22 +15,25 @@ import (
 // hint line; otherwise they print plain "warning:" / "error:" lines. All
 // command output goes through these so wording stays consistent.
 func printWarning(w io.Writer, message string, hints ...string) {
-	printDiagnostic(w, "WARN", "warning", message, hints, outputColorEnabled(w))
+	printDiagnosticStyled(w, "WARN", "warning", message, hints, outputStyle(w))
 }
 
 func printError(w io.Writer, message string, hints ...string) {
-	printDiagnostic(w, "ERROR", "error", message, hints, outputColorEnabled(w))
+	printDiagnosticStyled(w, "ERROR", "error", message, hints, outputStyle(w))
 }
 
 func printDiagnostic(w io.Writer, badge, plainBadge, message string, hints []string, styled bool) {
+	style := helpStyle{enabled: styled, dark: theme.AutoDark(), profile: colorprofile.TrueColor}
+	printDiagnosticStyled(w, badge, plainBadge, message, hints, style)
+}
+
+func printDiagnosticStyled(w io.Writer, badge, plainBadge, message string, hints []string, style helpStyle) {
 	if w == nil || message == "" {
 		return
 	}
 	width := outputWidth(w)
-	if !styled {
-		for _, line := range wrapWords(message, width, 0, 2) {
-			fmt.Fprintf(w, "%s: %s\n", plainBadge, line)
-		}
+	if !style.enabled {
+		fmt.Fprintf(w, "%s: %s\n", plainBadge, message)
 		for _, hint := range hints {
 			if hint != "" {
 				fmt.Fprintf(w, "  %s\n", hint)
@@ -36,7 +41,6 @@ func printDiagnostic(w io.Writer, badge, plainBadge, message string, hints []str
 		}
 		return
 	}
-	style := helpStyle{enabled: true, dark: theme.AutoDark()}
 	badgeStyle := style.color(pickHex("#b42318", "#f87171", style.dark), true)
 	if badge == "WARN" {
 		badgeStyle = style.color(pickHex("#805500", "#f2c66d", style.dark), true)
@@ -50,7 +54,7 @@ func printDiagnostic(w io.Writer, badge, plainBadge, message string, hints []str
 		} else {
 			fmt.Fprint(w, strings.Repeat(" ", indent))
 		}
-		fmt.Fprintln(w, styleInlineCode(style, line))
+		fmt.Fprintln(w, line)
 	}
 	for _, hint := range hints {
 		if hint == "" {

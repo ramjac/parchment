@@ -43,7 +43,7 @@ var commandExamples = map[string]string{
 	"parchment document print":             "  parchment document print ~/Documents/report.md --format pdf -o ~/Documents/report.pdf",
 	"parchment document reject":            "  parchment document reject ~/Documents/report.md --all",
 	"parchment document review":            "  parchment document review ~/Documents/report.md change-1",
-	"parchment document section-break":     "  parchment document section-break ~/Documents/report.md --columns 2",
+	"parchment document section-break":     "  parchment document section-break ~/Documents/report.md --columns 2 --continuous",
 	"parchment document show":              "  parchment document show ~/Documents/report.md",
 	"parchment document tracking":          "  parchment document tracking ~/Documents/report.md on",
 	"parchment history":                    "  parchment history log ~/Documents/report.md",

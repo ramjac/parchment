@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -28,31 +27,45 @@ type output struct {
 	err io.Writer
 }
 
-// lastCommand and lastFlagError record which command failed and whether
-// the failure came from flag parsing, so Run can format the error with
-// the relevant --help hint. They are reset by New and updated by the
-// root's flag-error hook and persistent pre-run hook.
+// lastCommand records which command ran, so Run can format an error
+// with the relevant --help hint. It is reset by New and updated by the
+// root's persistent pre-run hook.
 var lastCommand *cobra.Command
-var lastFlagError bool
+
+// usageError marks a failure caused by how the command was invoked
+// (bad arguments or flags, or a required flag omitted), so the error
+// formatter can point at the command's --help instead of treating it
+// as a runtime failure.
+type usageError struct{ err error }
+
+func (e *usageError) Error() string { return e.err.Error() }
+func (e *usageError) Unwrap() error { return e.err }
+
+func isUsageError(err error) bool {
+	var target *usageError
+	return errors.As(err, &target)
+}
 
 // Run builds the command tree, executes it, and formats any error
 // through the shared error formatter. It returns the execution error.
 func Run(stdout, stderr io.Writer) error {
 	root := New(stdout, stderr)
-	err := root.Execute()
+	cmd, err := root.ExecuteC()
 	if err != nil {
-		reportError(stderr, err)
+		reportError(stderr, cmd, err)
 	}
 	return err
 }
 
-func reportError(w io.Writer, err error) {
+func reportError(w io.Writer, cmd *cobra.Command, err error) {
 	if err == nil || errors.Is(err, pflag.ErrHelp) {
 		return
 	}
-	if lastFlagError || isUsageError(err) {
+	if isUsageError(err) {
 		path := "parchment"
-		if lastCommand != nil {
+		if cmd != nil {
+			path = cmd.CommandPath()
+		} else if lastCommand != nil {
 			path = lastCommand.CommandPath()
 		}
 		printError(w, err.Error(), fmt.Sprintf("Run '%s --help' for usage.", path))
@@ -61,19 +74,9 @@ func reportError(w io.Writer, err error) {
 	printError(w, err.Error())
 }
 
-func isUsageError(err error) bool {
-	message := err.Error()
-	for _, marker := range []string{"unknown command", "unknown flag", "unknown shorthand", "flag needs an argument", "accepts ", "requires at least", "requires at most", "invalid argument"} {
-		if strings.Contains(message, marker) {
-			return true
-		}
-	}
-	return false
-}
-
 // New creates the parchment command tree.
 func New(stdout, stderr io.Writer) *cobra.Command {
-	lastCommand, lastFlagError = nil, false
+	lastCommand = nil
 	streams := output{out: stdout, err: stderr}
 	root := &cobra.Command{
 		Use:   "parchment [file]",
@@ -88,7 +91,7 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			lastCommand, lastFlagError = cmd, false
+			lastCommand = cmd
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -104,11 +107,11 @@ func New(stdout, stderr io.Writer) *cobra.Command {
 	)
 	root.SetHelpFunc(func(cmd *cobra.Command, _ []string) {
 		out := cmd.OutOrStdout()
-		renderHelp(out, cmd, outputWidth(out), outputColorEnabled(out))
+		renderHelpWithStyle(out, cmd, outputWidth(out), outputStyle(out))
 	})
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		lastCommand, lastFlagError = cmd, true
-		return err
+		lastCommand = cmd
+		return &usageError{err: err}
 	})
 	root.SetOut(stdout)
 	root.SetErr(stderr)
@@ -200,6 +203,15 @@ func styleCommandTree(root *cobra.Command) {
 	walk = func(cmd *cobra.Command) {
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
+		if cmd.Args != nil {
+			validator := cmd.Args
+			cmd.Args = func(c *cobra.Command, args []string) error {
+				if err := validator(c, args); err != nil {
+					return &usageError{err: err}
+				}
+				return nil
+			}
+		}
 		if cmd.Parent() == root {
 			if group, ok := groups[cmd.Name()]; ok {
 				cmd.GroupID = group

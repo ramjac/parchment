@@ -300,7 +300,7 @@ func documentReviewID(cmd *cobra.Command, args []string) (string, error) {
 
 func warnDocumentTracking(output io.Writer, d document.Document) {
 	if len(d.TrackedChanges) > 0 {
-		hint := "Review them with parchment document changes " + d.Path
+		hint := "Run 'parchment document changes' with the file path as its only argument"
 		printWarning(output, fmt.Sprintf("%d pending tracked change(s) not exported", len(d.TrackedChanges)), hint)
 	}
 }
@@ -829,7 +829,7 @@ func newDocumentExportCmd(streams output) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			outputPath, _ := cmd.Flags().GetString("output")
 			if outputPath == "" {
-				return errors.New("output file is required (-o/--output)")
+				return &usageError{err: errors.New("output file is required (-o/--output)")}
 			}
 
 			format, _ := cmd.Flags().GetString("format")
@@ -898,7 +898,7 @@ func newDocumentExportCmd(streams output) *cobra.Command {
 				return err
 			}
 			for _, w := range warnings {
-				printWarning(streams.err, w.Error())
+				printWarning(streams.err, strings.TrimPrefix(w.Error(), "warning: "))
 			}
 
 			// Write atomically beside target
@@ -1005,7 +1005,7 @@ func newDocumentImportCmd(streams output) *cobra.Command {
 				return err
 			}
 			for _, w := range warnings {
-				printWarning(streams.err, w.Error())
+				printWarning(streams.err, strings.TrimPrefix(w.Error(), "warning: "))
 			}
 
 			repo, service, err := openDocuments(cmd)
