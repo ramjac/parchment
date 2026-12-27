@@ -640,3 +640,142 @@ GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkNovelReader
 The Linux PTY harness uses the repository's existing Go dependencies.
 Its `--screen` mode reconstructs the screen using a small terminal emulator;
 earlier screen measurements above used `pyte`.
+
+## TASK-26 loading-cost investigation
+
+This spike decomposes loading instead of assuming a bottleneck. Medians of
+three single-iteration runs on Linux amd64, Go 1.27.1, Intel Core i7-1265U,
+`GOMEMLIMIT=512MiB`, warm file cache, machine activity uncontrolled. Stage
+benchmarks are `BenchmarkLongDocumentLoadingStages` and
+`BenchmarkSmallDocumentStages` in `internal/tui/loading_bench_test.go`;
+`FullRender` includes private-block stripping and outline indexing, while
+`FormatterLayout` excludes them plus link styling and search-index
+construction. Allocation figures are cumulative, not peak memory.
+
+| Novel stage | Median time | Allocated/op |
+| --- | ---: | ---: |
+| Raw file read (3,295,282 bytes) | 0.43 ms | 3.30 MB |
+| Repository load (decode) | 10.0 ms | 17.1 MB |
+| Private-block stripping | 0.94 ms | 0 B |
+| Reader outline indexing (382 sections) | 21.2 ms | 2.49 MB |
+| Formatter/layout/render, width 60 / 80 / 120 | 0.91 / 0.82 / 0.97 s | 317 / 294 / 322 MB |
+| Full render, width 60 / 80 / 120 | 1.00 / 0.90 / 1.06 s | 320 / 297 / 325 MB |
+| Pre-cancelled render | 3.2 µs | 96 B |
+| Model first frame, 60x24 / 80x24 / 120x40 | 0.64 / 0.60 / 1.78 ms | 457 / 474 / 529 KB |
+| Model open to first frame, 80x24 | 15.5 ms | 24.4 MB |
+
+The formatter/layout stage dominates: roughly 85–90% of a full render.
+File I/O, decoding and outline indexing together are under 2% of it, and
+the residual between `FullRender` and `FormatterLayout` (private-block
+stripping, outline indexing, row mapping and link styling) is about
+0.08–0.09 s. Neither benchmark builds a search index: with
+`readerProgress` nil the formatter captures no window source, so
+`readerSource` stays nil and no index is constructed. Width effects are noisy
+and non-monotonic in these samples, so no width target is implied.
+Synchronous `startReading` (the non-background path) took 1.07 s / 316 MB
+at 60x24, 1.02 s / 307 MB at 80x24 and 1.09 s / 293 MB at 120x40.
+On a completed render, scroll (PageDown + PageUp + two views) took
+0.39 / 0.47 / 0.88 ms at those sizes; outline navigation (three jumps plus
+views) took 2.67 ms at 120x40; a two-way 80x24 ↔ 120x40 resize took
+1.97 s and 600 MB because it re-renders synchronously twice. Search
+completion took 37.8 ms and 12.9 MB, while dispatch plus view took
+0.48 ms; checkpoint search took 16.8 ms and 240 KB, and 1,024-row
+checkpoint windows took 34.9 ms (middle) and 17.7 ms (end).
+
+The small synthetic document (headings, a reference and an internal link,
+a table, 12 paragraphs) at 60x24 / 80x24 / 120x40: open plus view
+1.10 / 1.12 / 1.76 ms and 556 / 567 / 665 KB; search plus view
+0.23 / 0.33 / 0.75 ms; resize (two reflows) 2.32 / 2.27 / 2.94 ms and
+0.83 / 0.87 / 0.98 MB; navigation plus view 0.21 / 0.33 / 0.74 ms.
+Search and navigation include `view()` and therefore mostly measure
+rendering the visible pane, not the lookup itself.
+
+PTY first-screen samples at 80x24 were 0.299, 0.321 and 0.325 s with
+sampled peaks of 45.8–50.4 MiB, but the harness quits immediately after
+the first screen, so those peaks do not cover completion. A queued
+End/Home round trip took first content 0.314 s, End 4.263 s, Home 4.297 s,
+with a sampled peak of 175,448 KiB. Single-process `/usr/bin/time -v`
+runs gave FullRender80 user 1.03 s, system 0.06 s, maximum RSS 97,800 KiB,
+and synchronous Reader80x24 user 1.26 s, system 0.05 s, maximum RSS
+100,312 KiB (fixture loading included).
+
+```sh
+GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkLongDocumentLoadingStages$' -benchmem -benchtime=1x -count=3
+GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkSmallDocumentStages$' -benchmem -benchtime=100ms -count=3
+GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench 'BenchmarkNovelDocumentScreen/(Reader(60x24|80x24|120x40)|ReaderScroll|ReaderSearch80x24|ReaderResize80x24To120x40|OutlineNavigation120x40)' -benchmem -benchtime=1x -count=3
+GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkNovelCheckpointWindows$' -benchmem -benchtime=1x -count=3
+go build -o /absolute/path/parchment ./cmd/parchment
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/war-and-peace.md --screen
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/war-and-peace.md --roundtrip
+```
+
+### Findings and evaluation (no design chosen)
+
+- **The complete render is still built during loading**, and the
+  checkpoint source is derived from it. After loading, eligible documents
+  keep only a bounded checkpoint index and one rendered window; ineligible
+  documents retain the full render. Any design that avoids retaining the
+  full render must reproduce checkpoint-restart equivalence, which is
+  currently verified only for the streaming cursor's conservative restart
+  points (11,386 of 11,768 novel blocks at width 80), not for arbitrary
+  splits: earlier independent-chunk rendering differed for adjacent
+  paragraphs and for reference definitions, lists and fences crossing a
+  split.
+- **Synchronous-screen search does not use the checkpoint search index.**
+  `readerCache` is populated only on asynchronous render completion, so a
+  synchronously rendered reader falls back to scanning all rendered lines
+  (37.8 ms, 12.9 MB) instead of the indexed path (16.8 ms, 240 KB). The
+  synchronous path builds no checkpoint search index at all: with
+  `readerProgress` nil, neither `readerSource` nor its search index is
+  built, so consulting an index there first requires adding index
+  construction (and its loading and memory costs, bounded by the existing
+  16 MiB search-index limit) to the synchronous render, then using it
+  without changing search semantics.
+- **Incremental/on-demand parsing** would need to handle reference
+  definitions that appear after their uses, link rewriting, and
+  previous-sibling spacing derived by Glamour. The AST-block prototype
+  matched visible text in small examples but not trailing padding, and a
+  128-paragraph batch prototype retained every line and sometimes needed
+  a full-render fallback. Heading- or block-boundary splitting is the only
+  candidate with measured parity, and only for the novel's visible text.
+  Incremental parsing is therefore a research task, not an implementation
+  step, and must be gated on byte-for-byte window equivalence tests over
+  lists, fences, references, media and HTML blocks.
+- **Bounded caching/prefetch** is already partly in place (4,096
+  checkpoints with an 8 MiB shallow limit, 16 MiB search index, 8 MiB link
+  index, 1,024-line viewport window). Prefetching neighbouring windows
+  after a jump could hide the 18–35 ms reconstruction cost, but it spends
+  memory and CPU before the user moves; the measurements do not show
+  whether distant jumps are frequent enough to justify it. A cache keyed
+  by (width, checkpoint) with an explicit byte budget is the only form
+  consistent with the current bounds; unbounded prefetch is rejected.
+- **Cancellation** is present at pre-flight, between blocks and between
+  checkpoint steps, and a pre-cancelled render returns in 3.2 µs. It is
+  not present inside a single Goldmark parse, a large block's layout,
+  chart/sheet expansion, or image decoding. Extending cancellation there
+  requires abort-safe partial state (no published partial lines, no
+  stale search index) and tests that cancel at each stage; the current
+  checkpoint tests cover only the streaming boundaries.
+- **Targets are not chosen.** The numbers above are a baseline for a
+  follow-up design, not responsiveness targets. A future task should
+  first decide whether to (a) consult the checkpoint index on the
+  synchronous search path (first adding checkpoint index construction
+  to the synchronous render), (b) bound the retained full render during
+  loading, or (c) pursue incremental parsing, and should re-run this
+  section's benchmarks before and after.
+
+### Preservation and boundary verification
+
+The new `TestReaderCheckpointWindowsCrossMarkdownBoundaries` renders a
+document with a 60-item list, a 40-line fence, a reference definition
+only at the end, and a 264 KiB padding body, then compares every
+16-row window start (32 rows) against the completed render at widths 20
+and 80, plus search for terms inside the list and fence. It passes, and
+asserts the source is unchanged. Existing checkpoint, link, media,
+anchor, outline, cancellation and external-edit tests also pass
+(`go test ./internal/tui -run 'TestReaderCheckpoint|TestNovelCheckpoint|TestNovelStreaming|TestDocumentReaderCheckpoint|TestReaderStreamingCheckpoint'`,
+`go test ./internal/document ./internal/filerepo ./internal/artifactfile`).
+`BenchmarkNovelDocumentScreen/ReaderSearch80x24` failed on the previous
+commit because it fed a `tea.BatchMsg` result straight to `update`
+instead of unwrapping it with `firstCmdMsg`; the benchmark harness was
+fixed and now measures search completion (37.8 ms median above).
