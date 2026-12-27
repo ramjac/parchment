@@ -178,8 +178,10 @@ func TestMarkdownColorsPreserveSourceAndUseViewerPalette(t *testing.T) {
 	source := "# Heading\n\n> quoted\n- item\n1. item\n[link](url) ![image](file) `code`\n"
 	ed.SetValue(source)
 	view := ed.View()
-	if got := ansi.Strip(view); got != source {
-		t.Fatalf("editor source changed: got %q want %q", got, source)
+	// Unfocused lines carry the reserved blank gutter, not source text.
+	want := "  " + strings.ReplaceAll(source, "\n", "\n  ")
+	if got := ansi.Strip(view); got != want {
+		t.Fatalf("editor source changed: got %q want %q", got, want)
 	}
 	for _, tt := range []struct {
 		text  string

@@ -152,13 +152,13 @@ type visualRow struct {
 	endCol   int
 }
 
-// gutterColumns is the width reserved for the left gutter when the editor
-// is focused. The gutter is drawn inside the editor width, so wrapping
-// uses the remaining text width.
+// gutterColumns is the width reserved for the left gutter. It is reserved
+// whether or not the editor is focused (blank when unfocused), so wrapping
+// and mouse hit-testing do not change geometry on focus transitions.
 const gutterColumnsWidth = 2
 
 func (m Model) gutterColumns() int {
-	if m.Focused && m.Width > gutterColumnsWidth {
+	if m.Width > gutterColumnsWidth {
 		return gutterColumnsWidth
 	}
 	return 0

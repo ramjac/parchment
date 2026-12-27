@@ -49,6 +49,22 @@ func TestCursorLineBackgroundAndGutterFocusBar(t *testing.T) {
 	}
 }
 
+func TestBlurKeepsViewportAtTinySize(t *testing.T) {
+	ed, _ := themedEditor(t)
+	ed.SetWidth(7)
+	ed.SetHeight(1)
+	ed.SetValue("abcde")
+	ed.Cursor = Point{Line: 0, Col: 5}
+	_ = ed.Focus()
+	ed.Blur()
+	if ed.TopRowOffset != 0 {
+		t.Fatalf("blur scrolled viewport: TopRowOffset=%d", ed.TopRowOffset)
+	}
+	if got := ansi.Strip(ed.View()); !strings.Contains(got, "abc") {
+		t.Fatalf("blurred tiny editor rendered blank: %q", got)
+	}
+}
+
 func TestCursorLineOnlyWhenFocused(t *testing.T) {
 	ed, styles := themedEditor(t)
 	ed.SetWidth(40)
@@ -57,8 +73,8 @@ func TestCursorLineOnlyWhenFocused(t *testing.T) {
 	ed.Blur()
 
 	view := ed.View()
-	if got := ansi.Strip(view); got != "one\ntwo\nthree" {
-		t.Fatalf("unfocused view = %q, want source without gutter", got)
+	if got := ansi.Strip(view); got != "  one\n  two\n  three" {
+		t.Fatalf("unfocused view = %q, want blank gutter prefix", got)
 	}
 	if strings.Contains(view, styles.CursorLine.Render("two")) || strings.Contains(view, styles.FocusBar.Render("▌")) {
 		t.Fatalf("unfocused view gained cursor-line styling: %q", view)
