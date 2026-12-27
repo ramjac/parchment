@@ -181,8 +181,14 @@ func (s *Service) SetCellInSheet(ctx context.Context, path string, opts SetCellO
 	if err := validateCell(opts.Cell); err != nil {
 		return Spreadsheet{}, err
 	}
-	return s.modify(ctx, path, "Set cell", func(book *Spreadsheet) error {
+	return s.modifyWithNormalize(ctx, path, "Set cell", func(book *Spreadsheet) error {
 		return SetCellInBook(book, opts)
+	}, func(book *Spreadsheet) error {
+		index, err := SheetIndex(*book, opts.Sheet)
+		if err != nil {
+			return err
+		}
+		return NormalizeCell(book, index, opts.Row, opts.Column)
 	})
 }
 
@@ -216,9 +222,10 @@ func (s *Service) AddSheet(ctx context.Context, path, name string) (Spreadsheet,
 // in one workbook buffer become a single undoable "Update spreadsheet" change.
 func (s *Service) Update(ctx context.Context, expected, updated Spreadsheet) (Spreadsheet, error) {
 	before := cloneSpreadsheet(expected)
-	after := cloneSpreadsheet(expected)
-	after.Sheets = cloneSpreadsheet(updated).Sheets
-	after.Charts = append([]Chart(nil), updated.Charts...)
+	after := cloneSpreadsheet(updated)
+	after.Artifact = expected.Artifact
+	after.Body = expected.Body
+	after.Blocks = cloneBlocks(expected.Blocks)
 	if reflect.DeepEqual(before.Sheets, after.Sheets) && reflect.DeepEqual(before.Charts, after.Charts) {
 		return before, nil
 	}
@@ -260,6 +267,12 @@ func (s *Service) CanRedo() bool {
 }
 
 func (s *Service) modify(ctx context.Context, path, description string, edit func(*Spreadsheet) error) (Spreadsheet, error) {
+	return s.modifyWithNormalize(ctx, path, description, edit, func(book *Spreadsheet) error {
+		return Normalize(book)
+	})
+}
+
+func (s *Service) modifyWithNormalize(ctx context.Context, path, description string, edit func(*Spreadsheet) error, normalize func(*Spreadsheet) error) (Spreadsheet, error) {
 	before, err := s.repository.GetSpreadsheet(ctx, path)
 	if err != nil {
 		return Spreadsheet{}, err
@@ -272,7 +285,7 @@ func (s *Service) modify(ctx context.Context, path, description string, edit fun
 		return before, nil
 	}
 	after.ModifiedAt = s.now().UTC()
-	if err := Normalize(&after); err != nil {
+	if err := normalize(&after); err != nil {
 		return Spreadsheet{}, err
 	}
 	if err := s.change(ctx, &before, &after, description); err != nil {
@@ -283,6 +296,36 @@ func (s *Service) modify(ctx context.Context, path, description string, edit fun
 
 // Normalize validates workbook metadata, sheets, dimensions, and formulas.
 func Normalize(book *Spreadsheet) error {
+	return normalize(book, func(view *Spreadsheet) error { return validateFormulas(view) })
+}
+
+// NormalizeCell validates workbook structure and only the formulas reachable
+// from one changed cell. It is safe for single-cell edits on a workbook that
+// was previously valid: an unchanged formula cannot gain a cycle or syntax
+// error, and evaluating the changed cell transitively checks its dependency
+// tree. Structural edits must use Normalize, which checks every formula.
+func NormalizeCell(book *Spreadsheet, sheetIndex, row, column int) error {
+	if sheetIndex < 0 || sheetIndex >= len(book.Sheets) || row < 1 || row > MaxRows || column < 1 || column > MaxColumns {
+		return fmt.Errorf("cell coordinates must be within %d rows and %d columns", MaxRows, MaxColumns)
+	}
+	return normalize(book, func(view *Spreadsheet) error {
+		if row > len(view.Sheets[sheetIndex].Rows) || column > len(view.Sheets[sheetIndex].Rows[row-1]) {
+			return nil
+		}
+		if view.Sheets[sheetIndex].Rows[row-1][column-1].Formula == "" {
+			return nil
+		}
+		evaluator := NewEvaluator(view)
+		if val, err := evaluator.Evaluate(sheetIndex, row, column); err != nil {
+			return fmt.Errorf("sheet %q cell %s formula: %w", view.Sheets[sheetIndex].Name, CellName(row, column), err)
+		} else if val.Kind == ErrKind {
+			return nil
+		}
+		return nil
+	})
+}
+
+func normalize(book *Spreadsheet, validate func(*Spreadsheet) error) error {
 	if book.Version != FileVersion {
 		return fmt.Errorf("unsupported spreadsheet version %d", book.Version)
 	}
@@ -294,17 +337,25 @@ func Normalize(book *Spreadsheet) error {
 	}
 	book.CreatedAt = book.CreatedAt.UTC()
 	book.ModifiedAt = book.ModifiedAt.UTC()
-	workbook := book.Workbook()
-	if err := NormalizeWorkbook(&workbook); err != nil {
+	return normalizeWorkbook(book, validate)
+}
+
+// NormalizeWorkbook validates workbook data without requiring standalone
+// artifact metadata. An empty workbook is valid for a host with no embeds.
+func NormalizeWorkbook(book *Workbook) error {
+	return normalizeWorkbookData(book, func(view *Spreadsheet) error { return validateFormulas(view) })
+}
+
+func normalizeWorkbook(book *Spreadsheet, validate func(*Spreadsheet) error) error {
+	workbook := Workbook{Sheets: book.Sheets, Charts: book.Charts}
+	if err := normalizeWorkbookData(&workbook, validate); err != nil {
 		return err
 	}
 	book.Sheets, book.Charts = workbook.Sheets, workbook.Charts
 	return nil
 }
 
-// NormalizeWorkbook validates workbook data without requiring standalone
-// artifact metadata. An empty workbook is valid for a host with no embeds.
-func NormalizeWorkbook(book *Workbook) error {
+func normalizeWorkbookData(book *Workbook, validate func(*Spreadsheet) error) error {
 	if len(book.Sheets) == 0 {
 		if len(book.Charts) != 0 {
 			return errors.New("workbook cannot contain charts without sheets")
@@ -353,7 +404,7 @@ func NormalizeWorkbook(book *Workbook) error {
 			return err
 		}
 	}
-	if err := validateFormulas(view); err != nil {
+	if err := validate(view); err != nil {
 		return err
 	}
 	book.Sheets, book.Charts = view.Sheets, view.Charts
@@ -453,7 +504,7 @@ func cloneRows(rows [][]Cell) [][]Cell {
 
 func cloneSpreadsheet(book Spreadsheet) Spreadsheet {
 	book.Blocks = cloneBlocks(book.Blocks)
-	workbook := cloneWorkbook(book.Workbook())
+	workbook := cloneWorkbook(Workbook{Sheets: book.Sheets, Charts: book.Charts})
 	book.Sheets, book.Charts = workbook.Sheets, workbook.Charts
 	return book
 }
@@ -507,7 +558,12 @@ func shiftFormulas(book *Spreadsheet, sheetIndex, fromRow, fromColumn int, delet
 
 // SheetIndex finds a sheet name case-insensitively.
 func SheetIndex(book Spreadsheet, name string) (int, error) {
-	return SheetIndexInWorkbook(book.Workbook(), name)
+	for i := range book.Sheets {
+		if strings.EqualFold(book.Sheets[i].Name, name) {
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("spreadsheet has no sheet named %q", name)
 }
 
 // SheetIndexInWorkbook finds a sheet name case-insensitively.

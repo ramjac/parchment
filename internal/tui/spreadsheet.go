@@ -76,6 +76,10 @@ type spreadsheetGrid struct {
 	columnOffset  int
 	width, height int
 	values        map[[2]int]string
+	// valuesCache holds computed display values per sheet for the current
+	// book; it is cleared whenever the book changes so sheet switches reuse
+	// values instead of re-evaluating every formula.
+	valuesCache   map[int]map[[2]int]string
 	showFormulas  bool
 	find          findBar
 	searchMatches []spreadsheetSearchMatch
@@ -964,10 +968,25 @@ func (m *spreadsheetModel) commitCell() bool {
 		m.errMessage = err.Error()
 		return false
 	}
-	if !m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+	sheetName, row, column := m.book.Sheets[m.sheet].Name, m.row+1, m.column+1
+	if !m.editWorkbookNormalized(func(book *spreadsheet.Spreadsheet) error {
 		return spreadsheet.SetCellInBook(book, spreadsheet.SetCellOptions{
-			Sheet: m.book.Sheets[m.sheet].Name, Row: m.row + 1, Column: m.column + 1, Cell: cell,
+			Sheet: sheetName, Row: row, Column: column, Cell: cell,
 		})
+	}, func(next *spreadsheet.Spreadsheet) error {
+		if m.embedded {
+			workbook := next.Workbook()
+			if err := spreadsheet.NormalizeWorkbook(&workbook); err != nil {
+				return err
+			}
+			next.Sheets, next.Charts = workbook.Sheets, workbook.Charts
+			return nil
+		}
+		index, err := spreadsheet.SheetIndex(*next, sheetName)
+		if err != nil {
+			return err
+		}
+		return spreadsheet.NormalizeCell(next, index, row, column)
 	}) {
 		return false
 	}
@@ -1133,6 +1152,7 @@ func (m *spreadsheetModel) setBook(book spreadsheet.Spreadsheet) {
 	if m.loaded && m.sheet < len(m.book.Sheets) {
 		name = m.book.Sheets[m.sheet].Name
 	}
+	m.valuesCache = nil
 	m.book, m.baseline, m.loaded = cloneSpreadsheetState(book), cloneSpreadsheetState(book), true
 	m.bookEqualsBaseline = true
 	m.selecting = false
@@ -1160,20 +1180,27 @@ func (m *spreadsheetModel) dirty() bool {
 }
 
 func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) error) bool {
+	return m.editWorkbookNormalized(edit, func(next *spreadsheet.Spreadsheet) error {
+		if m.embedded {
+			workbook := next.Workbook()
+			if err := spreadsheet.NormalizeWorkbook(&workbook); err != nil {
+				return err
+			}
+			next.Sheets, next.Charts = workbook.Sheets, workbook.Charts
+			return nil
+		}
+		return spreadsheet.Normalize(next)
+	})
+}
+
+func (m *spreadsheetModel) editWorkbookNormalized(edit func(*spreadsheet.Spreadsheet) error, normalize func(*spreadsheet.Spreadsheet) error) bool {
 	selectedSheet := m.book.Sheets[m.sheet].Name
 	next := cloneSpreadsheetState(m.book)
 	if err := edit(&next); err != nil {
 		m.setError("Edit failed", err)
 		return false
 	}
-	if m.embedded {
-		workbook := next.Workbook()
-		if err := spreadsheet.NormalizeWorkbook(&workbook); err != nil {
-			m.setError("Edit failed", err)
-			return false
-		}
-		next.Sheets, next.Charts = workbook.Sheets, workbook.Charts
-	} else if err := spreadsheet.Normalize(&next); err != nil {
+	if err := normalize(&next); err != nil {
 		m.setError("Edit failed", err)
 		return false
 	}
@@ -1183,6 +1210,7 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 	}
 	m.bufferUndo = appendBoundedWorkbook(m.bufferUndo, m.book, m.bookEqualsBaseline, m.undoLimit)
 	m.bufferRedo = nil
+	m.valuesCache = nil
 	m.book = next
 	m.bookEqualsBaseline = spreadsheet.Equal(next, m.baseline)
 	m.clearSearch()
@@ -1215,6 +1243,7 @@ func (m *spreadsheetModel) undo() tea.Cmd {
 	if len(m.bufferUndo) > 0 {
 		m.bufferRedo = appendBoundedWorkbook(m.bufferRedo, m.book, m.bookEqualsBaseline, m.undoLimit)
 		entry := m.bufferUndo[len(m.bufferUndo)-1]
+		m.valuesCache = nil
 		m.book = entry.book
 		m.bookEqualsBaseline = entry.saved
 		m.clearSearch()
@@ -1240,6 +1269,7 @@ func (m *spreadsheetModel) redo() tea.Cmd {
 	if len(m.bufferRedo) > 0 {
 		m.bufferUndo = appendBoundedWorkbook(m.bufferUndo, m.book, m.bookEqualsBaseline, m.undoLimit)
 		entry := m.bufferRedo[len(m.bufferRedo)-1]
+		m.valuesCache = nil
 		m.book = entry.book
 		m.bookEqualsBaseline = entry.saved
 		m.clearSearch()
@@ -1282,12 +1312,17 @@ func cloneSpreadsheetState(book spreadsheet.Spreadsheet) spreadsheet.Spreadsheet
 }
 
 // computeValues evaluates formulas in the current sheet so views stay pure.
+// Results are cached per sheet until the book changes.
 func (m *spreadsheetModel) computeValues() {
 	m.gridChartSeq++
 	m.gridChartDirty = true
 	m.gridCharts = nil
 	m.gridChartInfo = nil
-	m.values = make(map[[2]int]string)
+	if cached, ok := m.valuesCache[m.sheet]; ok {
+		m.values = cached
+		return
+	}
+	values := make(map[[2]int]string)
 	evaluator := spreadsheet.NewEvaluator(&m.book)
 	spills, err := evaluator.SpillCells(m.sheet)
 	if err != nil {
@@ -1295,7 +1330,7 @@ func (m *spreadsheetModel) computeValues() {
 		return
 	}
 	for cell, value := range spills {
-		m.values[[2]int{cell[0] - 1, cell[1] - 1}] = value.Display()
+		values[[2]int{cell[0] - 1, cell[1] - 1}] = value.Display()
 	}
 	for row, cells := range m.book.Sheets[m.sheet].Rows {
 		for column, cell := range cells {
@@ -1304,12 +1339,17 @@ func (m *spreadsheetModel) computeValues() {
 			}
 			value, err := evaluator.Evaluate(m.sheet, row+1, column+1)
 			if err != nil {
-				m.values[[2]int{row, column}] = "#ERR"
+				values[[2]int{row, column}] = "#ERR"
 				continue
 			}
-			m.values[[2]int{row, column}] = value.Display()
+			values[[2]int{row, column}] = value.Display()
 		}
 	}
+	if m.valuesCache == nil {
+		m.valuesCache = make(map[int]map[[2]int]string)
+	}
+	m.valuesCache[m.sheet] = values
+	m.values = values
 }
 
 func (m *spreadsheetModel) currentRow() []spreadsheet.Cell {

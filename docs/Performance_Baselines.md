@@ -862,3 +862,61 @@ changing the source, and encoding/line-ending round trips are covered by
 go test ./internal/tui/editor -run '^$' -bench '^(BenchmarkNearLimitEditor|BenchmarkNovelEditor)$' -benchmem -benchtime=10x -count=1
 go test ./internal/tui -run '^$' -bench '^BenchmarkLargeNoteWorkflow$' -benchmem -benchtime=1x -count=3
 ```
+
+## Large-spreadsheet edit and save costs (TASK-30)
+
+Stage benchmarks (`BenchmarkSpreadsheetStages` in
+`internal/spreadsheet/stage_bench_test.go`) separate decode, validation,
+encode, clone, comparison, and recalculation on the mortgage-budget
+fixture. Medians of three runs, Linux amd64, Go 1.27.1, Intel Core
+i7-1265U, warm file cache, shared machine; allocations are cumulative.
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Decode (includes full formula validation) | 17.1 ms / 8.49 MB | 11.8 ms / 8.13 MB |
+| Encode (includes full formula validation) | 20.9 ms / 11.8 MB | 12.3 ms / 11.0 MB |
+| Normalize (full formula validation) | 11.9 ms / 6.45 MB | 6.3 ms / 6.09 MB |
+| Clone workbook | 0.32 ms / 366 KB | 0.17 ms / 366 KB |
+| DeepEqual sheets | 0.14 µs | 0.09 µs |
+| Evaluate all formulas, active sheet (Mortgage) | 3.62 ms / 2.59 MB | 2.58 ms / 2.58 MB |
+| Evaluate all formulas, all sheets | 5.86 ms / 5.36 MB | 5.07 ms / 5.36 MB |
+| Set cell + full Normalize | 8.53 ms / 7.60 MB | 7.78 ms / 6.87 MB |
+| Set cell + `NormalizeCell` (dependent-only) | — | 1.50 ms / 1.51 MB |
+
+`NormalizeCell` validates structure plus only the formulas reachable from
+the changed cell; it is used for single-cell edits in the service and the
+TUI commit path. Decode, structural edits (insert/delete row/column/sheet,
+spans, charts), and `Update` keep full validation. `Normalize` no longer
+clones the workbook first, `SheetIndex` no longer clones to find a sheet,
+and `cloneSpreadsheet` clones once. The TUI caches computed display
+values per sheet until the book changes, so returning to a visited sheet
+reuses them.
+
+Workflow medians (three single-iteration runs, `BenchmarkLargeSpreadsheet`):
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Scroll, 80x24 / 120x40 | 1.33 / 1.76 ms | 0.45 / 1.56 ms |
+| Switch sheets and return, 80x24 / 120x40 | 7.49 / 8.34 ms | 5.88 / 5.80 ms |
+| Service edit, recalculate and save | 50.27 ms | ~60 ms (single-iteration noise; allocations 52.5 → 44.3 MB) |
+| Cycle rejection | 15.67 ms | ~18 ms |
+
+The remaining service edit/save cost is dominated by the two full
+decodes (load and expected-state check), one full encode, and persistent
+history hashing/snapshots in `filerepo`; a CPU profile of
+`EditRecalculateSave` shows JSON, SHA-256, and locking rather than
+formula evaluation. Skipping those would weaken external-edit detection
+or persistent-history integrity, so they are retained. Scrolling never
+recomputes values; only sheet switches and edits do.
+
+Correctness is checked against independently calculated values in
+`TestMortgageBudgetWorkload` (final balance 0, rollup
+`200*12*1000 + 12*10*(200*201/2) + 200*(12*13/2)`, interest 2000 after
+the principal change, +7 rollup change) plus seeded-validation tests for
+cycles through dependencies, cross-sheet formulas, unrelated-formula
+semantics, and canonical round-trips.
+
+```sh
+go test ./internal/spreadsheet -run '^$' -bench '^BenchmarkSpreadsheetStages$' -benchmem -benchtime=100ms -count=3
+go test ./internal/tui -run '^$' -bench '^BenchmarkLargeSpreadsheet$' -benchmem -benchtime=1x -count=3
+```

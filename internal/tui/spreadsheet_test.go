@@ -1050,6 +1050,7 @@ func TestSpreadsheetUpdateFallbackAndEditShortcuts(t *testing.T) {
 
 	// Invalid formula evaluation leading to #ERR in displayValue
 	m.book.Sheets[0].Rows[0][0] = spreadsheet.Cell{Formula: "=INVALID_FUNC()"}
+	m.valuesCache = nil
 	m.computeValues()
 	if val := m.displayValue(0, 0); val != "#ERR" {
 		t.Fatalf("expected #ERR for invalid formula evaluation, got %q", val)
