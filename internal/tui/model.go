@@ -989,7 +989,7 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 		d.theme = theme
 		d.editor.SetTheme(theme)
 		setTextInputStyles(&d.find.input, theme.Chrome, theme.Muted)
-		d.imageRenderCache = make(map[string]renderedPresentationImage)
+		d.clearPresentationImageRenderCache()
 		d.chartImages = make(map[string]artifact.Image)
 		d.imageRevision++
 		d.imageFrame++

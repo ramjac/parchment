@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -705,6 +707,112 @@ func TestPresentationViewRendersEmbeddedImages(t *testing.T) {
 	_, clearCmd := m.Update(sheetKey("right"))
 	if clearCmd != nil || m.imageFrame == frame {
 		t.Fatal("leaving an iTerm2 image slide must repaint without clearing the screen")
+	}
+}
+
+func TestPresentationImageRenderCacheEvictsOldestBeyondEntryBound(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	documentImageEnv(t, "none")
+	img := documentTestImage(t)
+	m.setItem(presentation.Presentation{
+		Source: "# Deck\n\n## Slide\n\n.image " + img.Name + " 10 20\n",
+		Images: []artifact.Image{img},
+	})
+	keyFor := func(cols int) string {
+		return fmt.Sprintf("%s:%d:%d:%d", img.Name, cols, 10, termimg.ProtocolNone)
+	}
+	for cols := 1; cols <= maxPresentationImageCacheEntries+1; cols++ {
+		rendered := m.renderPresentationImage(img.Name, "", "", 10, cols)
+		if !strings.Contains(rendered.output, "▀") || rendered.rows < 1 {
+			t.Fatalf("render at %d cols was not a fallback image: %+v", cols, rendered)
+		}
+	}
+	if len(m.imageRenderCache) != maxPresentationImageCacheEntries ||
+		len(m.imageRenderCacheOrder) != maxPresentationImageCacheEntries ||
+		m.imageRenderCacheBytes > maxPresentationImageCacheBytes {
+		t.Fatalf("cache exceeded entry/byte bound: entries %d order %d bytes %d",
+			len(m.imageRenderCache), len(m.imageRenderCacheOrder), m.imageRenderCacheBytes)
+	}
+	if _, ok := m.imageRenderCache[keyFor(1)]; ok {
+		t.Fatal("oldest cache entry was not evicted")
+	}
+	// A hit refreshes recency, so the next insertion evicts the next-oldest
+	// entry rather than the refreshed one.
+	_ = m.renderPresentationImage(img.Name, "", "", 10, 2)
+	_ = m.renderPresentationImage(img.Name, "", "", 10, maxPresentationImageCacheEntries+2)
+	if _, ok := m.imageRenderCache[keyFor(2)]; !ok {
+		t.Fatal("refreshed cache entry was evicted")
+	}
+	if _, ok := m.imageRenderCache[keyFor(3)]; ok {
+		t.Fatal("next-oldest cache entry was not evicted after refresh")
+	}
+}
+
+func TestPresentationImageRenderCacheEnforcesByteBound(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	heavy := renderedPresentationImage{output: strings.Repeat("x", 32<<20), rows: 1}
+	m.storePresentationImageRender("a", heavy)
+	m.storePresentationImageRender("b", heavy)
+	m.storePresentationImageRender("c", heavy)
+	if len(m.imageRenderCache) != 2 || m.imageRenderCacheBytes > maxPresentationImageCacheBytes {
+		t.Fatalf("byte-bound cache retained %d entries / %d bytes", len(m.imageRenderCache), m.imageRenderCacheBytes)
+	}
+	if _, ok := m.imageRenderCache["a"]; ok {
+		t.Fatal("oldest byte-heavy entry was not evicted")
+	}
+	m.storePresentationImageRender("oversized", renderedPresentationImage{
+		output: strings.Repeat("x", maxPresentationImageCacheBytes+1), rows: 1,
+	})
+	if _, ok := m.imageRenderCache["oversized"]; ok || len(m.imageRenderCache) != 2 {
+		t.Fatal("entry larger than the whole cache bound was retained")
+	}
+	m.clearPresentationImageRenderCache()
+	if len(m.imageRenderCache) != 0 || len(m.imageRenderCacheOrder) != 0 || m.imageRenderCacheBytes != 0 {
+		t.Fatal("clearing the cache did not reset its accounting")
+	}
+}
+
+func TestPresentationImageRenderRejectsOversizedDimensions(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	documentImageEnv(t, "none")
+	img := documentTestImage(t)
+	m.setItem(presentation.Presentation{
+		Source: "# Deck\n\n## Slide\n\n.image " + img.Name + " 10 20\n",
+		Images: []artifact.Image{img},
+	})
+	m.width = 100000
+	rendered := m.renderPresentationImage(img.Name, "", "", 10000, 100000)
+	if rendered.rows != 1 || !strings.Contains(rendered.output, "too large to render") || rendered.pixels != nil {
+		t.Fatalf("oversized render did not fail cleanly: %+v", rendered)
+	}
+	for _, cached := range m.imageRenderCache {
+		if cached.pixels != nil {
+			t.Fatal("oversized render retained scaled pixels")
+		}
+	}
+	if m.imageRenderCacheBytes > maxPresentationImageCacheBytes {
+		t.Fatalf("oversized render exceeded cache byte bound: %d", m.imageRenderCacheBytes)
+	}
+	// A header claiming dimensions beyond the decode limit also fails cleanly.
+	huge := img
+	data := append([]byte(nil), img.Data...)
+	binary.BigEndian.PutUint32(data[16:20], 100000) // IHDR width
+	binary.BigEndian.PutUint32(data[20:24], 100000) // IHDR height
+	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(append([]byte("IHDR"), data[16:29]...)))
+	huge.Data = data
+	m.setItem(presentation.Presentation{Source: "# Deck\n\n## Slide\n", Images: []artifact.Image{huge}})
+	rendered = m.renderPresentationImage(huge.Name, "", "", 10, 20)
+	if rendered.rows != 1 || !strings.Contains(rendered.output, "image dimensions exceed terminal limits") {
+		t.Fatalf("dimension-overflow image did not fail with the dimension limit: %+v", rendered)
+	}
+}
+
+func TestPresentationImageScaledBytesRejectsHugeGeometry(t *testing.T) {
+	if got := presentationImageScaledBytes(4096, 1024); got <= maxPresentationImageCacheBytes {
+		t.Fatalf("4096x1024 scaled bytes = %d, want above cache bound %d", got, maxPresentationImageCacheBytes)
+	}
+	if got := presentationImageScaledBytes(10, 10); got != 10*10*documentImagePixelScale*2*documentImagePixelScale*4 {
+		t.Fatalf("10x10 scaled bytes = %d", got)
 	}
 }
 
