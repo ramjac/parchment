@@ -20,8 +20,12 @@ import (
 // BenchmarkLongDocumentLoadingStages decomposes novel loading into its
 // stages so the cost of file I/O, decoding, indexing and layout/rendering
 // can be compared without assuming which stage dominates. FullRender
-// includes StripPrivateBlocks and ReaderOutline; FormatterLayout excludes
-// them plus link styling and search-index construction.
+// includes StripPrivateBlocks, ReaderOutline, row mapping and link
+// styling; FormatterLayout runs the same formatter state as FullRender
+// (navigation markers and the streaming cursor) and excludes only those
+// surrounding stages. Neither builds a search index: with readerProgress
+// nil, the formatter does not capture a window source, so the residual
+// between the two is not search-index construction.
 func BenchmarkLongDocumentLoadingStages(b *testing.B) {
 	path := filepath.Join("testdata", "war-and-peace.md")
 	info, err := os.Stat(path)
@@ -69,11 +73,29 @@ func BenchmarkLongDocumentLoadingStages(b *testing.B) {
 			}
 		}
 	})
+	outline, err := document.ReaderOutline(doc)
+	if err != nil {
+		b.Fatal(err)
+	}
 	for _, width := range []int{60, 80, 120} {
 		b.Run(fmt.Sprintf("FormatterLayout%d", width), func(b *testing.B) {
 			b.ReportAllocs()
 			for range b.N {
 				screen := newDocumentsScreen(nil, "", nil, Theme{}, 10)
+				// Match the reader state renderReaderIndexedContext sets
+				// before invoking the formatter, so the streaming cursor
+				// and navigation markers behave as in FullRender.
+				screen.readerSource = nil
+				screen.imageState.rows = make(map[rune]documentImageRow)
+				screen.imageState.pendingRows = nil
+				screen.imageState.prepared = make(map[string][]string)
+				screen.imageState.nextMarker = 0
+				screen.imageState.usedMarkers = nil
+				screen.imageState.err = nil
+				screen.imageState.outline = outline
+				screen.imageState.navigation = make(map[rune]int)
+				screen.imageState.source = doc.Body
+				screen.imageState.markNavigation = true
 				format := screen.documentMarkdownSourceFormatterContext(context.Background(), doc)
 				if lines := format(doc.Body, width); len(lines) == 0 {
 					b.Fatal("formatter produced no lines")
@@ -93,6 +115,7 @@ func BenchmarkLongDocumentLoadingStages(b *testing.B) {
 	b.Run("CancelledRender", func(b *testing.B) {
 		screen := newDocumentsScreen(nil, "", nil, Theme{}, 10)
 		b.ReportAllocs()
+		b.ResetTimer()
 		for range b.N {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()

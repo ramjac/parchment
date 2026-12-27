@@ -658,16 +658,19 @@ construction. Allocation figures are cumulative, not peak memory.
 | Repository load (decode) | 10.0 ms | 17.1 MB |
 | Private-block stripping | 0.94 ms | 0 B |
 | Reader outline indexing (382 sections) | 21.2 ms | 2.49 MB |
-| Formatter/layout/render, width 60 / 80 / 120 | 1.00 / 0.82 / 0.93 s | 348 / 330 / 352 MB |
-| Full render, width 60 / 80 / 120 | 1.21 / 0.98 / 1.13 s | 320 / 297 / 325 MB |
-| Pre-cancelled render | 71 µs | 69.6 KB |
+| Formatter/layout/render, width 60 / 80 / 120 | 0.91 / 0.82 / 0.97 s | 317 / 294 / 322 MB |
+| Full render, width 60 / 80 / 120 | 1.00 / 0.90 / 1.06 s | 320 / 297 / 325 MB |
+| Pre-cancelled render | 3.2 µs | 96 B |
 | Model first frame, 60x24 / 80x24 / 120x40 | 0.64 / 0.60 / 1.78 ms | 457 / 474 / 529 KB |
 | Model open to first frame, 80x24 | 15.5 ms | 24.4 MB |
 
 The formatter/layout stage dominates: roughly 85–90% of a full render.
 File I/O, decoding and outline indexing together are under 2% of it, and
-the residual between `FullRender` and `FormatterLayout` (link styling and
-search-index construction) is about 0.15–0.20 s. Width effects are noisy
+the residual between `FullRender` and `FormatterLayout` (private-block
+stripping, outline indexing, row mapping and link styling) is about
+0.08–0.09 s. Neither benchmark builds a search index: with
+`readerProgress` nil the formatter captures no window source, so
+`readerSource` stays nil and no index is constructed. Width effects are noisy
 and non-monotonic in these samples, so no width target is implied.
 Synchronous `startReading` (the non-background path) took 1.07 s / 316 MB
 at 60x24, 1.02 s / 307 MB at 80x24 and 1.09 s / 293 MB at 120x40.
@@ -721,9 +724,13 @@ go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolu
 - **Synchronous-screen search does not use the checkpoint search index.**
   `readerCache` is populated only on asynchronous render completion, so a
   synchronously rendered reader falls back to scanning all rendered lines
-  (37.8 ms, 12.9 MB) instead of the indexed path (16.8 ms, 240 KB). This
-  is the cheapest measured gap: consult the existing index when the
-  synchronous path has built one, without changing search semantics.
+  (37.8 ms, 12.9 MB) instead of the indexed path (16.8 ms, 240 KB). The
+  synchronous path builds no checkpoint search index at all: with
+  `readerProgress` nil, neither `readerSource` nor its search index is
+  built, so consulting an index there first requires adding index
+  construction (and its loading and memory costs, bounded by the existing
+  16 MiB search-index limit) to the synchronous render, then using it
+  without changing search semantics.
 - **Incremental/on-demand parsing** would need to handle reference
   definitions that appear after their uses, link rewriting, and
   previous-sibling spacing derived by Glamour. The AST-block prototype
@@ -743,7 +750,7 @@ go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolu
   by (width, checkpoint) with an explicit byte budget is the only form
   consistent with the current bounds; unbounded prefetch is rejected.
 - **Cancellation** is present at pre-flight, between blocks and between
-  checkpoint steps, and a pre-cancelled render returns in 71 µs. It is
+  checkpoint steps, and a pre-cancelled render returns in 3.2 µs. It is
   not present inside a single Goldmark parse, a large block's layout,
   chart/sheet expansion, or image decoding. Extending cancellation there
   requires abort-safe partial state (no published partial lines, no
@@ -752,7 +759,8 @@ go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolu
 - **Targets are not chosen.** The numbers above are a baseline for a
   follow-up design, not responsiveness targets. A future task should
   first decide whether to (a) consult the checkpoint index on the
-  synchronous search path, (b) bound the retained full render during
+  synchronous search path (first adding checkpoint index construction
+  to the synchronous render), (b) bound the retained full render during
   loading, or (c) pursue incremental parsing, and should re-run this
   section's benchmarks before and after.
 
