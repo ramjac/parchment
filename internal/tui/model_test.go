@@ -22,6 +22,7 @@ import (
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/filerepo"
 	"github.com/ramjac/parchment/internal/note"
+	"github.com/ramjac/parchment/internal/notetext"
 	"github.com/ramjac/parchment/internal/presentation"
 	"github.com/ramjac/parchment/internal/recovery"
 	"github.com/ramjac/parchment/internal/spreadsheet"
@@ -607,8 +608,8 @@ func TestViewSanitizesTerminalControlSequences(t *testing.T) {
 func TestEditorRefusesUnpreservableNotes(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"control in body", "before\x1b[2Jafter"},
-		{"oversized body", strings.Repeat("x", 1_000_001)},
-		{"too many body lines", strings.Repeat("x\n", 10_000) + "last"},
+		{"oversized body", strings.Repeat("x", notetext.MaxText+1)},
+		{"too many body lines", strings.Repeat("x\n", notetext.MaxLines) + "last"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -621,6 +622,17 @@ func TestEditorRefusesUnpreservableNotes(t *testing.T) {
 				t.Fatalf("stage = %d, error = %q", h.m.stage, h.m.errMessage)
 			}
 		})
+	}
+}
+
+func TestEditorAcceptsNotesBetweenOldAndNewLimits(t *testing.T) {
+	h := newHarness(t, "")
+	if _, err := h.notes.Create(context.Background(), h.path, strings.Repeat("x", 1_000_001)); err != nil {
+		t.Fatal(err)
+	}
+	h.open(artifact.NoteKind)
+	if h.m.stage != stageNote || h.m.bodyInput.Value() != strings.Repeat("x", 1_000_001) {
+		t.Fatalf("stage = %d, error = %q", h.m.stage, h.m.errMessage)
 	}
 }
 

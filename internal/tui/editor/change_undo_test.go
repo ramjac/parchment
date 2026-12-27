@@ -112,6 +112,92 @@ func TestByteCountStaysInSyncAfterEditsAndUndo(t *testing.T) {
 	}
 }
 
+func TestPasteManyNewlinesSplicesOnceAndUndoes(t *testing.T) {
+	ed := New()
+	ed.SetValue("ab")
+	ed.Cursor = Point{Line: 0, Col: 1}
+	ed.InsertString("x\n" + strings.Repeat("y\n", 1000) + "z")
+	if ed.Value() != "ax\n"+strings.Repeat("y\n", 1000)+"zb" {
+		t.Fatalf("paste value mismatch, lines=%d", len(ed.Lines))
+	}
+	if !ed.Undo() || ed.Value() != "ab" {
+		t.Fatalf("undo after paste: %q", ed.Value())
+	}
+	if !ed.Redo() || len(ed.Lines) != 1002 {
+		t.Fatalf("redo after paste: lines=%d", len(ed.Lines))
+	}
+}
+
+func TestBackspaceCRThenLFRedoPreservesCRLF(t *testing.T) {
+	ed := New()
+	if err := ed.SetDocument(notetext.Document{Text: "a\nb\nc", Endings: []notetext.Ending{notetext.CR, notetext.LF}}); err != nil {
+		t.Fatal(err)
+	}
+	ed.Cursor = Point{Line: 1, Col: 1}
+	ed.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if got, _ := ed.Source(); got != "a\r\r\nc" {
+		t.Fatalf("after backspace Source() = %q, want %q", got, "a\r\r\nc")
+	}
+	if !ed.Undo() {
+		t.Fatal("Undo() returned false")
+	}
+	if got, _ := ed.Source(); got != "a\rb\nc" {
+		t.Fatalf("undo Source() = %q", got)
+	}
+	if !ed.Redo() {
+		t.Fatal("Redo() returned false")
+	}
+	if got, _ := ed.Source(); got != "a\r\r\nc" {
+		t.Fatalf("redo Source() = %q, want %q", got, "a\r\r\nc")
+	}
+}
+
+func TestCoalescedTypingUndoesAsOneEntryOnLongLine(t *testing.T) {
+	ed := New()
+	ed.SetValue(strings.Repeat("x", 1000))
+	ed.Cursor = Point{Line: 0, Col: 1000}
+	for _, r := range "abc" {
+		ed.InsertRune(r)
+	}
+	if len(ed.undoStack) != 1 {
+		t.Fatalf("undoStack = %d entries, want 1 coalesced entry", len(ed.undoStack))
+	}
+	if !ed.Undo() || ed.Value() != strings.Repeat("x", 1000) {
+		t.Fatalf("undo of coalesced typing: %q", ed.Value())
+	}
+}
+
+func TestCoalescedTypingEvictsOverByteBudget(t *testing.T) {
+	ed := NewWithUndoLimit(200)
+	ed.SetValue("")
+	// Fill history near the budget with non-typing entries, then type a run.
+	for i := 0; i < 8; i++ {
+		ed.Cursor = Point{Line: 0, Col: len(ed.Lines[0])}
+		ed.InsertString(strings.Repeat("x", 1<<20))
+		ed.Selection = Selection{Anchor: Point{Line: 0, Col: 0}, Active: true}
+		ed.Cursor = Point{Line: 0, Col: len(ed.Lines[0])}
+		ed.DeleteSelection()
+	}
+	ed.Cursor = Point{Line: 0, Col: 0}
+	for _, r := range "abc" {
+		ed.InsertRune(r)
+	}
+	if ed.historyBytes > maxHistoryBytes {
+		t.Fatalf("historyBytes=%d exceeds budget %d after coalesced typing", ed.historyBytes, maxHistoryBytes)
+	}
+}
+
+func BenchmarkTypingLongLine(b *testing.B) {
+	ed := New()
+	ed.SetValue(strings.Repeat("x", notetext.MaxText-1024))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		ed.Cursor = Point{Line: 0, Col: len(ed.Lines[0])}
+		ed.InsertRune('y')
+	}
+}
+
 func TestInsertionAtLimitUsesSelectionSize(t *testing.T) {
 	ed := New()
 	if err := ed.SetDocument(notetext.Split(strings.Repeat("x", notetext.MaxText))); err != nil {

@@ -371,6 +371,9 @@ func BenchmarkNovelDocumentScreen(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
+			screen.reading = true
+			screen.editLoaded = false
+			screen.reader.SetYOffset(1)
 			screen.updateReaderKey(tea.KeyPressMsg{Code: 'e', Text: "e"})
 		}
 		if screen.reading || screen.body.Value() != source {

@@ -546,7 +546,6 @@ func (m *Model) beginChange(start, count int) undoChange {
 func (m *Model) finishChange(ch undoChange, newCount int, typing, coalesce bool) {
 	inserted := cloneLinesRange(m.Lines, ch.start, newCount)
 	ch.inserted = inserted
-	ch.insertedEndings = m.endingsSegment(ch.start, newCount)
 	ch.cursorAfter = m.Cursor
 	ch.selAfter = normalizedSelection(m.Selection, m.Cursor)
 	ch.typing = typing
@@ -557,6 +556,10 @@ func (m *Model) finishChange(ch undoChange, newCount int, typing, coalesce bool)
 	}
 	m.content.replaceRange(ch.start, len(ch.removed), values)
 	m.contentRevision++
+	for i := range newCount {
+		m.normalizeEndingAt(ch.start + i)
+	}
+	ch.insertedEndings = m.endingsSegment(ch.start, newCount)
 	m.ensureCursorVisible()
 	if coalesce && len(m.undoStack) > 0 && len(m.redoStack) == 0 {
 		top := &m.undoStack[len(m.undoStack)-1]
@@ -566,6 +569,7 @@ func (m *Model) finishChange(ch undoChange, newCount int, typing, coalesce bool)
 			top.inserted, top.insertedEndings = inserted, ch.insertedEndings
 			top.cursorAfter, top.selAfter = m.Cursor, m.Selection
 			top.storedBytes = newStored
+			m.evictHistory()
 			return
 		}
 	}
@@ -576,6 +580,10 @@ func (m *Model) finishChange(ch undoChange, newCount int, typing, coalesce bool)
 	ch.storedBytes = changeStoredBytes(ch.removed, inserted)
 	m.undoStack = append(m.undoStack, ch)
 	m.historyBytes += ch.storedBytes
+	m.evictHistory()
+}
+
+func (m *Model) evictHistory() {
 	limit := m.undoLimit
 	if limit < 1 {
 		limit = defaultUndoLimit
@@ -956,6 +964,9 @@ func (m *Model) InsertRune(r rune) {
 	if hasSelection {
 		ch = m.beginChange(start.Line, end.Line-start.Line+1)
 		m.deleteRange(start, end)
+	} else if m.lastEditType == editTyping && !unicode.IsSpace(r) && !unicode.IsPunct(r) && m.coalesceTyping(r) {
+		m.lastEditType = editTyping
+		return
 	} else {
 		coalesce = m.lastEditType == editTyping && !unicode.IsSpace(r) && !unicode.IsPunct(r)
 		ch = m.beginChange(m.Cursor.Line, 1)
@@ -967,6 +978,32 @@ func (m *Model) InsertRune(r rune) {
 	m.insertRuneWithoutSnapshot(r)
 	m.normalizeEndingAt(m.Cursor.Line)
 	m.finishChange(ch, 1, true, coalesce)
+}
+
+// coalesceTyping extends the previous typing history entry in place when
+// the new rune continues the same run on the same line, avoiding full-line
+// snapshots of the edited line on every keystroke.
+func (m *Model) coalesceTyping(r rune) bool {
+	if len(m.undoStack) == 0 || len(m.redoStack) != 0 {
+		return false
+	}
+	top := &m.undoStack[len(m.undoStack)-1]
+	if !top.typing || top.start != m.Cursor.Line || len(top.inserted) != 1 || len(top.removed) != 1 || top.cursorAfter != m.Cursor {
+		return false
+	}
+	m.insertRuneWithoutSnapshot(r)
+	m.normalizeEndingAt(m.Cursor.Line)
+	top.inserted[0] = append(top.inserted[0][:m.Cursor.Col-1], append([]rune{r}, top.inserted[0][m.Cursor.Col-1:]...)...)
+	top.cursorAfter = m.Cursor
+	top.selAfter = normalizedSelection(m.Selection, m.Cursor)
+	top.storedBytes += utf8.RuneLen(r)
+	m.historyBytes += utf8.RuneLen(r)
+	m.byteCount += utf8.RuneLen(r)
+	m.content.replaceRange(top.start, 1, [][2]uint64{m.lineValue(top.start)})
+	m.contentRevision++
+	m.ensureCursorVisible()
+	m.evictHistory()
+	return true
 }
 
 // InsertString inserts multiple lines/characters at cursor position.
@@ -1002,21 +1039,46 @@ func (m *Model) InsertString(s string) {
 		return
 	}
 	ending := m.nearestEnding()
-	for _, r := range []rune(s) {
-		if r == '\n' {
-			m.insertNewlineWithoutSnapshot(ending)
-		} else {
-			m.insertRuneWithoutSnapshot(r)
-		}
+	segments := strings.Split(s, "\n")
+	line := m.Lines[m.Cursor.Line]
+	first := make([]rune, 0, m.Cursor.Col+len(segments[0]))
+	first = append(first, line[:m.Cursor.Col]...)
+	first = append(first, []rune(segments[0])...)
+	last := make([]rune, 0, len(segments[len(segments)-1])+len(line)-m.Cursor.Col)
+	last = append(last, []rune(segments[len(segments)-1])...)
+	last = append(last, line[m.Cursor.Col:]...)
+	newLines := make([][]rune, 0, len(m.Lines)+len(segments)-1)
+	newLines = append(newLines, m.Lines[:m.Cursor.Line]...)
+	newLines = append(newLines, first)
+	for _, segment := range segments[1 : len(segments)-1] {
+		newLines = append(newLines, []rune(segment))
 	}
+	newLines = append(newLines, last)
+	newLines = append(newLines, m.Lines[m.Cursor.Line+1:]...)
+	m.Lines = newLines
+	if m.preserveEndings {
+		newEndings := make([]notetext.Ending, 0, len(m.endings)+len(segments)-1)
+		newEndings = append(newEndings, m.endings[:m.Cursor.Line]...)
+		for range segments[1:] {
+			newEndings = append(newEndings, ending)
+		}
+		newEndings = append(newEndings, m.endings[m.Cursor.Line:]...)
+		m.endings = newEndings
+	}
+	m.Cursor = Point{Line: m.Cursor.Line + len(segments) - 1, Col: len([]rune(segments[len(segments)-1]))}
+	m.updateStickyCol()
+	m.Selection = Selection{Anchor: m.Cursor, Active: false}
 	m.normalizeEndingAt(m.Cursor.Line)
-	m.finishChange(ch, m.Cursor.Line-ch.start+1, false, false)
+	m.finishChange(ch, len(segments), false, false)
 }
 
 func (m *Model) insertRuneWithoutSnapshot(r rune) {
 	line := m.Lines[m.Cursor.Line]
 	col := m.Cursor.Col
-	m.Lines[m.Cursor.Line] = append(line[:col], append([]rune{r}, line[col:]...)...)
+	line = append(line, 0)
+	copy(line[col+1:], line[col:])
+	line[col] = r
+	m.Lines[m.Cursor.Line] = line
 	m.Cursor.Col++
 	m.updateStickyCol()
 	m.Selection = Selection{Anchor: m.Cursor, Active: false}
