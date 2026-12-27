@@ -82,7 +82,7 @@ func documentPagesBindings() []helpBinding {
 	}
 }
 
-func documentChangesBindings() []helpBinding {
+func documentChangesListBindings() []helpBinding {
 	return []helpBinding{
 		helpBindingDef("help"),
 		hb("back", []string{"esc", "left", "f4", "v", "q"}, "Esc", "back", true),
@@ -91,16 +91,30 @@ func documentChangesBindings() []helpBinding {
 		hb("review", []string{"enter"}, "Enter", "review", true),
 		hb("acceptAll", []string{"A"}, "A", "accept all", false),
 		hb("rejectAll", []string{"R"}, "R", "reject all", false),
-		hb("accept", []string{"a"}, "a", "accept", false),
-		hb("reject", []string{"r"}, "r", "reject", false),
+	}
+}
+
+func documentChangesReviewBindings() []helpBinding {
+	return []helpBinding{
+		helpBindingDef("help"),
+		hb("back", []string{"esc", "left", "q"}, "Esc", "back", true),
+		hb("accept", []string{"a"}, "a", "accept", true),
+		hb("reject", []string{"r"}, "r", "reject", true),
 		hb("reviewScroll", []string{"up", "down", "j", "k", "pgup", "pgdown", "home", "end"}, "↑/↓", "scroll review", false),
 	}
+}
+
+func documentChangesBindings() []helpBinding {
+	return documentChangesListBindings()
 }
 
 func (s *documentsScreen) documentBindings() (string, []helpBinding) {
 	switch {
 	case s.showChanges:
-		return "Document Changes", documentChangesBindings()
+		if s.reviewing {
+			return "Document Change Review", documentChangesReviewBindings()
+		}
+		return "Document Changes", documentChangesListBindings()
 	case s.reading && s.pagesMode:
 		return "Document Pages", documentPagesBindings()
 	case s.reading:

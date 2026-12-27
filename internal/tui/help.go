@@ -111,7 +111,18 @@ func shortHelpWithPrefix(prefix string, defs []helpBinding, width int, theme The
 	if prefix == "" {
 		return shortHelpView(defs, width, theme)
 	}
-	prefix = runewidth.Truncate(prefix, max(width, 1), "…")
+	// Reserve room for the F1 hint first: the strip always gets at least
+	// len("F1 help") columns, shortening the state text instead.
+	budget := width - 4 - len("F1 help")
+	if budget < 1 {
+		return shortHelpView(defs, width, theme)
+	}
+	if runewidth.StringWidth(prefix) > budget {
+		if cut := strings.LastIndex(prefix, "  ·  tracking "); cut > 0 {
+			prefix = prefix[:cut]
+		}
+	}
+	prefix = runewidth.Truncate(prefix, budget, "…")
 	rest := width - runewidth.StringWidth(prefix) - 4
 	if rest <= 0 {
 		return prefix
@@ -161,25 +172,50 @@ func (h *helpOverlay) handleKey(msg tea.KeyPressMsg, allowQuestion bool) bool {
 	return false
 }
 
-func (h *helpOverlay) view(defs []helpBinding, title string, width, height int, theme Theme) string {
-	rows := max(height-5, 1)
-	visible := max(rows-2, 1)
-	if len(defs) > visible {
-		h.scroll = min(h.scroll, len(defs)-visible)
+func (h *helpOverlay) handleWheel(msg mouseEvent) bool {
+	if !h.open {
+		return false
+	}
+	switch msg.Button {
+	case mouseWheelDown:
+		h.scroll++
+	case mouseWheelUp:
+		h.scroll = max(h.scroll-1, 0)
+	}
+	return true
+}
+
+func (h *helpOverlay) clampScroll(count, height int) {
+	visible := max(max(height-5, 1)-2, 1)
+	if count > visible {
+		h.scroll = min(h.scroll, count-visible)
 	} else {
 		h.scroll = 0
 	}
 	h.scroll = max(h.scroll, 0)
+}
+
+func (h *helpOverlay) view(defs []helpBinding, title string, width, height int, theme Theme) string {
+	rows := max(height-5, 1)
+	visible := max(rows-2, 1)
+	// Rendering is read-only: clamp a local copy, never mutate h.
+	scroll := h.scroll
+	if len(defs) > visible {
+		scroll = min(scroll, len(defs)-visible)
+	} else {
+		scroll = 0
+	}
+	scroll = max(scroll, 0)
 	var b strings.Builder
 	b.WriteString(theme.Chrome.Render(runewidth.Truncate("Help — "+title, max(width-4, 1), "…")))
-	for _, def := range defs[h.scroll:min(h.scroll+visible, len(defs))] {
+	for _, def := range defs[scroll:min(scroll+visible, len(defs))] {
 		line := theme.Chrome.Render(def.binding.Help().Key) + "  " + theme.Muted.Render(def.binding.Help().Desc)
 		b.WriteByte('\n')
 		b.WriteString(ansi.Truncate(line, max(width-4, 1), "…"))
 	}
 	position := ""
 	if len(defs) > visible {
-		position = fmt.Sprintf("  %d/%d", h.scroll+1, len(defs))
+		position = fmt.Sprintf("  %d/%d", scroll+1, len(defs))
 	}
 	b.WriteByte('\n')
 	b.WriteString(theme.Muted.Render(runewidth.Truncate("↑/↓ scroll  ·  F1/Esc close"+position, max(width-4, 1), "…")))

@@ -179,6 +179,13 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
 	}
+	if m.helpState.open {
+		if msg, ok := message.(mouseEvent); ok && m.helpState.handleWheel(msg) {
+			_, defs := m.imageBindings()
+			m.helpState.clampScroll(len(defs), m.height)
+		}
+		return m, nil
+	}
 	if len(m.fields) > 0 && !m.pending {
 		var cmd tea.Cmd
 		m.fields[m.focus], cmd = m.fields[m.focus].Update(message)
@@ -189,7 +196,13 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	wasOpen := m.helpState.open
 	if m.helpState.handleKey(msg, m.prompt == imageBrowse && len(m.fields) == 0) {
+		_, defs := m.imageBindings()
+		m.helpState.clampScroll(len(defs), m.height)
+		if m.helpState.open != wasOpen {
+			m.frame++
+		}
 		return nil
 	}
 	if m.pending {

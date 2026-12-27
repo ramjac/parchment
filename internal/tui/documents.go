@@ -580,6 +580,9 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 	case imageLoadedMsg:
 		return s.imageLoaded(msg)
 	case tea.PasteMsg:
+		if s.helpState.open {
+			return nil
+		}
 		if s.reading && s.readerRendering {
 			if len(s.readerQueuedInput) < maxQueuedReaderInput {
 				s.readerQueuedInput = append(s.readerQueuedInput, msg)
@@ -616,6 +619,13 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		s.layoutEditor()
 		return cmd
 	case mouseEvent:
+		if s.helpState.open {
+			if s.helpState.handleWheel(msg) {
+				_, defs := s.documentBindings()
+				s.helpState.clampScroll(len(defs), s.height)
+			}
+			return nil
+		}
 		if s.reading && !s.pending && !s.showChanges {
 			return s.updateReaderMouse(msg)
 		}
@@ -842,6 +852,8 @@ func (s *documentsScreen) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if s.helpState.handleKey(msg, (s.reading || s.showChanges) && s.prompt == promptNone && !s.find.active) {
+		_, defs := s.documentBindings()
+		s.helpState.clampScroll(len(defs), s.height)
 		return nil
 	}
 	if s.pending {
@@ -916,7 +928,7 @@ func (s *documentsScreen) reload(showChanges bool, run func(context.Context) (st
 func (s *documentsScreen) updateChangesKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	if s.reviewing {
-		if id, ok := matchHelpID(msg, filterHelp(documentChangesBindings(), "accept", "reject")); ok {
+		if id, ok := matchHelpID(msg, filterHelp(documentChangesReviewBindings(), "accept", "reject")); ok {
 			change, ok := s.selectedChangeValue()
 			if !ok {
 				return nil
@@ -927,7 +939,7 @@ func (s *documentsScreen) updateChangesKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return s.resolveTracked(change.ID, id == "accept")
 		}
-		if _, ok := matchHelpID(msg, filterHelp(documentChangesBindings(), "reviewScroll")); ok {
+		if _, ok := matchHelpID(msg, filterHelp(documentChangesReviewBindings(), "reviewScroll")); ok {
 			s.changeReview, _ = s.changeReview.Update(msg)
 			return nil
 		}
@@ -936,7 +948,7 @@ func (s *documentsScreen) updateChangesKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	if id, ok := matchHelpID(msg, documentChangesBindings()); ok {
+	if id, ok := matchHelpID(msg, documentChangesListBindings()); ok {
 		switch id {
 		case "back":
 			s.showChanges = false

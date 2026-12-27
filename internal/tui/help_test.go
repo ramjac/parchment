@@ -195,6 +195,85 @@ func driveDocumentKey(t *testing.T, s *documentsScreen, msg tea.KeyPressMsg) {
 	_ = s.updateKey(msg)
 }
 
+func TestShortHelpWithPrefixReservesF1Hint(t *testing.T) {
+	for _, prefix := range []string{
+		"Editing document  ·  tracking off",
+		"Editing document • unsaved  ·  tracking off",
+	} {
+		strip := ansi.Strip(shortHelpWithPrefix(prefix, documentEditorBindings(), 40, Theme{}))
+		if !strings.Contains(strip, "F1 help") || ansi.StringWidth(strip) > 40 {
+			t.Fatalf("prefix %q lost F1 hint or overflowed: %q", prefix, strip)
+		}
+	}
+}
+
+func TestHelpScrollClampsInUpdateForNotes(t *testing.T) {
+	h := newHarness(t, artifact.NoteKind)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.send(tea.KeyPressMsg{Code: tea.KeyF1})
+	h.send(tea.KeyPressMsg{Code: tea.KeyEnd})
+	h.send(tea.KeyPressMsg{Code: tea.KeyUp})
+	_, defs := h.m.noteBindings()
+	if h.m.helpState.scroll > len(defs)-3 {
+		t.Fatalf("scroll not clamped in Update: %d (defs=%d)", h.m.helpState.scroll, len(defs))
+	}
+	if !strings.Contains(ansi.Strip(h.m.View().Content), "Esc") {
+		t.Fatalf("clamped overlay should show last bindings:\n%s", ansi.Strip(h.m.View().Content))
+	}
+}
+
+func TestHelpGatesPasteAndMouseForNotes(t *testing.T) {
+	h := newHarness(t, artifact.NoteKind)
+	h.typeText("ab")
+	h.send(tea.KeyPressMsg{Code: tea.KeyF1})
+	h.send(tea.PasteMsg{Content: "PASTED"})
+	h.send(mouseEvent{Action: mousePress, Button: mouseLeft, X: 5, Y: 5})
+	if h.m.bodyInput.Value() != "ab" {
+		t.Fatalf("input leaked while help open: %q", h.m.bodyInput.Value())
+	}
+	h.send(tea.KeyPressMsg{Code: tea.KeyEsc})
+	h.send(tea.PasteMsg{Content: "cd"})
+	if !strings.Contains(h.m.bodyInput.Value(), "cd") {
+		t.Fatalf("paste after close did not land: %q", h.m.bodyInput.Value())
+	}
+}
+
+func TestDocumentChangesHelpDependsOnReviewing(t *testing.T) {
+	s := &documentsScreen{}
+	s.showChanges = true
+	_, list := s.documentBindings()
+	ids := map[string]bool{}
+	for _, d := range list {
+		ids[d.id] = true
+	}
+	if !ids["acceptAll"] || !ids["rejectAll"] || ids["accept"] || ids["reject"] {
+		t.Fatalf("list help wrong: %v", ids)
+	}
+	s.reviewing = true
+	_, review := s.documentBindings()
+	ids = map[string]bool{}
+	for _, d := range review {
+		ids[d.id] = true
+	}
+	if !ids["accept"] || !ids["reject"] || !ids["reviewScroll"] || ids["acceptAll"] || ids["up"] {
+		t.Fatalf("review help wrong: %v", ids)
+	}
+}
+
+func TestImageHelpToggleIncrementsFrame(t *testing.T) {
+	h := newImageHarness(t)
+	before := h.m.frame
+	h.send(tea.KeyPressMsg{Code: tea.KeyF1})
+	if h.m.frame == before {
+		t.Fatal("opening help did not increment image frame")
+	}
+	before = h.m.frame
+	h.send(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if h.m.frame == before {
+		t.Fatal("closing help did not increment image frame")
+	}
+}
+
 func TestImageHelpOpens(t *testing.T) {
 	h := newImageHarness(t)
 	h.send(tea.KeyPressMsg{Code: tea.KeyF1})

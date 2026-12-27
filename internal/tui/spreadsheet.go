@@ -448,8 +448,14 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.syncAutosave()
 	case shiftEnterMsg:
+		if m.helpState.open {
+			return m, nil
+		}
 		return m, m.updateEditKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 	case tea.PasteMsg:
+		if m.helpState.open {
+			return m, nil
+		}
 		if m.pending || !m.loaded || m.charts.mode != chartClosed {
 			return m, nil
 		}
@@ -474,6 +480,8 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		m.gridClicks.reset()
 		if m.charts.mode == chartClosed && m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
+			_, defs := m.spreadsheetBindings()
+			m.helpState.clampScroll(len(defs), m.height)
 			return m, nil
 		}
 		if m.charts.mode != chartClosed {
@@ -490,6 +498,13 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.updateBrowseKey(msg)
 	case mouseEvent:
+		if m.helpState.open {
+			if m.helpState.handleWheel(msg) {
+				_, defs := m.spreadsheetBindings()
+				m.helpState.clampScroll(len(defs), m.height)
+			}
+			return m, nil
+		}
 		if m.charts.mode == chartClosed && !m.pending && m.pdfPrompt == promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
 			if !m.editing && !m.find.active && m.showSheetTabs() && msg.Y == m.sheetTabRow() {
 				m.gridClicks.reset()

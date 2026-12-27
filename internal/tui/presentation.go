@@ -116,6 +116,7 @@ type presentationImageViewState struct {
 	page, scroll, width, height int
 	showNotes                   bool
 	pdfPrompt                   promptKind
+	help                        bool
 	revision                    uint64
 }
 
@@ -389,6 +390,9 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		m.loadedStatus = msg.description
 		return m, cmd
 	case tea.PasteMsg:
+		if m.helpState.open {
+			return m, nil
+		}
 		if m.pending {
 			return m, nil
 		}
@@ -416,6 +420,8 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 	case tea.KeyPressMsg:
 		m.browseClicks.reset()
 		if m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
+			_, defs := m.presentationBindings()
+			m.helpState.clampScroll(len(defs), m.height)
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -430,6 +436,13 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		return m, cmd
 	case mouseEvent:
+		if m.helpState.open {
+			if m.helpState.handleWheel(msg) {
+				_, defs := m.presentationBindings()
+				m.helpState.clampScroll(len(defs), m.height)
+			}
+			return m, nil
+		}
 		if msg.Y == 0 && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
 			m.embeddedEditor == nil && msg.Action == mousePress && msg.Button == mouseLeft {
 			if wantEdit, ok := editPreviewTabHit(msg.X, m.width, m.plainHeader(), m.editing); ok && wantEdit != m.editing {
@@ -1678,7 +1691,7 @@ func (m *presentationModel) imageViewState() presentationImageViewState {
 	}
 	return presentationImageViewState{
 		page: m.page, scroll: m.scroll, width: m.width, height: m.height,
-		showNotes: m.showNotes, pdfPrompt: m.pdfPrompt, revision: m.imageRevision,
+		showNotes: m.showNotes, pdfPrompt: m.pdfPrompt, help: m.helpState.open, revision: m.imageRevision,
 	}
 }
 

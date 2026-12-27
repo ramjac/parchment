@@ -352,6 +352,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
 	case tea.PasteMsg:
+		if m.stage == stageNote && m.helpState.open {
+			return m, nil
+		}
 		if m.stage == stageNote && !m.pending && m.pdfPrompt == promptPDF {
 			var cmd tea.Cmd
 			m.pdfInput, cmd = m.pdfInput.Update(msg)
@@ -544,6 +547,13 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 }
 
 func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
+	if m.stage == stageNote && m.helpState.open {
+		if m.helpState.handleWheel(msg) {
+			_, defs := m.noteBindings()
+			m.helpState.clampScroll(len(defs), m.height)
+		}
+		return m, nil
+	}
 	if m.stage == stageNote && !m.pending && m.pdfPrompt == promptNone && !m.find.active && msg.Y == 0 && msg.Action == mousePress && msg.Button == mouseLeft {
 		if wantEdit, ok := editPreviewTabHit(msg.X, m.width, "parchment  ·  "+sanitizeTerminalLine(m.path), !m.previewing); ok && wantEdit != !m.previewing {
 			if wantEdit {
@@ -725,6 +735,8 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.helpState.handleKey(msg, m.previewing && !m.find.active && !m.find.visible && m.pdfPrompt == promptNone) {
+		_, defs := m.noteBindings()
+		m.helpState.clampScroll(len(defs), m.height)
 		return nil
 	}
 	if m.pdfPrompt != promptNone {
