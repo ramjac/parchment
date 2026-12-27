@@ -65,6 +65,7 @@ func mediaPagingWorkload(t testing.TB, images []artifact.Image) (document.Docume
 
 func mediaProtocolEnv(t testing.TB, protocol string) {
 	t.Helper()
+	t.Setenv("TMUX", "")
 	t.Setenv("KITTY_WINDOW_ID", "")
 	t.Setenv("TERM_PROGRAM", "")
 	t.Setenv("LC_TERMINAL", "")
@@ -156,7 +157,7 @@ func heapStats() (heapAlloc, heapInuse uint64) {
 // and checks that retained application state stays within its bounds and
 // that a second pass is served from cache without growing retention.
 func TestMediaPagingRetainedMemory(t *testing.T) {
-	for _, protocol := range []string{"halfblock", "kitty", "sixel"} {
+	for _, protocol := range []string{"halfblock", "kitty", "iterm", "sixel"} {
 		t.Run(protocol, func(t *testing.T) {
 			mediaProtocolEnv(t, protocol)
 			images := mediaPagingImages(t, 8, 256)
@@ -181,8 +182,8 @@ func TestMediaPagingRetainedMemory(t *testing.T) {
 				t.Fatalf("second paging pass changed the render cache: bytes %d -> %d, entries %d -> %d",
 					cacheBytes, model.imageRenderCacheBytes, cacheEntries, len(model.imageRenderCache))
 			}
-			t.Logf("%s: heap after document paging %+d KiB, after presentation paging %+d KiB; presentation cache %d entries / %d bytes; document scaled bytes %d",
-				protocol, int64(afterDocAlloc-beforeAlloc)>>10, int64(afterDeckAlloc-beforeAlloc)>>10,
+			t.Logf("%s: heap after document paging %+d KiB, presentation paging increment %+d KiB; presentation cache %d entries / %d bytes; document scaled bytes %d",
+				protocol, int64(afterDocAlloc-beforeAlloc)>>10, int64(afterDeckAlloc-afterDocAlloc)>>10,
 				cacheEntries, cacheBytes, screen.imageState.imageBytes)
 		})
 	}

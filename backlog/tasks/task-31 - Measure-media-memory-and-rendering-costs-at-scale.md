@@ -4,10 +4,10 @@ title: Measure media memory and rendering costs at scale
 status: Done
 assignee: []
 created_date: '2026-12-25T04:58:40Z'
-updated_date: '2026-12-27T00:42:45Z'
+updated_date: '2026-12-27T19:03:30Z'
 field_updated_at:
   status: '2026-12-27T00:42:45.442Z'
-  content: '2026-12-27T00:42:28.033Z'
+  content: '2026-12-27T19:03:30.463Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -61,4 +61,6 @@ Current image limits and lazy decoding provide some protection, but existing pro
 
 <!-- SECTION:NOTES:BEGIN -->
 Added BenchmarkMediaPaging (pages every image/slide, 4 protocols x 80x24/120x40), BenchmarkImageDecodeAndRender incl. near-limit Noise1560 and Solid4096, TestMediaPagingRetainedMemory (GC-forced heap + cache bounds), eviction test, and pre-decode dimension-cap test. Fresh-process peak RSS 39.5-59.2 MiB; retained heap dominated by bounded caches. No unbounded retention found; presentation cache bound remains TASK-17. Recorded medians and follow-up guidance (scale before encoding in presentation path; iTerm2 wasted encode) in docs/Performance_Baselines.md. Human still needs: confirm Kitty/Sixel/iTerm2 output visually on real terminals (in-process env-forced rendering only).
+
+Review follow-up: mediaProtocolEnv now clears TMUX so forced protocols are actually exercised; retained-memory test adds iTerm2 and reports the presentation increment against the post-document heap; added TestMediaPagingPostPagingRSS (fresh-process post-paging VmRSS for both models x four protocols) and TestMediaPagingNearArtifactLimit (28x512 workload serializing above 24 MiB, under the 32 MiB limit). Updated docs/Performance_Baselines.md with the new figures.
 <!-- SECTION:NOTES:END -->

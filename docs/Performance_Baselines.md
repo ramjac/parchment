@@ -249,12 +249,28 @@ fixture generation included, so the ~40 MiB floor is setup, not paging):
 Retained memory is isolated by `TestMediaPagingRetainedMemory`, which
 pages through eight 256x256 images, forces GC, and samples heap before
 and after: document paging retains about +0.6 MiB heap (524,288 bytes of
-bounded scaled pixels); presentation paging retains +0.7 MiB (half-block),
-+3.3 MiB (Kitty), +2.1 MiB (Sixel) of heap, dominated by the bounded
-render cache (8 entries / 40 KB half-block, 2.6 MB Kitty, 1.4 MB Sixel).
+bounded scaled pixels); presentation paging retains +0.1 MiB (half-block),
++2.6 MiB (Kitty), +2.6 MiB (iTerm2), +1.4 MiB (Sixel) of heap above the
+document baseline, dominated by the bounded render cache (8 entries /
+40 KB half-block, 2.6 MB Kitty, 2.6 MB iTerm2, 1.4 MB Sixel).
 A second paging pass does not grow the cache. Paging 80 distinct images
 evicts down to the 64-entry presentation cache bound
 (`TestPresentationImageRenderCacheEvictsBeyondEntryBound`).
+
+Post-paging resident memory in fresh processes is measured by
+`TestMediaPagingPostPagingRSS`, which re-executes the test binary per
+protocol/model, pages eight 256x256 images at 80x24, forces GC, and reads
+VmRSS from `/proc/self/status` (single samples, same machine):
+
+| Scenario | Post-paging RSS (KiB) |
+| --- | ---: |
+| Document, half-block / Kitty / iTerm2 / Sixel | 27,992 / 27,964 / 28,800 / 28,000 |
+| Presentation, half-block / Kitty / iTerm2 / Sixel | 25,668 / 27,872 / 27,412 / 28,936 |
+
+`TestMediaPagingNearArtifactLimit` pages a 28-image 512x512 workload whose
+serialized document and deck both exceed 24 MiB (under the 32 MiB
+per-artifact limit), confirming paging and cache bounds at near-limit
+encoded sizes.
 
 Findings:
 
