@@ -95,7 +95,7 @@ func renderSpreadsheetChart(data spreadsheet.ChartData, width, height int, theme
 }
 
 func chartPreviewText(value string) string {
-	return runewidth.Truncate(sanitizeTerminalLine(value), 80, "…")
+	return runewidth.Truncate(sanitizeTerminalLine(value), 80, ellipsis())
 }
 
 func chartPreviewLegendLines(items []chartLegendEntry, width int) []string {
@@ -105,7 +105,7 @@ func chartPreviewLegendLines(items []chartLegendEntry, width int) []string {
 	for _, item := range items {
 		itemWidth := runewidth.StringWidth(item.text)
 		if itemWidth > width {
-			item.text = runewidth.Truncate(item.text, max(1, width), "…")
+			item.text = runewidth.Truncate(item.text, max(1, width), ellipsis())
 			itemWidth = runewidth.StringWidth(item.text)
 		}
 		if currentWidth > 0 && currentWidth+2+itemWidth > width {

@@ -133,8 +133,16 @@ func DetectProtocol() GraphicsProtocol {
 	kittyWinID := os.Getenv("KITTY_WINDOW_ID")
 	lcTerminal := os.Getenv("LC_TERMINAL")
 
-	// Kitty protocol
-	if kittyWinID != "" || strings.Contains(term, "kitty") {
+	// Inside a multiplexer the outer terminal's graphics protocol does not
+	// reach the pane, and capability queries are forbidden, so fall back to
+	// half-blocks rather than trusting leaked outer-terminal variables.
+	if os.Getenv("TMUX") != "" {
+		return ProtocolNone
+	}
+
+	// Kitty protocol (Ghostty supports the Kitty graphics protocol).
+	if kittyWinID != "" || strings.Contains(term, "kitty") ||
+		termProgram == "ghostty" || strings.Contains(term, "ghostty") {
 		return ProtocolKitty
 	}
 

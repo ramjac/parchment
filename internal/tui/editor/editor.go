@@ -116,6 +116,7 @@ type Model struct {
 	FocusBarStyle    lipgloss.Style
 	MatchStyle       lipgloss.Style
 	ActiveMatchStyle lipgloss.Style
+	ascii            bool
 	markdown         markdownPalette
 	searchMatches    []MatchSpan
 	activeMatch      int
@@ -320,8 +321,16 @@ func NewWithUndoLimit(limit int) Model {
 	return m
 }
 
+func (m Model) focusBarGlyph() string {
+	if m.ascii {
+		return "|"
+	}
+	return "▌"
+}
+
 // SetTheme applies the shared TUI semantic styles to editor text and selection.
 func (m *Model) SetTheme(theme theme.Theme) {
+	m.ascii = theme.ASCII
 	m.Style = theme.Muted
 	m.SelectStyle = theme.Selection
 	m.CursorStyle = theme.Cursor
@@ -1502,7 +1511,7 @@ func (m Model) View() string {
 		isCursorLine := m.Focused && lineIdx == m.Cursor.Line
 		if gutter := m.gutterColumns(); gutter > 0 {
 			if isCursorLine {
-				sb.WriteString(m.FocusBarStyle.Render("▌"))
+				sb.WriteString(m.FocusBarStyle.Render(m.focusBarGlyph()))
 				sb.WriteString(" ")
 			} else {
 				sb.WriteString("  ")

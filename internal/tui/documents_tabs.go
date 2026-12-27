@@ -39,7 +39,7 @@ func (s *documentsScreen) tabLabel() string {
 func (s *documentsScreen) withTabs(header string) string {
 	tabs := "  ·  " + s.tabLabel()
 	if s.width > 0 && ansi.StringWidth(header)+ansi.StringWidth(tabs) > s.width {
-		header = ansi.Truncate(header, max(s.width-ansi.StringWidth(tabs), 1), "…")
+		header = ansi.Truncate(header, max(s.width-ansi.StringWidth(tabs), 1), ellipsis())
 	}
 	return header + tabs
 }
@@ -207,20 +207,20 @@ func (s *documentsScreen) pagesView(header string) string {
 	}
 	position := fmt.Sprintf("Page %d/%d", s.editPage+1, len(s.editPages))
 	if len(page.Lines) > rows {
-		position += fmt.Sprintf(", lines %d–%d of %d", first+1, last, len(page.Lines))
+		position += glyphText(fmt.Sprintf(", lines %d–%d of %d", first+1, last, len(page.Lines)))
 	}
 	if s.pagesStale {
 		position += " (draft changed)"
 	}
-	title := ansi.Truncate("Pages  ·  "+position+"  ·  "+s.documentStrip(), max(s.width, 1), "…")
+	title := ansi.Truncate(glyphText("Pages  ·  "+position+"  ·  "+s.documentStrip()), max(s.width, 1), ellipsis())
 	if s.prompt != promptNone {
 		help := "  ·  Enter export PDF  ·  Esc cancel"
 		if s.prompt == promptPDFOverwrite {
 			help = "  ·  y overwrite  ·  n/Esc cancel"
 		}
-		title = runewidth.Truncate(s.promptInput.View()+help, max(s.width, 1), "…")
+		title = runewidth.Truncate(s.promptInput.View()+help, max(s.width, 1), ellipsis())
 	}
-	status := ansi.Truncate(s.statusLine(), max(s.width, 1), "…")
+	status := ansi.Truncate(s.statusLine(), max(s.width, 1), ellipsis())
 	if s.find.visible {
 		status = s.find.view(len(s.previewMatches), s.previewMatch, s.width)
 	}

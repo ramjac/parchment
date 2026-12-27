@@ -949,6 +949,9 @@ func TestPresentationEditModeSeamlessUndoRedo(t *testing.T) {
 }
 
 func TestPresentationEditSavesSourceAndUndoes(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	m, _, path := newPresentationTestModel(t)
 	original := m.item.Source
 	drivePresentation(t, m, sheetKey("right"))
@@ -1193,6 +1196,9 @@ func TestPageForSourceLineAndSlideSourceLineTrailingNewlines(t *testing.T) {
 }
 
 func TestPresentationView(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	t.Run("Terminal small size boundary", func(t *testing.T) {
 		service := presentation.NewService(newTestRepository(t), 10)
 		m := newPresentationModel(service, "deck.md", Theme{})
@@ -1267,6 +1273,9 @@ func TestPresentationView(t *testing.T) {
 	})
 
 	t.Run("Speaker notes rendering", func(t *testing.T) {
+		previous := terminalColorProfile
+		terminalColorProfile = colorprofile.TrueColor
+		t.Cleanup(func() { terminalColorProfile = previous })
 		m, _, _ := newPresentationTestModel(t)
 		m.width, m.height = 80, 20
 
@@ -1354,6 +1363,9 @@ func TestPresentationViewSmallTerminal(t *testing.T) {
 }
 
 func TestPresentationViewUnloadedAndErrorStates(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	service := presentation.NewService(newTestRepository(t), 10)
 	m := newPresentationModel(service, "deck.md", Theme{})
 	m.width, m.height = 80, 20

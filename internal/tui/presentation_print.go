@@ -56,9 +56,9 @@ func (m *presentationModel) pdfPromptView() string {
 	if m.pdfPrompt == promptPDFOverwrite {
 		return "PDF exists. Overwrite?\n" + renderOverwriteButtons(m.pdfConfirm.focus, m.theme)
 	}
-	layout := "○ 1 slide, landscape"
+	layout := glyphText("○ 1 slide, landscape")
 	if m.pdfTwoUp {
-		layout = "● 2 slides, portrait"
+		layout = glyphText("● 2 slides, portrait")
 	}
 	return m.pdfInput.View() + "\n" + "Layout: " + layout + " (Tab toggles)\n" + renderPDFButtons(m.pdfFocus, m.theme)
 }

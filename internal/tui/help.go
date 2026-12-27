@@ -20,7 +20,7 @@ type helpBinding struct {
 func hb(id string, keys []string, display, desc string, short bool) helpBinding {
 	return helpBinding{
 		id:      id,
-		binding: key.NewBinding(key.WithKeys(keys...), key.WithHelp(display, desc)),
+		binding: key.NewBinding(key.WithKeys(keys...), key.WithHelp(glyphText(display), desc)),
 		short:   short,
 	}
 }
@@ -80,8 +80,8 @@ func helpByIDs(defs []helpBinding, ids ...string) []helpBinding {
 func helpModel(theme Theme, width int) help.Model {
 	m := help.New()
 	m.SetWidth(width)
-	m.ShortSeparator = " • "
-	m.Ellipsis = "…"
+	m.ShortSeparator = glyphText(" • ")
+	m.Ellipsis = ellipsis()
 	m.Styles = help.Styles{
 		ShortKey:       theme.Chrome,
 		ShortDesc:      theme.Muted,
@@ -111,7 +111,7 @@ func shortHelpWithPrefix(prefix string, defs []helpBinding, width int, theme The
 	if prefix == "" {
 		return shortHelpView(defs, width, theme)
 	}
-	prefix = runewidth.Truncate(prefix, max(width, 1), "…")
+	prefix = runewidth.Truncate(prefix, max(width, 1), ellipsis())
 	rest := width - runewidth.StringWidth(prefix) - 4
 	if rest <= 0 {
 		return prefix
@@ -120,7 +120,7 @@ func shortHelpWithPrefix(prefix string, defs []helpBinding, width int, theme The
 	if strip == "" {
 		return prefix
 	}
-	return prefix + "  ·  " + strip
+	return prefix + glyphText("  ·  ") + strip
 }
 
 type helpOverlay struct {
@@ -171,17 +171,17 @@ func (h *helpOverlay) view(defs []helpBinding, title string, width, height int, 
 	}
 	h.scroll = max(h.scroll, 0)
 	var b strings.Builder
-	b.WriteString(theme.Chrome.Render(runewidth.Truncate("Help — "+title, max(width-4, 1), "…")))
+	b.WriteString(theme.Chrome.Render(runewidth.Truncate(glyphText("Help — "+title), max(width-4, 1), ellipsis())))
 	for _, def := range defs[h.scroll:min(h.scroll+visible, len(defs))] {
 		line := theme.Chrome.Render(def.binding.Help().Key) + "  " + theme.Muted.Render(def.binding.Help().Desc)
 		b.WriteByte('\n')
-		b.WriteString(ansi.Truncate(line, max(width-4, 1), "…"))
+		b.WriteString(ansi.Truncate(line, max(width-4, 1), ellipsis()))
 	}
 	position := ""
 	if len(defs) > visible {
 		position = fmt.Sprintf("  %d/%d", h.scroll+1, len(defs))
 	}
 	b.WriteByte('\n')
-	b.WriteString(theme.Muted.Render(runewidth.Truncate("↑/↓ scroll  ·  F1/Esc close"+position, max(width-4, 1), "…")))
+	b.WriteString(theme.Muted.Render(runewidth.Truncate(glyphText("↑/↓ scroll  ·  F1/Esc close")+position, max(width-4, 1), ellipsis())))
 	return b.String()
 }

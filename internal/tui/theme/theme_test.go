@@ -227,3 +227,21 @@ func TestSemanticSelectionFallsBackToPlainTextWithoutANSI(t *testing.T) {
 		t.Fatalf("monochrome selection lost its explicit colors: %v", selection)
 	}
 }
+
+func TestResolveASCIIUsesASCIIMarkdownPrefixes(t *testing.T) {
+	got := ResolveASCII(config.Theme{Mode: "dark"}, true)
+	if !got.ASCII {
+		t.Fatal("ResolveASCII(true) did not set ASCII")
+	}
+	for name, prefix := range map[string]string{"H1": got.Markdown.H1.Prefix, "H2": got.Markdown.H2.Prefix, "H6": got.Markdown.H6.Prefix} {
+		if prefix == "" || strings.ContainsAny(prefix, "◆▌┃│┆┊") {
+			t.Errorf("%s ASCII prefix = %q", name, prefix)
+		}
+	}
+	if got.Markdown.HorizontalRule.Format != "\n--------\n" {
+		t.Errorf("ASCII horizontal rule = %q", got.Markdown.HorizontalRule.Format)
+	}
+	if Resolve(config.Theme{Mode: "dark"}).ASCII {
+		t.Error("Resolve should not set ASCII")
+	}
+}

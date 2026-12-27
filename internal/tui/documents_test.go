@@ -1431,6 +1431,9 @@ func TestDocumentPreviewFitsTerminalAndScrolls(t *testing.T) {
 }
 
 func TestDocumentOpensInEditWithOutline(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
 	h := newHarness(t, "")
 	brk := "\n\n" + document.PageBreakMarkup + "\n\n"
 	body := "# Intro\n\nHello.\n\n" + strings.Repeat("First paragraph.\n\n", 15) + brk +

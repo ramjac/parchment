@@ -8,7 +8,6 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 
@@ -333,7 +332,7 @@ func (m *spreadsheetModel) prepareChartFormPreview(msg spreadsheetChartFormPrevi
 	}
 	book := cloneSpreadsheetState(m.book)
 	_, cols, _, _, rows := m.chartFormSize()
-	monochrome := terminalColorProfile == colorprofile.Ascii
+	monochrome := asciiProfile()
 	theme := m.theme
 	tick := m.activity.start("Updating chart preview…", "")
 	op := func() tea.Msg {
@@ -383,7 +382,7 @@ func (m *spreadsheetModel) chartFormPreviewed(msg spreadsheetChartFormPreviewMsg
 }
 
 func chartFormLine(line string, width int) string {
-	line = ansi.Truncate(line, width, "…")
+	line = ansi.Truncate(line, width, ellipsis())
 	return line + strings.Repeat(" ", max(0, width-ansi.StringWidth(line)))
 }
 
@@ -457,7 +456,7 @@ func (m *spreadsheetModel) viewChartForm() string {
 		if i < len(gridLines) {
 			line = gridLines[i]
 		}
-		form[i] = chartFormLine(line, left) + "│" + form[i]
+		form[i] = chartFormLine(line, left) + glyphText("│") + form[i]
 	}
 	return strings.Join(form, "\n")
 }
@@ -480,17 +479,17 @@ func (m *spreadsheetModel) viewCharts() string {
 		return "Terminal too small. Press Esc to return."
 	}
 	ui := &m.charts
-	help := "y delete • n/esc cancel"
+	help := glyphText("y delete • n/esc cancel")
 	var content string
 	switch ui.mode {
 	case chartForm:
 		content = m.viewChartForm()
-		help = "ctrl+s stage • esc cancel • tab/shift+tab field • arrows/space choice"
+		help = glyphText("ctrl+s stage • esc cancel • tab/shift+tab field • arrows/space choice")
 	case chartDelete:
 		buttons, _ := ui.deleteConfirm.render("Cancel", "Delete chart", m.theme)
 		content = "Delete chart in this cell?\n" + buttons
-		help = "tab focus • enter confirm • y delete • n/esc cancel"
+		help = glyphText("tab focus • enter confirm • y delete • n/esc cancel")
 	}
-	return chromeLayout(m.width, m.height, m.renderHeader(), m.theme.Muted.Render(runewidth.Truncate(help, m.width, "…")),
+	return chromeLayout(m.width, m.height, m.renderHeader(), m.theme.Muted.Render(runewidth.Truncate(help, m.width, ellipsis())),
 		content, m.renderStatus(), m.spreadsheetFrameSpec(), m.theme)
 }

@@ -55,7 +55,7 @@ func renderButtons(labels []string, actions []string, focus int, theme Theme) (s
 func renderChoiceRow(label string, options []string, selected int, focused bool, theme Theme) (string, []hitRect) {
 	marker := "  "
 	if focused {
-		marker = "▸ "
+		marker = focusMarker()
 	}
 	var b strings.Builder
 	prefix := marker + label + ": "
@@ -83,11 +83,11 @@ func renderChoiceRow(label string, options []string, selected int, focused bool,
 func renderToggle(label string, on bool, focused bool, theme Theme) string {
 	marker := "  "
 	if focused {
-		marker = "▸ "
+		marker = focusMarker()
 	}
-	text := "○ Off"
+	text := glyphText("○ Off")
 	if on {
-		text = "● On"
+		text = glyphText("● On")
 	}
 	style := theme.Selection
 	if focused {
@@ -137,11 +137,11 @@ func (c *confirmFocus) render(cancelLabel, confirmLabel string, theme Theme) (st
 func discardStatus(focus int) string {
 	keep, discard := "[ Keep editing ]", "[ Discard and close ]"
 	if focus == 0 {
-		keep = "▸ " + keep
+		keep = focusMarker() + keep
 	} else {
-		discard = "▸ " + discard
+		discard = focusMarker() + discard
 	}
-	return "Unsaved changes: " + keep + " " + discard + " — Tab focus, Enter confirm"
+	return glyphText("Unsaved changes: " + keep + " " + discard + " — Tab focus, Enter confirm")
 }
 
 // pickerOption is one visible choice in a picker.
@@ -203,10 +203,10 @@ func (p *picker) view(theme Theme, width int) string {
 			label += " (" + opt.accelerator + ")"
 		}
 		if i == p.selected {
-			marker = "▸ "
+			marker = focusMarker()
 			label = theme.Selection.Reverse(true).Bold(true).Render(label)
 		}
-		lines = append(lines, ansi.Truncate(marker+label, max(width, 1), "…"))
+		lines = append(lines, ansi.Truncate(marker+label, max(width, 1), ellipsis()))
 	}
 	return strings.Join(lines, "\n")
 }

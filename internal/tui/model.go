@@ -55,7 +55,7 @@ type PDFExportStore interface {
 // Theme is the shared semantic style set used across TUI components.
 type Theme = tuitheme.Theme
 
-func resolveTheme(c config.Theme) Theme { return tuitheme.Resolve(c) }
+func resolveTheme(c config.Theme) Theme { return tuitheme.ResolveASCII(c, asciiProfile()) }
 
 type stage int
 
@@ -939,7 +939,7 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 		return nil
 	}
 	m.autoThemeDark = dark
-	theme := tuitheme.ResolveBackground(m.themeConfig, dark)
+	theme := tuitheme.ResolveBackgroundASCII(m.themeConfig, dark, asciiProfile())
 	m.theme, m.noteEditor.theme = theme, theme
 	m.bodyInput.SetTheme(theme)
 	setTextInputStyles(&m.noteEditor.find.input, theme.Chrome, theme.Muted)
@@ -1036,10 +1036,10 @@ func (m Model) viewContent() string {
 		if m.stage == stageDocument && m.documents != nil {
 			cleanup = m.documents.clearDocumentImages()
 		}
-		return cleanup + "parchment — terminal too small (minimum 40×10)\nResize the terminal, or press q to quit."
+		return cleanup + glyphText("parchment — terminal too small (minimum 40×10)\nResize the terminal, or press q to quit.")
 	}
 	header := m.theme.Chrome.
-		Render("parchment  ·  " + sanitizeTerminalLine(m.path))
+		Render(glyphText("parchment  ·  " + sanitizeTerminalLine(m.path)))
 	switch m.stage {
 	case stageOpening:
 		return header + "\n\nOpening…\n" + m.statusLine()
@@ -1144,7 +1144,7 @@ func (m Model) statusLine() string {
 	if message == "" {
 		message = "Ready"
 	}
-	return sanitizeTerminalLine(message) + "  ·  " + undo + "  ·  " + redo
+	return glyphText(sanitizeTerminalLine(message) + "  ·  " + undo + "  ·  " + redo)
 }
 
 // startEdit loads n into the editor, refusing notes the editor widgets would

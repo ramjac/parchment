@@ -86,6 +86,7 @@ func TestRenderImageSelectsProtocolAndReturnsCellRows(t *testing.T) {
 	t.Setenv("KITTY_WINDOW_ID", "")
 	t.Setenv("TERM_PROGRAM", "")
 	t.Setenv("LC_TERMINAL", "")
+	t.Setenv("TMUX", "")
 	t.Setenv("TERM", "dumb")
 
 	got, rows, err := RenderImage(data.Bytes(), 8, 3)
@@ -313,6 +314,7 @@ func TestDetectProtocol(t *testing.T) {
 		t.Setenv("KITTY_WINDOW_ID", "")
 		t.Setenv("TERM_PROGRAM", "")
 		t.Setenv("LC_TERMINAL", "")
+		t.Setenv("TMUX", "")
 		t.Setenv("TERM", "")
 	}
 
@@ -362,6 +364,25 @@ func TestDetectProtocol(t *testing.T) {
 	t.Setenv("TERM", "foot")
 	if DetectProtocol() != ProtocolSixel {
 		t.Errorf("Expected Sixel protocol via foot")
+	}
+
+	clearEnv()
+	t.Setenv("TERM_PROGRAM", "ghostty")
+	if DetectProtocol() != ProtocolKitty {
+		t.Errorf("Expected Kitty protocol via Ghostty")
+	}
+
+	clearEnv()
+	t.Setenv("TERM", "xterm-ghostty")
+	if DetectProtocol() != ProtocolKitty {
+		t.Errorf("Expected Kitty protocol via TERM=xterm-ghostty")
+	}
+
+	clearEnv()
+	t.Setenv("TMUX", "/tmp/tmux-1000/default,1,0")
+	t.Setenv("TERM", "xterm-kitty")
+	if DetectProtocol() != ProtocolNone {
+		t.Errorf("tmux must fall back to half-blocks, got %v", DetectProtocol())
 	}
 
 	clearEnv()
