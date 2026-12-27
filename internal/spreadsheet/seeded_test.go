@@ -37,15 +37,35 @@ func TestNormalizeCellRejectsCycleThroughDependencies(t *testing.T) {
 	}
 }
 
-func TestNormalizeCellAcceptsUnrelatedInvalidFormula(t *testing.T) {
+func TestNormalizeCellRejectsUnrelatedInvalidFormula(t *testing.T) {
 	book, _, _ := seededBook(t)
 	book.Sheets[0].Rows[1][0] = Cell{Formula: "=A1+"}
 	book.Sheets[0].Rows[0][0] = Cell{Value: "42"}
-	if err := NormalizeCell(&book, 0, 1, 1); err != nil {
-		t.Fatalf("NormalizeCell should not re-validate unrelated formulas: %v", err)
+	if err := NormalizeCell(&book, 0, 1, 1); err == nil {
+		t.Fatal("NormalizeCell accepted an unrelated invalid formula")
 	}
 	if err := Normalize(&book); err == nil {
 		t.Fatal("Normalize should still reject the unrelated invalid formula")
+	}
+}
+
+func TestNormalizeCellRejectsCycleActivatedInDependent(t *testing.T) {
+	_, service, path := seededBook(t)
+	ctx := context.Background()
+	if _, err := service.SetCellInSheet(ctx, path, SetCellOptions{
+		Sheet: "Sheet1", Row: 1, Column: 1, Cell: Cell{Value: "0"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SetCellInSheet(ctx, path, SetCellOptions{
+		Sheet: "Sheet1", Row: 1, Column: 2, Cell: Cell{Formula: "=IF(A1=0,1,B1)"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SetCellInSheet(ctx, path, SetCellOptions{
+		Sheet: "Sheet1", Row: 1, Column: 1, Cell: Cell{Value: "1"},
+	}); err == nil {
+		t.Fatal("SetCellInSheet accepted a value that activates a cycle in a dependent")
 	}
 }
 

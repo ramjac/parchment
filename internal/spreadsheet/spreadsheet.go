@@ -299,30 +299,16 @@ func Normalize(book *Spreadsheet) error {
 	return normalize(book, func(view *Spreadsheet) error { return validateFormulas(view) })
 }
 
-// NormalizeCell validates workbook structure and only the formulas reachable
-// from one changed cell. It is safe for single-cell edits on a workbook that
-// was previously valid: an unchanged formula cannot gain a cycle or syntax
-// error, and evaluating the changed cell transitively checks its dependency
-// tree. Structural edits must use Normalize, which checks every formula.
+// NormalizeCell validates the workbook after a single-cell edit. A changed
+// value can activate a cycle or error in a dependent formula (for example,
+// changing A1 from 0 to 1 makes =IF(A1=0,1,B1) in B1 circular), so only
+// validating formulas reachable from the changed cell is unsound. Full
+// validation is retained until reverse dependents can be checked safely.
 func NormalizeCell(book *Spreadsheet, sheetIndex, row, column int) error {
 	if sheetIndex < 0 || sheetIndex >= len(book.Sheets) || row < 1 || row > MaxRows || column < 1 || column > MaxColumns {
 		return fmt.Errorf("cell coordinates must be within %d rows and %d columns", MaxRows, MaxColumns)
 	}
-	return normalize(book, func(view *Spreadsheet) error {
-		if row > len(view.Sheets[sheetIndex].Rows) || column > len(view.Sheets[sheetIndex].Rows[row-1]) {
-			return nil
-		}
-		if view.Sheets[sheetIndex].Rows[row-1][column-1].Formula == "" {
-			return nil
-		}
-		evaluator := NewEvaluator(view)
-		if val, err := evaluator.Evaluate(sheetIndex, row, column); err != nil {
-			return fmt.Errorf("sheet %q cell %s formula: %w", view.Sheets[sheetIndex].Name, CellName(row, column), err)
-		} else if val.Kind == ErrKind {
-			return nil
-		}
-		return nil
-	})
+	return Normalize(book)
 }
 
 func normalize(book *Spreadsheet, validate func(*Spreadsheet) error) error {

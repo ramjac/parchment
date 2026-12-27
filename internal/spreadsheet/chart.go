@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -213,7 +214,13 @@ func DeleteChartFromBook(book *Spreadsheet, id string) error {
 
 // EvaluateChart binds chart labels and numeric series to the current workbook.
 func EvaluateChart(book *Spreadsheet, chart Chart) (ChartData, error) {
-	return evaluateChart(nil, book, chart)
+	return evaluateChart(nil, book, chart, time.Now())
+}
+
+// EvaluateChartAt evaluates a chart against a fixed UTC instant so volatile
+// functions agree with cell values computed at the same instant.
+func EvaluateChartAt(book *Spreadsheet, chart Chart, now time.Time) (ChartData, error) {
+	return evaluateChart(nil, book, chart, now)
 }
 
 // EvaluateChartContext evaluates a chart and stops when ctx is canceled.
@@ -221,14 +228,14 @@ func EvaluateChartContext(ctx context.Context, book *Spreadsheet, chart Chart) (
 	if err := ctx.Err(); err != nil {
 		return ChartData{}, err
 	}
-	data, err := evaluateChart(ctx, book, chart)
+	data, err := evaluateChart(ctx, book, chart, time.Now())
 	if ctx.Err() != nil {
 		return ChartData{}, ctx.Err()
 	}
 	return data, err
 }
 
-func evaluateChart(ctx context.Context, book *Spreadsheet, chart Chart) (ChartData, error) {
+func evaluateChart(ctx context.Context, book *Spreadsheet, chart Chart, now time.Time) (ChartData, error) {
 	if err := validateCharts([]Chart{chart}); err != nil {
 		return ChartData{}, err
 	}
@@ -254,7 +261,7 @@ func evaluateChart(ctx context.Context, book *Spreadsheet, chart Chart) (ChartDa
 	}
 	var evaluator *Evaluator
 	if ctx == nil {
-		evaluator = NewEvaluator(book)
+		evaluator = NewEvaluatorAt(book, now)
 	} else {
 		evaluator = NewEvaluatorContext(ctx, book)
 	}

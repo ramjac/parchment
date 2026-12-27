@@ -79,12 +79,16 @@ type spreadsheetGrid struct {
 	// valuesCache holds computed display values per sheet for the current
 	// book; it is cleared whenever the book changes so sheet switches reuse
 	// values instead of re-evaluating every formula.
-	valuesCache   map[int]map[[2]int]string
-	showFormulas  bool
-	find          findBar
-	searchMatches []spreadsheetSearchMatch
-	searchMatch   int
-	gridClicks    mouseClickTracker
+	valuesCache      map[int]map[[2]int]string
+	valuesComputedAt map[int]time.Time
+	valuesVolatile   bool
+	evalNow          time.Time
+	clock            func() time.Time
+	showFormulas     bool
+	find             findBar
+	searchMatches    []spreadsheetSearchMatch
+	searchMatch      int
+	gridClicks       mouseClickTracker
 	// sheetTabStart is the first sheet index in the bottom tab strip window.
 	// It scrolls independently of the active sheet; syncSheetTabStart keeps
 	// the active tab visible whenever the active sheet or width changes.
@@ -191,6 +195,7 @@ func newSpreadsheetModel(service *spreadsheet.Service, path string, theme Theme,
 		return context.WithCancel(context.Background())
 	}
 	m.activity = newActivity()
+	m.clock = time.Now
 	return m
 }
 
@@ -1311,19 +1316,56 @@ func cloneSpreadsheetState(book spreadsheet.Spreadsheet) spreadsheet.Spreadsheet
 	return clone
 }
 
+// volatileKind reports whether the book uses TODAY (day granularity) or
+// NOW (second granularity) in any formula, including cross-sheet dependents.
+func volatileKind(book spreadsheet.Spreadsheet) (hasToday, hasNow bool) {
+	for _, sheet := range book.Sheets {
+		for _, row := range sheet.Rows {
+			for _, cell := range row {
+				upper := strings.ToUpper(cell.Formula)
+				if strings.Contains(upper, "TODAY(") {
+					hasToday = true
+				}
+				if strings.Contains(upper, "NOW(") {
+					hasNow = true
+				}
+			}
+		}
+	}
+	return hasToday, hasNow
+}
+
+func volatileCacheValid(computedAt, now time.Time, hasToday, hasNow bool) bool {
+	if !hasToday && !hasNow {
+		return true
+	}
+	if hasNow {
+		return computedAt.UTC().Truncate(time.Second).Equal(now.UTC().Truncate(time.Second))
+	}
+	return computedAt.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02")
+}
+
 // computeValues evaluates formulas in the current sheet so views stay pure.
-// Results are cached per sheet until the book changes.
+// Results are cached per sheet until the book changes; volatile TODAY/NOW
+// results are invalidated when the UTC day (or second, for NOW) changes.
 func (m *spreadsheetModel) computeValues() {
 	m.gridChartSeq++
 	m.gridChartDirty = true
 	m.gridCharts = nil
 	m.gridChartInfo = nil
-	if cached, ok := m.valuesCache[m.sheet]; ok {
+	clock := m.clock
+	if clock == nil {
+		clock = time.Now
+	}
+	now := clock().UTC()
+	hasToday, hasNow := volatileKind(m.book)
+	if cached, ok := m.valuesCache[m.sheet]; ok && volatileCacheValid(m.valuesComputedAt[m.sheet], now, hasToday, hasNow) {
 		m.values = cached
+		m.evalNow = m.valuesComputedAt[m.sheet]
 		return
 	}
 	values := make(map[[2]int]string)
-	evaluator := spreadsheet.NewEvaluator(&m.book)
+	evaluator := spreadsheet.NewEvaluatorAt(&m.book, now)
 	spills, err := evaluator.SpillCells(m.sheet)
 	if err != nil {
 		m.errMessage = "Calculation failed: " + err.Error()
@@ -1349,6 +1391,12 @@ func (m *spreadsheetModel) computeValues() {
 		m.valuesCache = make(map[int]map[[2]int]string)
 	}
 	m.valuesCache[m.sheet] = values
+	if m.valuesComputedAt == nil {
+		m.valuesComputedAt = make(map[int]time.Time)
+	}
+	m.valuesComputedAt[m.sheet] = now
+	m.valuesVolatile = hasToday || hasNow
+	m.evalNow = now
 	m.values = values
 }
 

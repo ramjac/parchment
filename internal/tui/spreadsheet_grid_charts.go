@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -19,6 +20,10 @@ func (m *spreadsheetModel) prepareGridCharts() tea.Cmd {
 	book := cloneSpreadsheetState(m.book)
 	sheet := m.sheet
 	seq := m.gridChartSeq
+	evalNow := m.evalNow
+	if evalNow.IsZero() {
+		evalNow = time.Now()
+	}
 	theme := m.theme
 	op := func() tea.Msg {
 		result := spreadsheetGridChartsMsg{seq: seq, charts: make(map[[2]int][]string), info: make(map[[2]int]string)}
@@ -34,7 +39,7 @@ func (m *spreadsheetModel) prepareGridCharts() tea.Cmd {
 			lines := []string{"[Chart: expand span]"}
 			coordinate := [2]int{chart.PlaceRow - 1, chart.PlaceColumn - 1}
 			result.info[coordinate] = "Span more cells to display the chart"
-			data, err := spreadsheet.EvaluateChart(&book, chart)
+			data, err := spreadsheet.EvaluateChartAt(&book, chart, evalNow)
 			if err != nil {
 				lines = []string{"[Chart error]"}
 				result.info[coordinate] = "Chart: " + err.Error()
