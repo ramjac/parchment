@@ -97,7 +97,7 @@ func (m *presentationModel) exportPDF(path string, overwrite bool) tea.Cmd {
 		return nil
 	}
 	item := m.item
-	if m.editing {
+	if m.editing || m.editLoaded {
 		item.Source = m.recoverySource()
 		item.Workbook = m.pendingWorkbook()
 	}
