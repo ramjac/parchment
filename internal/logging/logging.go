@@ -111,9 +111,10 @@ var forbiddenKeys = map[string]bool{
 // Event records one structured operation. A non-nil err is always logged at
 // Error level; otherwise the caller-chosen level is used. The record carries
 // the operation, a duration in milliseconds, and sanitized attributes.
-// Forbidden attributes are dropped and escape sequences are stripped from
-// string values, so callers cannot leak artifact content or terminal
-// escapes through this helper.
+// Forbidden attributes are dropped, escape sequences are stripped from
+// string values, file/path attributes are reduced to base names, and errors
+// are recorded only as coarse classifications, so callers cannot leak
+// artifact content, typed input, or full paths through this helper.
 func Event(logger *slog.Logger, level slog.Level, operation, message string, start time.Time, err error, attrs ...any) {
 	if logger == nil {
 		logger = slog.Default()
@@ -132,14 +133,43 @@ func Event(logger *slog.Logger, level slog.Level, operation, message string, sta
 			continue
 		}
 		if s, ok := attrs[i+1].(string); ok {
-			attrs[i+1] = stripEscapes(s)
+			s = stripEscapes(s)
+			if strings.EqualFold(key, "file") || strings.EqualFold(key, "path") {
+				s = BaseName(s)
+			}
+			attrs[i+1] = s
 		}
 		clean = append(clean, attrs[i], attrs[i+1])
 	}
 	if err != nil {
-		clean = append(clean, "error", stripEscapes(err.Error()))
+		clean = append(clean, "error", classifyError(err))
 	}
 	logger.Log(context.Background(), level, message, clean...)
+}
+
+// classifyError maps an error to a coarse, allowlisted code. The error
+// text itself is never logged: it can quote typed input, cell values,
+// or full filesystem paths.
+func classifyError(err error) string {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "changed since"):
+		return "external_edit_conflict"
+	case strings.Contains(msg, "write lock"):
+		return "write_lock_held"
+	case strings.Contains(msg, "already exists"):
+		return "already_exists"
+	case strings.Contains(msg, "not found"), strings.Contains(msg, "no such file"):
+		return "not_found"
+	case strings.Contains(msg, "larger than"):
+		return "too_large"
+	case strings.Contains(msg, "not a parchment artifact"), strings.Contains(msg, "not a "), strings.Contains(msg, "is a ") && strings.Contains(msg, "not a"):
+		return "kind_mismatch"
+	case strings.Contains(msg, "invalid"):
+		return "invalid_argument"
+	default:
+		return "error"
+	}
 }
 
 func stripEscapes(s string) string {

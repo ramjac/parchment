@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ramjac/parchment/internal/logging"
 )
 
 func TestLogsCommandFiltersAndPrivacy(t *testing.T) {
@@ -163,5 +165,50 @@ func TestLogsFollow(t *testing.T) {
 	}
 	if strings.Count(out.String(), "save completed") < 2 {
 		t.Fatalf("follow did not print appended record: %q", out.String())
+	}
+}
+
+func TestFollowLogsDrainsRotatedFile(t *testing.T) {
+	dir := t.TempDir()
+	active := filepath.Join(dir, "parchment.log")
+	line := func(msg string) string {
+		return "time=2026-01-02T03:04:05Z level=INFO msg=\"" + msg + "\" operation=open\n"
+	}
+	if err := os.WriteFile(active, []byte(line("first")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logsPollInterval = 10 * time.Millisecond
+	defer func() { logsPollInterval = 200 * time.Millisecond }()
+	ctx, cancel := context.WithCancel(context.Background())
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- followLogs(ctx, &out, active+".1", active, logging.Filter{}, "text", false) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for !strings.Contains(out.String(), "first") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Append, then rotate before the next poll drains it.
+	f, err := os.OpenFile(active, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(line("before-rotation")); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if err := os.Rename(active, active+".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(active, []byte(line("after-rotation")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for (!strings.Contains(out.String(), "before-rotation") || !strings.Contains(out.String(), "after-rotation")) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if !strings.Contains(out.String(), "before-rotation") || !strings.Contains(out.String(), "after-rotation") {
+		t.Fatalf("follow output missing rotated records: %q", out.String())
 	}
 }

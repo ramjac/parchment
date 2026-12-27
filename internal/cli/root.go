@@ -225,6 +225,11 @@ func appVersion() string {
 // completion or failure. The logs command is excluded so reading logs
 // does not append to them. No argument values beyond a file base name
 // are recorded.
+// appLogger is the application logger installed by openStore. Commands
+// that never reach openStore (help, validation failures) must not log
+// through Go's default logger, which writes to process stderr.
+var appLogger *slog.Logger
+
 func wrapCommandLogging(root *cobra.Command) {
 	var walk func(*cobra.Command)
 	walk = func(cmd *cobra.Command) {
@@ -243,7 +248,9 @@ func wrapCommandLogging(root *cobra.Command) {
 				if len(args) > 0 && (strings.Contains(args[0], "/") || strings.Contains(args[0], ".")) {
 					attrs = append(attrs, "file", filepath.Base(args[0]))
 				}
-				logging.Event(slog.Default(), level, logOperationFor(c), message, start, err, attrs...)
+				if appLogger != nil {
+					logging.Event(appLogger, level, logOperationFor(c), message, start, err, attrs...)
+				}
 				return err
 			}
 		}
@@ -397,6 +404,7 @@ func openStore() (*filerepo.Repository, config.Settings, error) {
 		_ = globalCloser()
 	}
 	globalCloser = closer
+	appLogger = logger
 	slog.SetDefault(logger)
 	logging.Event(logger, slog.LevelInfo, "startup", "logging configured", start, nil,
 		"version", appVersion(), "log_level", settings.LogLevel, "log_format", settings.LogFormat)
@@ -424,6 +432,7 @@ var globalCloser func() error
 
 // Close cleans up resources held by the CLI (like open log files).
 func Close() {
+	appLogger = nil
 	if globalCloser != nil {
 		closer := globalCloser
 		globalCloser = nil

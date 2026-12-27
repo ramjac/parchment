@@ -114,36 +114,56 @@ func runLogs(cmd *cobra.Command) error {
 }
 
 // followLogs prints existing records, then polls the active file for new
-// ones until the context is cancelled.
+// ones until the context is cancelled. It keeps the active file handle
+// open, so a rotation that renames the file and creates a replacement
+// between polls is handled by draining the old handle before switching
+// to the new file, rather than losing records that moved to .1.
 func followLogs(ctx context.Context, out io.Writer, rotated, active string, filter logging.Filter, format string, color bool) error {
+	print := func(records []logging.Record) error {
+		for _, rec := range records {
+			if filter.Matches(rec) {
+				if err := writeLogRecord(out, rec, format, color); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	if _, err := os.Stat(rotated); err == nil {
 		records, _, err := logging.ReadRecords(rotated)
 		if err != nil {
 			return err
 		}
-		for _, rec := range records {
-			if filter.Matches(rec) {
-				if err := writeLogRecord(out, rec, format, color); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	offset := int64(0)
-	if _, err := os.Stat(active); err == nil {
-		records, next, _, err := logging.ReadFrom(active, 0)
-		if err != nil {
+		if err := print(records); err != nil {
 			return err
 		}
-		for _, rec := range records {
-			if filter.Matches(rec) {
-				if err := writeLogRecord(out, rec, format, color); err != nil {
-					return err
-				}
-			}
+	}
+	handle, err := os.Open(active)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			handle = nil
+		} else {
+			return err
+		}
+	}
+	var offset int64
+	if handle != nil {
+		records, next, _, err := logging.ReadFromHandle(handle, 0)
+		if err != nil {
+			_ = handle.Close()
+			return err
+		}
+		if err := print(records); err != nil {
+			_ = handle.Close()
+			return err
 		}
 		offset = next
 	}
+	defer func() {
+		if handle != nil {
+			_ = handle.Close()
+		}
+	}()
 	ticker := time.NewTicker(logsPollInterval)
 	defer ticker.Stop()
 	for {
@@ -151,20 +171,49 @@ func followLogs(ctx context.Context, out io.Writer, rotated, active string, filt
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			records, next, _, err := logging.ReadFrom(active, offset)
-			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
+			info, statErr := os.Stat(active)
+			if statErr != nil {
+				if errors.Is(statErr, os.ErrNotExist) {
 					continue
 				}
+				return statErr
+			}
+			if handle == nil {
+				handle, err = os.Open(active)
+				if err != nil {
+					if errors.Is(err, os.ErrNotExist) {
+						continue
+					}
+					return err
+				}
+				offset = 0
+			} else if handleInfo, err := handle.Stat(); err == nil && !os.SameFile(handleInfo, info) {
+				// Rotated: drain the old handle first, then switch.
+				records, _, _, err := logging.ReadFromHandle(handle, offset)
+				if err != nil {
+					return err
+				}
+				if err := print(records); err != nil {
+					return err
+				}
+				_ = handle.Close()
+				handle, err = os.Open(active)
+				if err != nil {
+					if errors.Is(err, os.ErrNotExist) {
+						handle = nil
+						continue
+					}
+					return err
+				}
+				offset = 0
+			}
+			records, next, _, err := logging.ReadFromHandle(handle, offset)
+			if err != nil {
 				return err
 			}
 			offset = next
-			for _, rec := range records {
-				if filter.Matches(rec) {
-					if err := writeLogRecord(out, rec, format, color); err != nil {
-						return err
-					}
-				}
+			if err := print(records); err != nil {
+				return err
 			}
 		}
 	}

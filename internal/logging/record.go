@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -153,8 +154,16 @@ func splitTextPairs(line string) []string {
 	var parts []string
 	var cur strings.Builder
 	inQuote := false
-	for _, r := range line {
+	runes := []rune(line)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
 		switch {
+		case inQuote && r == '\\' && i+1 < len(runes):
+			// An escaped character inside a quoted value (e.g. \" or \\
+			// in slog output) is literal and must not toggle quoting.
+			cur.WriteRune(r)
+			cur.WriteRune(runes[i+1])
+			i++
 		case r == '"':
 			inQuote = !inQuote
 			cur.WriteRune(r)
@@ -259,6 +268,15 @@ func ReadFrom(path string, offset int64) ([]Record, int64, int, error) {
 		return nil, offset, 0, err
 	}
 	defer f.Close()
+	return ReadFromHandle(f, offset)
+}
+
+// ReadFromHandle reads complete lines from an already-open file starting
+// at offset, returning the offset just past the last complete line.
+// Keeping the handle lets --follow drain a file after its path has been
+// rotated to a replacement. Only EOF ends polling; other read errors
+// are returned to the caller.
+func ReadFromHandle(f *os.File, offset int64) ([]Record, int64, int, error) {
 	if _, err := f.Seek(offset, 0); err != nil {
 		return nil, offset, 0, err
 	}
@@ -277,7 +295,10 @@ func ReadFrom(path string, offset int64) ([]Record, int64, int, error) {
 			}
 		}
 		if err != nil {
-			break
+			if err == io.EOF {
+				break
+			}
+			return records, next, skipped, err
 		}
 	}
 	return records, next, skipped, nil

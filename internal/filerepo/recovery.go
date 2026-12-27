@@ -23,7 +23,7 @@ func (r *Repository) LoadRecovery(ctx context.Context, path string) (recovery.Dr
 	start := time.Now()
 	draft, found, err := r.loadRecovery(ctx, path)
 	if found {
-		logRepo(slog.LevelInfo, "recovery", path, start, nil, "found", true)
+		logRepo(slog.LevelWarn, "recovery", path, start, nil, "found", true)
 	} else {
 		logRepo(slog.LevelDebug, "recovery", path, start, err, "found", false)
 	}

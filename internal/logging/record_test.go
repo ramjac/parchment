@@ -94,8 +94,8 @@ func TestEventFailureIsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, LogFileName))
-	if !strings.Contains(string(data), "level=ERROR") || !strings.Contains(string(data), "error=nope") {
-		t.Fatalf("failure not logged as error: %s", data)
+	if !strings.Contains(string(data), "level=ERROR") || !strings.Contains(string(data), "error=error") || strings.Contains(string(data), "nope") {
+		t.Fatalf("failure not logged as classified error only: %s", data)
 	}
 }
 
@@ -139,5 +139,41 @@ func TestSetupRejectsBadFormatAndRotationThreshold(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".1"); err != nil {
 		t.Fatalf("exact 5 MiB file was not rotated: %v", err)
+	}
+}
+
+func TestEventDoesNotLogErrorTextOrFullPaths(t *testing.T) {
+	dir := t.TempDir()
+	logger, closer, err := Setup(dir, "debug", "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	Event(logger, slog.LevelInfo, "edit", "edit failed", time.Now(),
+		errors.New("cell book.md: SECRET BODY not found"), "file", "/home/user/private/book.md")
+	if err := closer(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, LogFileName))
+	if strings.Contains(string(data), "SECRET BODY") || strings.Contains(string(data), "/home/user/private") {
+		t.Fatalf("log leaked error text or full path: %s", data)
+	}
+	if !strings.Contains(string(data), "error=not_found") || !strings.Contains(string(data), "file=book.md") {
+		t.Fatalf("log missing classification or basename: %s", data)
+	}
+}
+
+func TestParseLineEscapedQuotesInQuotedValue(t *testing.T) {
+	rec, ok := ParseLine(`time=2026-01-02T03:04:05Z level=INFO msg="open" file="a\"b c.md" kind=note`)
+	if !ok {
+		t.Fatal("line not parsed")
+	}
+	if rec.Attrs["file"] != `a"b c.md` || rec.Attrs["kind"] != "note" {
+		t.Fatalf("attrs = %v, want file with escaped quote and kind=note", rec.Attrs)
+	}
+}
+
+func TestReadFromDirectoryReturnsError(t *testing.T) {
+	if _, _, _, err := ReadFrom(t.TempDir(), 0); err == nil {
+		t.Fatal("reading a directory should return an error, not silent EOF")
 	}
 }
