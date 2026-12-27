@@ -99,6 +99,7 @@ func runTUI(cmd *cobra.Command, arg string, requested artifact.Kind, edit bool) 
 		LastPDFPath:   lastPDFPath,
 		PDFStore:      repo,
 		NoteEncoding:  encoding,
+		ReducedMotion: settings.ReducedMotion,
 	})
 	for _, w := range repo.Warnings() {
 		printWarning(cmd.ErrOrStderr(), w.Error())

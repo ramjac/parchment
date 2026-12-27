@@ -26,11 +26,12 @@ type Theme struct {
 
 // Settings is the fully resolved application configuration.
 type Settings struct {
-	UndoLimit   int
-	LogLevel    string
-	LogFormat   string
-	LocalBackup string
-	Theme       Theme
+	UndoLimit     int
+	LogLevel      string
+	LogFormat     string
+	LocalBackup   string
+	Theme         Theme
+	ReducedMotion bool
 }
 
 type fileConfig struct {
@@ -53,6 +54,9 @@ type fileConfig struct {
 		Selection *string `toml:"selection"`
 		Match     *string `toml:"match"`
 	} `toml:"theme"`
+	TUI struct {
+		ReducedMotion *bool `toml:"reduced_motion"`
+	} `toml:"tui"`
 }
 
 const defaultFile = "version = 1\n"
@@ -73,7 +77,9 @@ func Load(path string) (Settings, error) {
 		}
 		apply(&settings, cfg)
 	}
-	applyEnvironment(&settings)
+	if err := applyEnvironment(&settings); err != nil {
+		return Settings{}, err
+	}
 	if settings.UndoLimit < 1 || settings.UndoLimit > 10000 {
 		return Settings{}, errors.New("undo_limit must be between 1 and 10000")
 	}
@@ -258,9 +264,12 @@ func apply(settings *Settings, cfg fileConfig) {
 	if cfg.Theme.Match != nil {
 		settings.Theme.Match = *cfg.Theme.Match
 	}
+	if cfg.TUI.ReducedMotion != nil {
+		settings.ReducedMotion = *cfg.TUI.ReducedMotion
+	}
 }
 
-func applyEnvironment(settings *Settings) {
+func applyEnvironment(settings *Settings) error {
 	if value, ok := os.LookupEnv("PARCHMENT_BACKUP_DESTINATION"); ok {
 		settings.LocalBackup = value
 	}
@@ -280,4 +289,12 @@ func applyEnvironment(settings *Settings) {
 	if value, ok := os.LookupEnv("PARCHMENT_THEME"); ok {
 		settings.Theme.Mode = strings.ToLower(value)
 	}
+	if value, ok := os.LookupEnv("PARCHMENT_REDUCED_MOTION"); ok {
+		parsed, err := strconv.ParseBool(strings.ToLower(value))
+		if err != nil {
+			return fmt.Errorf("invalid PARCHMENT_REDUCED_MOTION %q (want true or false)", value)
+		}
+		settings.ReducedMotion = parsed
+	}
+	return nil
 }

@@ -52,6 +52,7 @@ func clearEnv(t *testing.T) {
 		"PARCHMENT_LOG_FORMAT",
 		"PARCHMENT_CONFIG",
 		"PARCHMENT_THEME",
+		"PARCHMENT_REDUCED_MOTION",
 	}
 	for _, k := range keys {
 		if val, ok := os.LookupEnv(k); ok {
@@ -453,5 +454,27 @@ func TestLoadLoggingValidation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLoadReducedMotion(t *testing.T) {
+	clearEnv(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "parchment.toml")
+	if err := os.WriteFile(path, []byte("version = 1\n[tui]\nreduced_motion = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := Load(path)
+	if err != nil || !settings.ReducedMotion {
+		t.Fatalf("file reduced_motion: settings=%+v err=%v", settings, err)
+	}
+	t.Setenv("PARCHMENT_REDUCED_MOTION", "false")
+	settings, err = Load(path)
+	if err != nil || settings.ReducedMotion {
+		t.Fatalf("env override reduced_motion: settings=%+v err=%v", settings, err)
+	}
+	t.Setenv("PARCHMENT_REDUCED_MOTION", "sometimes")
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "PARCHMENT_REDUCED_MOTION") {
+		t.Fatalf("invalid env reduced_motion err = %v", err)
 	}
 }

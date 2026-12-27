@@ -427,6 +427,26 @@ proposed for change.
 - The strip, the overlay, and the keys a screen actually handles always
   agree.
 
+## Screen transitions
+
+- Only Presentation slide navigation and Presentation Edit/Preview tab
+  switches use a transition: a short Harmonica horizontal wipe between two
+  already-rendered text frames. The switch itself is immediate — focus,
+  cursor, selection, and viewport state are set before the first frame —
+  and the animation only blends the content frame in `View`. Ticks are
+  generation-guarded, so a resize, a new navigation, or leaving the screen
+  settles on the destination instead of restarting a stale animation, and
+  rapid switches retarget from the frame currently on screen.
+- Note and Document Edit/Preview switches stay immediate. Their previews
+  render asynchronously or rebuild the whole buffer, so blending frames
+  would double that work and could show a partial render; editor focus and
+  cursor feedback must not wait for an animation.
+- A transition is skipped when either side uses terminal graphics (image
+  slides), when the terminal is smaller than 40×10, while an operation or
+  prompt owns input, and when `[tui] reduced_motion = true` (or
+  `PARCHMENT_REDUCED_MOTION=true`) is set. The reduced-motion alternative
+  is the same immediate switch.
+
 ## Progress and notifications
 
 - An operation that takes noticeable time, such as opening a large artifact,

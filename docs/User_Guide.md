@@ -558,14 +558,18 @@ mode = "auto"
 
 [backup.local]
 destination = ""
+
+[tui]
+reduced_motion = false
 ```
 
 Environment overrides include `PARCHMENT_UNDO_LIMIT`, `PARCHMENT_THEME`,
-`PARCHMENT_LOG_LEVEL`, `PARCHMENT_LOG_FORMAT`, and
+`PARCHMENT_LOG_LEVEL`, `PARCHMENT_LOG_FORMAT`, `PARCHMENT_REDUCED_MOTION`, and
 `PARCHMENT_BACKUP_DESTINATION`. Theme mode accepts `auto`, `light`, or
 `dark`; optional six-digit hex overrides include `primary`, `border`, `error`,
 `selection`, and `match`. Logging level accepts `debug`, `info`, `warn`,
 `error`, or `off`, and format accepts `text` or `json`. Local backup snapshots
-are disabled unless a destination is configured. See the
+are disabled unless a destination is configured. `reduced_motion` switches
+presentation transitions to immediate redraws. See the
 [Technical Guide](Technical_Guide.md) for the file format and application-state
 boundaries, including persistent history storage.
