@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - v0.5.0-beta.1
+      - v0.6.0-beta.1
 
 permissions:
   contents: read
@@ -33,6 +33,6 @@ jobs:
             --verify-tag \
             --prerelease \
             --title "Parchment $GITHUB_REF_NAME" \
-            --notes-file .github/release-notes/v0.5.0-beta.1.md \
+            --notes-file .github/release-notes/v0.6.0-beta.1.md \
             "$RUNNER_TEMP/parchment-release/parchment_${GITHUB_REF_NAME}_linux_amd64.tar.gz" \
             "$RUNNER_TEMP/parchment-release/checksums.txt"
