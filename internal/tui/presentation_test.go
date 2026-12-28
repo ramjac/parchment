@@ -291,7 +291,7 @@ func TestPresentationDoubleClickOpensEditorAtClickedWord(t *testing.T) {
 	})
 	m.goToPage(1)
 	row, column := renderedWordPosition(m.pageLines(), "targetword")
-	msg := mouseEvent{X: column + 2, Y: row + 2, Action: mousePress, Button: mouseLeft}
+	msg := mouseEvent{X: column + 2, Y: row + 3, Action: mousePress, Button: mouseLeft}
 	drivePresentation(t, m, msg)
 	if m.editing {
 		t.Fatal("single click unexpectedly opened the editor")
@@ -315,7 +315,7 @@ func TestPresentationDoubleClickTargetsRepeatedWordOccurrence(t *testing.T) {
 	lines := m.pageLines()
 	row, _ := renderedWordPosition(lines, "alpha")
 	column := strings.LastIndex(ansi.Strip(lines[row]), "alpha")
-	msg := mouseEvent{X: column + 2, Y: row + 2, Action: mousePress, Button: mouseLeft}
+	msg := mouseEvent{X: column + 2, Y: row + 3, Action: mousePress, Button: mouseLeft}
 	drivePresentation(t, m, msg)
 	msg.X += 3
 	drivePresentation(t, m, msg)
@@ -354,7 +354,7 @@ func TestPresentationOpeningEditorPreservesScrolledLocation(t *testing.T) {
 					t.Fatalf("editor did not preserve the slide's scrolled content: %q", m.editor.View())
 				}
 			} else {
-				msg := mouseEvent{X: column + 2, Y: 2 + clickRow - topRow, Action: mousePress, Button: mouseLeft}
+				msg := mouseEvent{X: column + 2, Y: 3 + clickRow - topRow, Action: mousePress, Button: mouseLeft}
 				drivePresentation(t, m, msg)
 				drivePresentation(t, m, msg)
 				viewLines := strings.Split(ansi.Strip(m.editor.View()), "\n")

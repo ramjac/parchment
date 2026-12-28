@@ -463,7 +463,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		if m.editing && !m.pending && m.pdfPrompt == promptNone {
 			mouseMsg := msg
-			mouseMsg.Y = msg.Y - 2
+			mouseMsg.Y = msg.Y - 3
 			mouseMsg.X = msg.X - 2
 			var cmd tea.Cmd
 			m.editor, cmd = m.editor.Update(toTeaMouseMessage(mouseMsg))
@@ -471,11 +471,11 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		if !m.editing && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
 			!m.active && msg.Action == mousePress && msg.Button == mouseLeft {
-			if msg.Y < 2 || msg.Y >= m.height-3 || msg.X < 2 || msg.X >= m.width-2 {
+			if msg.Y < 3 || msg.Y >= m.height-2 || msg.X < 2 || msg.X >= m.width-2 {
 				m.browseClicks.reset()
 				return m, nil
 			}
-			row := msg.Y - 2 + m.scroll
+			row := msg.Y - 3 + m.scroll
 			lines := m.pageLines()
 			if row >= 0 && row < len(lines) {
 				clickColumn := msg.X - 2
@@ -1671,9 +1671,9 @@ func (m *presentationModel) presentationView() string {
 	}
 	if m.helpState.open {
 		title, defs := m.presentationBindings()
-		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.presentationFrameSpec(), m.theme)
+		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, "", m.presentationFrameSpec(), m.theme)
 	}
-	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, m.presentationFrameSpec(), m.theme)
+	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, "", m.presentationFrameSpec(), m.theme)
 }
 
 func (m *presentationModel) pageHasImageDirective() bool {
@@ -1726,8 +1726,7 @@ func (m *presentationModel) presentationFrameSpec() frameSpec {
 }
 
 func (m *presentationModel) renderHeader(chrome lipgloss.Style) string {
-	header := withEditPreviewTabs(m.plainHeader(), m.width, m.editing)
-	return chrome.Render(runewidth.Truncate(header, max(m.width, 1), "…"))
+	return withEditPreviewTabs(chrome.Render(m.plainHeader()), m.width, m.editing, m.theme)
 }
 
 func (m *presentationModel) renderSlideContent() string {

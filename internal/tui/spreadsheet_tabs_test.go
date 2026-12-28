@@ -30,7 +30,7 @@ func sheetTabLine(t *testing.T, m *spreadsheetModel) string {
 	if len(lines) < 3 {
 		t.Fatalf("view too short for a tab row:\n%s", m.View().Content)
 	}
-	return lines[len(lines)-3]
+	return lines[len(lines)-2]
 }
 
 func clickSheetTabHit(t *testing.T, m *spreadsheetModel, index int) {
@@ -38,7 +38,7 @@ func clickSheetTabHit(t *testing.T, m *spreadsheetModel, index int) {
 	layout := m.computeSheetTabLayout(m.sheetTabStart)
 	for _, hit := range layout.hits {
 		if hit.index == index {
-			m.Update(mouseEvent{X: hit.start + 2, Y: m.sheetTabRow(), Action: mousePress, Button: mouseLeft})
+			m.Update(mouseEvent{X: hit.start + 1, Y: m.sheetTabRow(), Action: mousePress, Button: mouseLeft})
 			return
 		}
 	}
@@ -55,7 +55,7 @@ func clickSheetTabChevron(t *testing.T, m *spreadsheetModel, next bool) {
 	if start < 0 {
 		t.Fatalf("no %s chevron in layout %+v", map[bool]string{true: "next", false: "prev"}[next], layout)
 	}
-	m.Update(mouseEvent{X: start + 2, Y: m.sheetTabRow(), Action: mousePress, Button: mouseLeft})
+	m.Update(mouseEvent{X: start + 1, Y: m.sheetTabRow(), Action: mousePress, Button: mouseLeft})
 }
 
 func TestSpreadsheetSheetTabsRenderAndKeyboardMouseAgree(t *testing.T) {
@@ -63,16 +63,16 @@ func TestSpreadsheetSheetTabsRenderAndKeyboardMouseAgree(t *testing.T) {
 	addSheetsAndReload(t, m, service, path, "Beta", "Gamma")
 
 	line := sheetTabLine(t, m)
-	if !strings.Contains(line, "[ Sheet1 ]") || !strings.Contains(line, "  Beta  ") || !strings.Contains(line, "  Gamma  ") {
+	if !strings.Contains(line, "▶ Sheet1") || !strings.Contains(line, "  Beta  ") || !strings.Contains(line, "  Gamma  ") {
 		t.Fatalf("tab row does not show all sheets with the active bracketed: %q", line)
 	}
 
 	clickSheetTabHit(t, m, 1)
-	if m.sheet != 1 || !strings.Contains(sheetTabLine(t, m), "[ Beta ]") {
+	if m.sheet != 1 || !strings.Contains(sheetTabLine(t, m), "▶ Beta") {
 		t.Fatalf("mouse click did not select Beta: sheet=%d tab=%q", m.sheet, sheetTabLine(t, m))
 	}
 	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
-	if m.sheet != 2 || !strings.Contains(sheetTabLine(t, m), "[ Gamma ]") {
+	if m.sheet != 2 || !strings.Contains(sheetTabLine(t, m), "▶ Gamma") {
 		t.Fatalf("Tab did not select Gamma: sheet=%d tab=%q", m.sheet, sheetTabLine(t, m))
 	}
 	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
@@ -91,7 +91,7 @@ func TestSpreadsheetSheetTabsOverflowKeepsActiveVisible(t *testing.T) {
 	driveSheet(t, m, tea.WindowSizeMsg{Width: 40, Height: 20})
 
 	line := sheetTabLine(t, m)
-	if !strings.Contains(line, "[ Sheet1 ]") || !strings.Contains(line, ">") {
+	if !strings.Contains(line, "▶ Sheet1") || !strings.Contains(line, ">") {
 		t.Fatalf("overflow tab row should show the active tab and a next chevron: %q", line)
 	}
 	for want := 1; want <= 4; want++ {
@@ -99,7 +99,7 @@ func TestSpreadsheetSheetTabsOverflowKeepsActiveVisible(t *testing.T) {
 		if m.sheet != want {
 			t.Fatalf("next chevron expected sheet %d, got %d", want, m.sheet)
 		}
-		if line := sheetTabLine(t, m); !strings.Contains(line, "[ "+m.book.Sheets[want].Name+" ]") {
+		if line := sheetTabLine(t, m); !strings.Contains(line, "▶ "+m.book.Sheets[want].Name) {
 			t.Fatalf("active tab %q not visible after chevron: %q", m.book.Sheets[want].Name, line)
 		}
 	}
@@ -108,7 +108,7 @@ func TestSpreadsheetSheetTabsOverflowKeepsActiveVisible(t *testing.T) {
 		t.Fatalf("prev chevron expected sheet 3, got %d", m.sheet)
 	}
 	driveSheet(t, m, tea.WindowSizeMsg{Width: 30, Height: 20})
-	if line := sheetTabLine(t, m); !strings.Contains(line, "[ FourthQuarter ]") {
+	if line := sheetTabLine(t, m); !strings.Contains(line, "▶ FourthQuarter") {
 		t.Fatalf("active tab lost on narrow resize: %q", line)
 	}
 }
@@ -120,11 +120,11 @@ func TestSpreadsheetSheetTabsTruncateLongNames(t *testing.T) {
 	driveSheet(t, m, tea.WindowSizeMsg{Width: 30, Height: 20})
 
 	line := sheetTabLine(t, m)
-	if !strings.Contains(line, "[ AveryLongSheetN… ]") || !strings.Contains(line, ">") {
+	if !strings.Contains(line, "▶ AveryLongSheetN…") || !strings.Contains(line, ">") {
 		t.Fatalf("long active name should truncate with an overflow cue: %q", line)
 	}
 	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
-	if line := sheetTabLine(t, m); !strings.Contains(line, "[ Other ]") {
+	if line := sheetTabLine(t, m); !strings.Contains(line, "▶ Other") {
 		t.Fatalf("active tab not identifiable after switching from a long name: %q", line)
 	}
 }
@@ -197,7 +197,7 @@ func TestSpreadsheetFindJumpActivatesSheetTab(t *testing.T) {
 	if m.sheet != 1 || m.row != 0 || m.column != 0 {
 		t.Fatalf("Find jump expected sheet 1 at A1, got sheet=%d row=%d col=%d", m.sheet, m.row, m.column)
 	}
-	if line := sheetTabLine(t, m); !strings.Contains(line, "[ Second ]") {
+	if line := sheetTabLine(t, m); !strings.Contains(line, "▶ Second") {
 		t.Fatalf("Find jump did not activate the Second tab: %q", line)
 	}
 }
@@ -213,7 +213,7 @@ func TestSpreadsheetDeleteSheetLeavesCorrectTabActive(t *testing.T) {
 		t.Fatalf("deleting the middle sheet should leave Third active: sheets=%#v active=%d",
 			m.book.Sheets, m.sheet)
 	}
-	if line := sheetTabLine(t, m); !strings.Contains(line, "[ Third ]") || strings.Contains(line, "Second") {
+	if line := sheetTabLine(t, m); !strings.Contains(line, "▶ Third") || strings.Contains(line, "Second") {
 		t.Fatalf("tab row after deletion: %q", line)
 	}
 	stored, err := service.Get(context.Background(), path)
@@ -229,7 +229,7 @@ func TestSpreadsheetDeleteSheetLeavesCorrectTabActive(t *testing.T) {
 	if len(m.book.Sheets) != 1 || m.sheet != 0 || m.book.Sheets[0].Name != "Sheet1" {
 		t.Fatalf("deleting the last sheet should leave Sheet1 active: sheets=%#v active=%d", m.book.Sheets, m.sheet)
 	}
-	if line := sheetTabLine(t, m); !strings.Contains(line, "[ Sheet1 ]") {
+	if line := sheetTabLine(t, m); !strings.Contains(line, "▶ Sheet1") {
 		t.Fatalf("tab row after last deletion: %q", line)
 	}
 }
@@ -238,7 +238,7 @@ func TestSpreadsheetSheetTabSwitchResetsDoubleClickTracking(t *testing.T) {
 	m, service, _, path := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "first"}}})
 	addSheetsAndReload(t, m, service, path, "Second")
 
-	clickA1 := mouseEvent{X: m.rowHeaderWidth() + 3, Y: 4, Action: mousePress, Button: mouseLeft}
+	clickA1 := mouseEvent{X: m.rowHeaderWidth() + 3, Y: 5, Action: mousePress, Button: mouseLeft}
 	m.Update(clickA1)
 	if m.editing {
 		t.Fatal("single click unexpectedly started editing")
@@ -270,7 +270,7 @@ func TestSpreadsheetSheetTabsResetWindowWhenWidened(t *testing.T) {
 		t.Fatalf("widening to fit all tabs should reset the window start, got %d", m.sheetTabStart)
 	}
 	line := sheetTabLine(t, m)
-	if !strings.Contains(line, "  Sheet1  ") || !strings.Contains(line, "  Beta  ") || !strings.Contains(line, "[ Gamma ]") {
+	if !strings.Contains(line, "  Sheet1  ") || !strings.Contains(line, "  Beta  ") || !strings.Contains(line, "▶ Gamma") {
 		t.Fatalf("all tabs should render once they fit: %q", line)
 	}
 	clickSheetTabHit(t, m, 0)

@@ -478,9 +478,14 @@ func (m *imageModel) formLines() []string {
 		if m.errField >= 0 && m.err != "" {
 			lines = append(lines[:m.errField+2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[m.errField+2:]...)...)
 		}
-		if m.height == 10 {
-			lines = []string{"X: " + m.fields[0].View() + "  Y: " + m.fields[1].View(),
+		if m.height < 13 {
+			compact := []string{"X: " + m.fields[0].View() + "  Y: " + m.fields[1].View(),
 				"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View(), buttons}
+			if m.errField >= 0 && m.err != "" {
+				at := m.errField/2 + 1
+				compact = append(compact[:at], append([]string{fieldErrorLine(m.err, m.theme)}, compact[at:]...)...)
+			}
+			return compact
 		}
 		return lines
 	case imageResize:
@@ -596,7 +601,7 @@ func (m *imageModel) viewContent() string {
 	spec := focusedFrame(frameTitle(img.Path()), unsavedState(m.session.Dirty()), fmt.Sprintf("%dx%d", b.Dx(), b.Dy()))
 	if m.helpState.open {
 		title, defs := m.imageBindings()
-		view := chromeLayout(m.width, m.height, header, m.imageStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), m.theme.Muted.Render(ansi.Truncate(sanitizeTerminalLine(m.status), m.width, "...")), spec, m.theme)
+		view := chromeLayout(m.width, m.height, header, m.imageStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), m.theme.Muted.Render(ansi.Truncate(sanitizeTerminalLine(m.status), m.width, "...")), "", spec, m.theme)
 		if m.graphicsUsed {
 			view = repaintImageFrame(view, m.frame)
 		}
@@ -640,7 +645,7 @@ func (m *imageModel) viewContent() string {
 	} else {
 		status = m.theme.Muted.Render(status)
 	}
-	view := chromeLayout(m.width, m.height, header, help, strings.Join(content, "\n"), status, spec, m.theme)
+	view := chromeLayout(m.width, m.height, header, help, strings.Join(content, "\n"), status, "", spec, m.theme)
 	if m.previewGraphics && m.preview != "" && !m.quitting {
 		lines := strings.Split(view, "\n")
 		top := 4 + len(m.formLines())

@@ -1404,21 +1404,7 @@ func (s *documentsScreen) editorView(header string) string {
 		if len(lines) > s.body.Height {
 			lines = lines[:s.body.Height]
 		}
-		for i, line := range lines {
-			lines[i] = runewidth.Truncate(line, max(outlineWidth-2, 1), "…")
-		}
-		outlineHeight := s.body.Height
-		if s.prompt != promptNone {
-			outlineHeight++
-		}
-		outlinePane := lipgloss.NewStyle().
-			Width(outlineWidth-1).
-			Height(outlineHeight).
-			Border(lipgloss.NormalBorder(), false, true, false, false).
-			BorderForeground(s.theme.UnfocusedBorder).
-			PaddingRight(1).
-			Render(strings.Join(lines, "\n"))
-		renderedPane = lipgloss.JoinHorizontal(lipgloss.Top, outlinePane, content.String())
+		renderedPane = lipgloss.JoinHorizontal(lipgloss.Top, outlinePane(lines, outlineWidth, s.theme), content.String())
 	} else {
 		renderedPane = content.String()
 	}
@@ -1426,7 +1412,7 @@ func (s *documentsScreen) editorView(header string) string {
 	if s.find.active {
 		status = s.find.view(s.body.MatchCount(), s.body.ActiveMatch(), s.width)
 	}
-	return chromeLayout(s.width, s.height, header, shortcuts, renderedPane, status, s.documentFrameSpec(), s.theme)
+	return chromeLayout(s.width, s.height, header, shortcuts, renderedPane, status, "", s.documentFrameSpec(), s.theme)
 }
 
 func (s *documentsScreen) editorOutline() []document.Section {

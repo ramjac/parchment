@@ -953,12 +953,12 @@ func TestSpreadsheetUpdateMouseMsg(t *testing.T) {
 
 	// 1. Left mouse click on cell grid while browsing
 	m.row, m.column = 0, 0
-	// Grid starts at Y=4. Row offset 0 means Y=4 is row 0, Y=5 is row 1.
+	// Grid data rows start at Y=5. Row offset 0 means Y=5 is row 0, Y=6 is row 1.
 	// X: rowHeaderWidth is len(" 1")+1 = 2+1 = 3. gridX = X - 2.
 	// Header end is X = 2 + rowHeaderWidth() + 1 = 6. Column 0 is at X=6..17, Column 1 starts at X=19.
 	mouseGridMsg := mouseEvent{
 		X:      20,
-		Y:      5,
+		Y:      6,
 		Action: mousePress,
 		Button: mouseLeft,
 	}
@@ -969,20 +969,20 @@ func TestSpreadsheetUpdateMouseMsg(t *testing.T) {
 
 	// 2. Mouse click ignored if pending
 	m.pending = true
-	m.Update(mouseEvent{X: 20, Y: 4, Action: mousePress, Button: mouseLeft})
+	m.Update(mouseEvent{X: 20, Y: 5, Action: mousePress, Button: mouseLeft})
 	if m.row != 1 || m.column != 1 {
 		t.Fatalf("mouse click should be ignored when pending")
 	}
 	m.pending = false
 
-	// 3. Mouse click while editing on formula bar (Y=1)
+	// 3. Mouse click while editing on formula bar (Y=2)
 	driveSheet(t, m, sheetKey("enter"))
 	if !m.editing {
 		t.Fatal("expected editing mode")
 	}
 	mouseFormulaMsg := mouseEvent{
 		X:      15,
-		Y:      1,
+		Y:      2,
 		Action: mousePress,
 		Button: mouseLeft,
 	}
@@ -1149,8 +1149,8 @@ func TestSpreadsheetViewEditingAndHelp(t *testing.T) {
 		t.Fatal("expected model to be in editing mode")
 	}
 	view := m.View().Content
-	if !strings.Contains(view, "A1 >") {
-		t.Fatalf("editing formula bar missing prompt:\n%s", view)
+	if !strings.Contains(view, " A1 │ ") {
+		t.Fatalf("editing formula bar missing cell reference:\n%s", view)
 	}
 	if !strings.Contains(view, "Enter stage cell") {
 		t.Fatalf("editing help string missing:\n%s", view)
@@ -1183,14 +1183,14 @@ func TestSpreadsheetViewMultipleSheetsTitle(t *testing.T) {
 	}
 	driveSheet(t, m, sheetKey("r"))
 	view := m.View().Content
-	if !strings.Contains(view, "— Sheet1") {
-		t.Fatalf("multi-sheet title missing sheet suffix:\n%s", view)
+	if !strings.Contains(view, "▶ Sheet1") {
+		t.Fatalf("multi-sheet tab footer missing active sheet:\n%s", view)
 	}
 
 	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
 	view2 := m.View().Content
-	if !strings.Contains(view2, "— CustomSheet") {
-		t.Fatalf("switched sheet title missing '— CustomSheet':\n%s", view2)
+	if !strings.Contains(view2, "▶ CustomSheet") {
+		t.Fatalf("switched sheet tab footer missing 'CustomSheet':\n%s", view2)
 	}
 }
 
@@ -1346,7 +1346,7 @@ func TestSpreadsheetUpdateMouseMsgEdgeCases(t *testing.T) {
 func TestSpreadsheetDoubleClickEditsSelectedCell(t *testing.T) {
 	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "existing"}}})
 	msg := mouseEvent{
-		X: m.rowHeaderWidth() + 3, Y: 4, Action: mousePress, Button: mouseLeft,
+		X: m.rowHeaderWidth() + 3, Y: 5, Action: mousePress, Button: mouseLeft,
 	}
 	m.Update(msg)
 	if m.editing {
@@ -1413,12 +1413,12 @@ func TestSpreadsheetView_HeaderAndStatus(t *testing.T) {
 	}
 	driveSheet(t, m, sheetKey("r"))
 	viewMulti := m.View().Content
-	if !strings.Contains(viewMulti, "— Sheet1") {
-		t.Fatalf("multi-sheet workbook should append sheet suffix '— Sheet1', view:\n%s", viewMulti)
+	if !strings.Contains(viewMulti, "▶ Sheet1") {
+		t.Fatalf("multi-sheet workbook should mark active sheet in tab footer, view:\n%s", viewMulti)
 	}
 	viewLines := strings.Split(viewMulti, "\n")
-	if !strings.Contains(viewLines[3], "— Sheet1") {
-		t.Fatalf("multi-sheet frame title missing sheet suffix: %q", viewLines[3])
+	if strings.Contains(viewLines[3], "— Sheet1") {
+		t.Fatalf("frame title should not duplicate the sheet name: %q", viewLines[3])
 	}
 	statusLine := viewLines[len(viewLines)-1]
 	if !strings.Contains(statusLine, "2×2") {
@@ -1426,8 +1426,8 @@ func TestSpreadsheetView_HeaderAndStatus(t *testing.T) {
 	}
 	driveSheet(t, m, sheetKey("tab"))
 	viewLines = strings.Split(m.View().Content, "\n")
-	if !strings.Contains(viewLines[3], "— Sheet2") {
-		t.Fatalf("frame title did not follow active sheet: %q", viewLines[3])
+	if !strings.Contains(viewLines[len(viewLines)-2], "▶ Sheet2") {
+		t.Fatalf("tab footer did not follow active sheet: %q", viewLines[len(viewLines)-2])
 	}
 }
 
@@ -1446,8 +1446,8 @@ func TestSpreadsheetView_EditingAndHelp(t *testing.T) {
 		t.Fatal("expected model to enter editing state")
 	}
 	viewEditing := m.View().Content
-	if !strings.Contains(viewEditing, "A1 >") {
-		t.Fatalf("expected editing formula bar prompt 'A1 >', got:\n%s", viewEditing)
+	if !strings.Contains(viewEditing, " A1 │ ") {
+		t.Fatalf("expected editing formula bar with cell reference, got:\n%s", viewEditing)
 	}
 	if !strings.Contains(viewEditing, "Enter stage cell") {
 		t.Fatalf("expected editing help text, got:\n%s", viewEditing)
@@ -1470,8 +1470,8 @@ func TestSpreadsheetView_CustomSheetNameAndEmptyPath(t *testing.T) {
 	// Case 1: Single sheet with custom name (not "Sheet1")
 	m.book.Sheets[0].Name = "CustomName"
 	viewCustomSheet := m.View().Content
-	if !strings.Contains(viewCustomSheet, "— CustomName") {
-		t.Fatalf("expected title to contain '— CustomName', got:\n%s", viewCustomSheet)
+	if !strings.Contains(viewCustomSheet, "▶ CustomName") {
+		t.Fatalf("expected tab footer to mark active 'CustomName', got:\n%s", viewCustomSheet)
 	}
 
 	// Case 2: Empty path
@@ -1585,5 +1585,18 @@ func TestSpreadsheetTUI_InsertShortcutsAreBuffered(t *testing.T) {
 	}
 	if len(stored.Sheets[0].Rows) != 3 || len(stored.Sheets[0].Rows[0]) != 2 {
 		t.Fatalf("saved workbook missed buffered insertions: %#v", stored.Sheets[0].Rows)
+	}
+}
+
+func TestSpreadsheetFormulaBarClickOpensCellForEdit(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "existing"}}})
+	m.Update(mouseEvent{X: 10, Y: 2, Action: mousePress, Button: mouseLeft})
+	if !m.editing || m.input.Value() != "existing" {
+		t.Fatalf("formula bar click did not open cell for edit: editing=%t input=%q", m.editing, m.input.Value())
+	}
+	m.input.SetValue("existing")
+	m.Update(mouseEvent{X: 7, Y: 2, Action: mousePress, Button: mouseLeft})
+	if m.input.Position() != 1 {
+		t.Fatalf("formula bar click while editing set cursor to %d, want 1", m.input.Position())
 	}
 }

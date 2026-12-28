@@ -96,3 +96,38 @@ func TestFormatCountGroupsThousands(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderFrameTruncatesOverflowToHeight(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
+	theme := tuitheme.Resolve(config.Theme{Mode: "dark"})
+	view := renderFrame("l1\nl2\nl3\nl4\nl5", 20, 3, focusedFrame("a.md", "", "1/2"), theme)
+	lines := strings.Split(ansi.Strip(view), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("frame height = %d lines, want 3:\n%s", len(lines), view)
+	}
+	if !strings.HasPrefix(lines[2], "└") || !strings.HasSuffix(lines[2], "1/2 ┘") {
+		t.Errorf("bottom border missing after truncation: %q", lines[2])
+	}
+}
+
+func TestOutlinePaneKeepsLongHeadingsOnOneRow(t *testing.T) {
+	previous := terminalColorProfile
+	terminalColorProfile = colorprofile.TrueColor
+	t.Cleanup(func() { terminalColorProfile = previous })
+	theme := tuitheme.Resolve(config.Theme{Mode: "dark"})
+	rendered := outlinePane([]string{"Outline", "› A Very Long Heading That Exceeds The Pane"}, 26, theme)
+	lines := strings.Split(ansi.Strip(rendered), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("outline pane wrapped a heading:\n%s", rendered)
+	}
+	for _, line := range lines {
+		if len([]rune(line)) != 26 {
+			t.Errorf("outline row width = %d, want 26: %q", len([]rune(line)), line)
+		}
+	}
+	if !strings.HasSuffix(lines[1], "… │") {
+		t.Errorf("long heading should be truncated with an ellipsis: %q", lines[1])
+	}
+}

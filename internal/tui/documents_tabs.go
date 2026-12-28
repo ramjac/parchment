@@ -37,11 +37,14 @@ func (s *documentsScreen) tabLabel() string {
 }
 
 func (s *documentsScreen) withTabs(header string) string {
-	tabs := "  ·  " + s.tabLabel()
-	if s.width > 0 && ansi.StringWidth(header)+ansi.StringWidth(tabs) > s.width {
-		header = ansi.Truncate(header, max(s.width-ansi.StringWidth(tabs), 1), "…")
+	switch {
+	case s.reading:
+		return appendTabs(header, s.width, "[Preview] Edit", styledTabLabel("[Preview]", "Edit", true, s.theme))
+	case s.editUnavailable != "":
+		return appendTabs(header, s.width, "[Edit unavailable] Preview", styledTabLabel("[Edit unavailable]", "Preview", true, s.theme))
+	default:
+		return appendTabs(header, s.width, "[Edit] Preview", styledTabLabel("[Edit]", "Preview", true, s.theme))
 	}
-	return header + tabs
 }
 
 // toggleTab switches between the Edit and Preview tabs, preserving editor

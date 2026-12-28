@@ -1071,11 +1071,11 @@ func (m Model) viewContent() string {
 	case stagePresentation:
 		return m.deck.View().Content
 	}
-	header = withEditPreviewTabs(header, m.width, !m.previewing)
+	header = withEditPreviewTabs(header, m.width, !m.previewing, m.theme)
 	if m.helpState.open {
 		title, defs := m.noteBindings()
 		status := m.statusLine()
-		return chromeLayout(m.width, m.height, header, m.noteStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.noteFrameSpec(), m.theme)
+		return chromeLayout(m.width, m.height, header, m.noteStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, "", m.noteFrameSpec(), m.theme)
 	}
 	if m.previewing {
 		content := m.preview.View()
@@ -1086,7 +1086,7 @@ func (m Model) viewContent() string {
 		if m.find.visible {
 			status = m.find.view(len(m.previewMatches), m.previewMatch, m.width)
 		}
-		return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, m.noteFrameSpec(), m.theme)
+		return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, "", m.noteFrameSpec(), m.theme)
 	}
 	content := m.bodyInput.View()
 	if m.pdfPrompt != promptNone {
@@ -1096,22 +1096,32 @@ func (m Model) viewContent() string {
 	if m.find.active {
 		status = m.findStatus(m.width)
 	}
-	return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, m.noteFrameSpec(), m.theme)
+	return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, "", m.noteFrameSpec(), m.theme)
 }
 
 func (m Model) tooSmall() bool { return m.width < 40 || m.height < 10 }
 
-func chromeLayout(width, height int, header, shortcuts, content, status string, spec frameSpec, th tuitheme.Theme) string {
+func chromeLayout(width, height int, header, shortcuts, content, status, footer string, spec frameSpec, th tuitheme.Theme) string {
 	chromeRows := lipgloss.Height(header) + lipgloss.Height(status)
+	if footer != "" {
+		chromeRows += lipgloss.Height(footer)
+	}
 	if shortcuts != "" {
 		chromeRows += lipgloss.Height(shortcuts)
 	}
 	paneHeight := max(height-chromeRows-2, 1)
 	pane := renderFrame(content, width, paneHeight+2, spec, th)
-	if shortcuts == "" {
-		return header + "\n" + pane + "\n" + status
+	var b strings.Builder
+	b.WriteString(header)
+	if shortcuts != "" {
+		b.WriteString("\n" + shortcuts)
 	}
-	return header + "\n" + shortcuts + "\n" + pane + "\n" + status
+	b.WriteString("\n" + pane)
+	if footer != "" {
+		b.WriteString("\n" + footer)
+	}
+	b.WriteString("\n" + status)
+	return b.String()
 }
 
 func (m Model) noteFrameSpec() frameSpec {

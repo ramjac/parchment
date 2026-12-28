@@ -1154,7 +1154,7 @@ func (s *documentsScreen) documentView(header string) string {
 	if s.helpState.open {
 		title, defs := s.documentBindings()
 		status := ansi.Truncate(s.statusLine(), max(s.width, 1), "…")
-		return chromeLayout(s.width, s.height, s.withTabs(header), s.documentStrip(), s.helpState.view(defs, title, s.width, s.height, s.theme), status, s.documentFrameSpec(), s.theme)
+		return chromeLayout(s.width, s.height, s.withTabs(header), s.documentStrip(), s.helpState.view(defs, title, s.width, s.height, s.theme), status, "", s.documentFrameSpec(), s.theme)
 	}
 	if s.showChanges {
 		return s.viewChanges(header)

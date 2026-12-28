@@ -35,10 +35,12 @@ func unsavedState(dirty bool) string {
 
 // renderFrame draws content inside a bordered frame of exactly width by
 // height cells, placing the spec's title, state, and counter in the borders.
-// Border text is measured by display width; when space runs short the state
-// goes first, then the counter, then the title is shortened with an
-// ellipsis. At least one border character remains between the corners and
-// any text.
+// Content taller than the frame is truncated so the frame always occupies
+// exactly height rows; callers size their content to the pane instead of
+// relying on overflow. Border text is measured by display width; when space
+// runs short the state goes first, then the counter, then the title is
+// shortened with an ellipsis. At least one border character remains between
+// the corners and any text.
 func renderFrame(content string, width, height int, spec frameSpec, th tuitheme.Theme) string {
 	if width < 4 || height < 2 {
 		return ansi.Truncate(content, max(width, 0), "…")
@@ -111,7 +113,7 @@ func renderFrame(content string, width, height int, spec frameSpec, th tuitheme.
 	rows := strings.Split(content, "\n")
 	lines := make([]string, 0, height)
 	lines = append(lines, top.String())
-	for i := 0; i < max(height-2, len(rows)); i++ {
+	for i := 0; i < height-2; i++ {
 		var row string
 		if i < len(rows) {
 			row = rows[i]
