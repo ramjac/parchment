@@ -38,7 +38,7 @@ func driveSheet(t *testing.T, m *spreadsheetModel, message tea.Msg) tea.Msg {
 			for _, inner := range result {
 				run(inner)
 			}
-		case nil:
+		case activityTickMsg, nil:
 		case tea.QuitMsg:
 			last = result
 		default:
@@ -109,7 +109,7 @@ func newSheetModel(t *testing.T, rows [][]spreadsheet.Cell) (*spreadsheetModel, 
 
 	m := newSpreadsheetModel(service, book.Path, Theme{}, 10)
 	driveSheet(t, m, tea.WindowSizeMsg{Width: 100, Height: 20})
-	if msg := m.Init()(); msg != nil {
+	if msg := firstCmdMsg(m.Init()); msg != nil {
 		driveSheet(t, m, msg)
 	}
 	if !m.loaded || m.pending {
@@ -195,8 +195,8 @@ func TestSpreadsheetClipboardFailuresKeepInternalCopy(t *testing.T) {
 	}
 	driveSheet(t, m, sheetKey("down"))
 	driveSheet(t, m, sheetKey("P"))
-	if !strings.Contains(m.errMessage, "unavailable") {
-		t.Fatalf("read failure not reported: %q", m.errMessage)
+	if !strings.Contains(m.activity.View(), "unavailable") {
+		t.Fatalf("read failure not reported: %q", m.activity.View())
 	}
 	driveSheet(t, m, sheetKey("p"))
 	if got := m.cell(1, 0).Value; got != "source" {
@@ -497,7 +497,7 @@ func TestSpreadsheetAutosaveRestartsAroundPDFExport(t *testing.T) {
 	if cmd == nil || !m.pending || m.autosaveActive {
 		t.Fatal("export did not pause autosave")
 	}
-	message := cmd().(spreadsheetPDFExportedMsg)
+	message := firstCmdMsg(cmd).(spreadsheetPDFExportedMsg)
 	m.spreadsheetPDFExported(message)
 	if m.pdfPrompt != promptPDFOverwrite || !m.autosaveActive {
 		t.Fatalf("overwrite prompt state: prompt=%v autosave=%v", m.pdfPrompt, m.autosaveActive)
@@ -579,8 +579,8 @@ func TestSpreadsheetInvalidFormulaKeepsDraft(t *testing.T) {
 			driveSheet(t, m, sheetKey("enter"))
 			driveSheet(t, m, sheetKey("=B1+"))
 			driveSheet(t, m, sheetKey(key))
-			if !m.editing || m.row != 0 || m.column != 1 || m.input.Value() != "=B1+" || !m.dirty() || !strings.Contains(m.errMessage, "Edit failed") {
-				t.Fatalf("state after invalid formula: editing %t dirty %t draft %q err %q", m.editing, m.dirty(), m.input.Value(), m.errMessage)
+			if !m.editing || m.row != 0 || m.column != 1 || m.input.Value() != "=B1+" || !m.dirty() || !strings.Contains(m.activity.View(), "Edit failed") {
+				t.Fatalf("state after invalid formula: editing %t dirty %t draft %q err %q", m.editing, m.dirty(), m.input.Value(), m.activity.View())
 			}
 			if got := storedCell(t, service, id, 1, 2); got != (spreadsheet.Cell{}) {
 				t.Fatalf("invalid formula was stored: %#v", got)
@@ -701,8 +701,8 @@ func TestSpreadsheetCloseReportsRecoveryCleanupFailure(t *testing.T) {
 	if _, ok := msg.(tea.QuitMsg); ok {
 		t.Fatal("spreadsheet quit despite recovery cleanup failure")
 	}
-	if !strings.Contains(m.errMessage, "disk is read-only") {
-		t.Fatalf("cleanup error was not shown: %q", m.errMessage)
+	if !strings.Contains(m.activity.View(), "disk is read-only") {
+		t.Fatalf("cleanup error was not shown: %q", m.activity.View())
 	}
 	if _, found, err := repository.LoadRecovery(context.Background(), path); err != nil || found {
 		t.Fatalf("unexpected recovery draft state: found %t, err %v", found, err)
@@ -807,12 +807,12 @@ func TestSpreadsheetCancelIgnoresLateResult(t *testing.T) {
 		t.Fatal("reload not pending")
 	}
 	driveSheet(t, m, sheetKey("esc"))
-	if m.pending || m.status != "Cancelled" {
-		t.Fatalf("after esc: pending %t status %q", m.pending, m.status)
+	if m.pending || !strings.Contains(m.activity.View(), "Cancelled") {
+		t.Fatalf("after esc: pending %t activity %q", m.pending, m.activity.View())
 	}
 	m.Update(spreadsheetLoadedMsg{seq: m.seq - 1, err: context.Canceled})
 	_ = cmd
-	if m.errMessage != "" || m.status != "Cancelled" || !m.loaded {
+	if m.errMessage != "" || !strings.Contains(m.activity.View(), "Cancelled") || !m.loaded {
 		t.Fatalf("late result changed state: status %q err %q", m.status, m.errMessage)
 	}
 
@@ -828,8 +828,8 @@ func TestSpreadsheetCancelledContextReportsCancelled(t *testing.T) {
 	cancel()
 	m.newOperationContext = func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) }
 	driveSheet(t, m, sheetKey("r"))
-	if m.pending || m.errMessage != "" || m.status != "Cancelled" {
-		t.Fatalf("cancelled load: pending %t status %q err %q", m.pending, m.status, m.errMessage)
+	if m.pending || m.errMessage != "" || !strings.Contains(m.activity.View(), "Cancelled") {
+		t.Fatalf("cancelled load: pending %t activity %q err %q", m.pending, m.activity.View(), m.errMessage)
 	}
 }
 
@@ -837,9 +837,9 @@ func TestSpreadsheetLoadErrorAllowsRetryAndQuit(t *testing.T) {
 	repository := newTestRepository(t)
 	m := newSpreadsheetModel(spreadsheet.NewService(repository, 10), filepath.Join(t.TempDir(), "missing.md"), Theme{}, 10)
 	driveSheet(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
-	driveSheet(t, m, m.Init()())
-	if m.loaded || m.errMessage == "" || !strings.Contains(m.View().Content, "Error:") {
-		t.Fatalf("load error not shown: %q\n%s", m.errMessage, m.View().Content)
+	driveSheet(t, m, firstCmdMsg(m.Init()))
+	if m.loaded || m.activity.View() == "" || !strings.Contains(m.View().Content, "Error:") {
+		t.Fatalf("load error not shown: %q\n%s", m.activity.View(), m.View().Content)
 	}
 	if msg := driveSheet(t, m, sheetKey("enter")); msg != nil || m.editing {
 		t.Fatal("editing allowed without a loaded spreadsheet")
@@ -918,9 +918,9 @@ func TestSpreadsheetUpdateAsyncMessages(t *testing.T) {
 	m.pending = true
 	saveErrMsg := spreadsheetSavedMsg{seq: 11, err: errors.New("disk write failure")}
 	model, cmd = m.Update(saveErrMsg)
-	if cmd != nil || m.pending || !strings.Contains(m.errMessage, "disk write failure") {
-		t.Fatalf("spreadsheetSavedMsg error handled incorrectly: pending=%t, errMessage=%q",
-			m.pending, m.errMessage)
+	if cmd != nil || m.pending || !strings.Contains(m.activity.View(), "disk write failure") {
+		t.Fatalf("spreadsheetSavedMsg error handled incorrectly: pending=%t, activity=%q",
+			m.pending, m.activity.View())
 	}
 
 	// 4. spreadsheetHistoryMsg seq mismatch
@@ -933,8 +933,8 @@ func TestSpreadsheetUpdateAsyncMessages(t *testing.T) {
 	// 5. spreadsheetHistoryMsg with error
 	m.seq = 13
 	model, cmd = m.Update(spreadsheetHistoryMsg{seq: 13, err: errors.New("nothing to undo")})
-	if cmd != nil || !strings.Contains(m.errMessage, "History failed: nothing to undo") {
-		t.Fatalf("spreadsheetHistoryMsg error handled incorrectly: cmd=%v, errMessage=%q", cmd, m.errMessage)
+	if cmd != nil || !strings.Contains(m.activity.View(), "History failed: nothing to undo") {
+		t.Fatalf("spreadsheetHistoryMsg error handled incorrectly: cmd=%v, activity=%q", cmd, m.activity.View())
 	}
 
 	// 6. spreadsheetHistoryMsg success
@@ -1232,11 +1232,12 @@ func TestSpreadsheetUpdateLoadedMsg(t *testing.T) {
 		Sheets:   []spreadsheet.Sheet{{Name: "Sheet1", Rows: [][]spreadsheet.Cell{{{Value: "New"}}}}},
 	}
 	model, cmd := m.Update(spreadsheetLoadedMsg{seq: 5, book: book})
-	if model != m || cmd != nil {
-		t.Fatalf("expected (m, nil), got model=%v, cmd=%v", model, cmd)
+	if model != m {
+		t.Fatalf("expected model %v, got %v", m, model)
 	}
-	if m.status != "Reloaded" || m.loadedStatus != "" {
-		t.Fatalf("expected status 'Reloaded', got status=%q, loadedStatus=%q", m.status, m.loadedStatus)
+	_ = cmd
+	if !strings.Contains(m.activity.View(), "Reloaded") || m.loadedStatus != "" {
+		t.Fatalf("expected activity 'Reloaded', got %q, loadedStatus=%q", m.activity.View(), m.loadedStatus)
 	}
 	if m.pending {
 		t.Fatalf("expected pending false")
@@ -1249,8 +1250,8 @@ func TestSpreadsheetUpdateLoadedMsg(t *testing.T) {
 	if model != m || cmd != nil {
 		t.Fatalf("expected (m, nil), got model=%v, cmd=%v", model, cmd)
 	}
-	if !strings.Contains(m.errMessage, "Load failed: spreadsheet not found") {
-		t.Fatalf("expected not found error message, got %q", m.errMessage)
+	if !strings.Contains(m.activity.View(), "Load failed: spreadsheet not found") {
+		t.Fatalf("expected not found error message, got %q", m.activity.View())
 	}
 }
 
@@ -1263,11 +1264,12 @@ func TestSpreadsheetUpdateSavedMsgSuccess(t *testing.T) {
 	book := cloneSpreadsheetState(m.book)
 	book.Sheets[0].Rows[0] = append(book.Sheets[0].Rows[0], spreadsheet.Cell{Value: "saved"})
 	model, cmd := m.Update(spreadsheetSavedMsg{seq: 7, book: book})
-	if model != m || cmd != nil {
-		t.Fatalf("expected (m, nil), got model=%v, cmd=%v", model, cmd)
+	if model != m {
+		t.Fatalf("expected model %v, got %v", m, model)
 	}
-	if m.status != "Saved spreadsheet" {
-		t.Fatalf("expected status 'Saved spreadsheet', got %q", m.status)
+	_ = cmd
+	if !strings.Contains(m.activity.View(), "Saved spreadsheet") {
+		t.Fatalf("expected activity 'Saved spreadsheet', got %q", m.activity.View())
 	}
 	if m.pending || m.dirty() || m.book.Sheets[0].Rows[0][1].Value != "saved" {
 		t.Fatalf("save did not update clean workbook state")

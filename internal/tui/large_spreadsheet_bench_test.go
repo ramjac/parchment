@@ -35,7 +35,7 @@ func BenchmarkLargeSpreadsheet(b *testing.B) {
 	newModel := func(width, height int) *spreadsheetModel {
 		m := newSpreadsheetModel(service, path, Theme{}, 10)
 		_, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: height})
-		if message := m.Init()(); message != nil {
+		if message := firstCmdMsg(m.Init()); message != nil {
 			_, _ = m.Update(message)
 		}
 		if !m.loaded || m.pending || m.errMessage != "" {

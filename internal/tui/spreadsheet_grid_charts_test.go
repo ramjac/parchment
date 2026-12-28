@@ -132,9 +132,9 @@ func TestChartShortcutSelectionCancellationAndConflicts(t *testing.T) {
 			driveSheet(t, m, sheetKey("v"))
 			driveSheet(t, m, sheetKey("right"))
 			driveSheet(t, m, sheetKey("g"))
-			if !spreadsheet.Equal(m.book, before) || !m.selecting || m.charts.mode != chartClosed || m.errMessage == "" {
+			if !spreadsheet.Equal(m.book, before) || !m.selecting || m.charts.mode != chartClosed || m.activity.View() == "" {
 				t.Fatalf("conflicting selection changed workbook or opened form: spans=%+v error=%q",
-					m.book.Sheets[0].Spans, m.errMessage)
+					m.book.Sheets[0].Spans, m.activity.View())
 			}
 		})
 	}
@@ -146,8 +146,8 @@ func TestChartShortcutSelectionCancellationAndConflicts(t *testing.T) {
 		driveSheet(t, m, sheetKey("down"))
 		driveSheet(t, m, sheetKey("g"))
 		if !spreadsheet.Equal(m.book, before) || !m.selecting || m.charts.mode != chartClosed ||
-			!strings.Contains(m.errMessage, "spilled cell") {
-			t.Fatalf("spilled selection was not rejected atomically: %q", m.errMessage)
+			!strings.Contains(m.activity.View(), "spilled cell") {
+			t.Fatalf("spilled selection was not rejected atomically: %q", m.activity.View())
 		}
 	})
 	t.Run("single cell selection", func(t *testing.T) {
@@ -180,4 +180,32 @@ func TestChartShortcutSelectionCancellationAndConflicts(t *testing.T) {
 			t.Fatal("selected existing span did not open its chart")
 		}
 	})
+}
+
+func TestGridChartStaleResultAfterLastChartDeleted(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "2"}}})
+	m.book.Charts = []spreadsheet.Chart{{Type: "bar", Sheet: "Sheet1", PlaceSheet: "Sheet1", PlaceRow: 1, PlaceColumn: 1}}
+	m.gridChartSeq++
+	_ = m.prepareGridCharts()
+	if !m.chartActivity.busy {
+		t.Fatal("grid chart render did not start")
+	}
+	staleSeq := m.gridChartSeq
+	m.book.Charts = nil
+	m.computeValues()
+	if m.gridChartSeq == staleSeq {
+		t.Fatal("recompute did not bump grid chart seq")
+	}
+	driveSheet(t, m, tea.WindowSizeMsg{Width: 100, Height: 20})
+	if m.chartActivity.busy {
+		t.Fatal("chart activity still busy after last chart deleted")
+	}
+	_ = m.prepareGridCharts()
+	if !m.chartActivity.busy {
+		t.Fatal("replacement render did not start")
+	}
+	driveSheet(t, m, spreadsheetGridChartsMsg{seq: staleSeq, charts: map[[2]int][]string{{0, 0}: {"stale"}}, info: nil})
+	if !m.chartActivity.busy || len(m.gridCharts) != 0 {
+		t.Fatalf("stale result stopped newer render or applied charts: busy=%t charts=%v", m.chartActivity.busy, m.gridCharts)
+	}
 }

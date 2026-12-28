@@ -782,8 +782,9 @@ func (s *documentsScreen) save() tea.Cmd {
 	s.pending = true
 	s.errMessage = ""
 	ctx := s.startOperation()
+	tick := s.activity.start("Saving…", "Ctrl+C cancels")
 	service, snapshot, store, path := s.service, s.snapshot, s.recoveryStore, s.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		d, err := service.Save(ctx, snapshot, draft)
 		var cleanupErr error
 		if err == nil && store != nil {
@@ -794,6 +795,7 @@ func (s *documentsScreen) save() tea.Cmd {
 			err: err, cleanupErr: cleanupErr,
 		}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (s *documentsScreen) toggleTracking() tea.Cmd {
@@ -1115,7 +1117,8 @@ func (s *documentsScreen) finishPrompt(kind promptKind, value string) tea.Cmd {
 			return nil
 		}
 		s.pending = true
-		return readImageCommand(s.startOperation(), value)
+		tick := s.activity.start("Loading image…", "Ctrl+C cancels")
+		return tea.Batch(readImageCommand(s.startOperation(), value), tick)
 	case promptPDF:
 		return s.exportPDF(value, false)
 	case promptBreak:
