@@ -867,11 +867,6 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 		s.body.SetTheme(theme)
 		setTextInputStyles(&s.find.input, theme.Chrome, theme.Muted)
 		switch {
-		case s.reading:
-			if s.readerPreambleShown {
-				s.showReaderPreamble()
-			}
-			cmds = append(cmds, s.refreshReader())
 		case s.pagesMode:
 			page, line := s.editPage, s.editPageLine
 			s.pagesMode = false
@@ -880,6 +875,11 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 			}
 			s.editPage, s.editPageLine = max(min(page, len(s.editPages)-1), 0), line
 			s.clampPreviewLine()
+		case s.reading:
+			if s.readerPreambleShown {
+				s.showReaderPreamble()
+			}
+			cmds = append(cmds, s.refreshReader())
 		}
 		if s.embeddedEditor != nil {
 			s.embeddedEditor.theme = theme
