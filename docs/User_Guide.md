@@ -7,14 +7,14 @@ This guide covers the workflows shown in the [example artifacts](../examples/).
 
 ## Install and open files
 
-The [Linux amd64 beta release](https://github.com/ramjac/parchment/releases/tag/v0.5.0-beta.1)
+The [Linux amd64 beta release](https://github.com/ramjac/parchment/releases/tag/v0.6.0-beta.1)
 includes a prebuilt executable. Download and verify it:
 
 ```sh
-curl -fLO https://github.com/ramjac/parchment/releases/download/v0.5.0-beta.1/parchment_v0.5.0-beta.1_linux_amd64.tar.gz
-curl -fLO https://github.com/ramjac/parchment/releases/download/v0.5.0-beta.1/checksums.txt
+curl -fLO https://github.com/ramjac/parchment/releases/download/v0.6.0-beta.1/parchment_v0.6.0-beta.1_linux_amd64.tar.gz
+curl -fLO https://github.com/ramjac/parchment/releases/download/v0.6.0-beta.1/checksums.txt
 sha256sum -c checksums.txt
-tar -xzf parchment_v0.5.0-beta.1_linux_amd64.tar.gz
+tar -xzf parchment_v0.6.0-beta.1_linux_amd64.tar.gz
 mkdir -p "$HOME/.local/bin"
 install -m 755 parchment "$HOME/.local/bin/parchment"
 ```
