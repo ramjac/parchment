@@ -25,6 +25,7 @@ Follow these steps exactly in the course of your review:
 
 3. **Check Compliance and Architecture**
    - Check that the changes comply with the coding style and architectural direction of the repository as described in AGENTS.md and the documentation in the docs directory.
+   - Check that all comments from reviewers have been resolved.
    - Assess if the code is a useful and good change for the repository.
 
 ## Actions Based on Review Outcome

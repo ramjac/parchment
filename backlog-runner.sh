@@ -19,6 +19,7 @@ BLOCKED_FILE=".runner-blocked"       # agent writes a reason here instead of fak
 PR_DESC_FILE=".pr-description.md"     # agent writes the PR description here; runner uses it, then deletes it
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"
 TIMEOUT="${TIMEOUT:-90m}"
+SLUG_TIMEOUT="${SLUG_TIMEOUT:-2m}"   # naming call only; a slow model falls back to the deterministic slug
 LOGS="${LOGS:-$HOME/.cache/backlog-runner/$(basename "$PWD")}"   # outside the repo
 mkdir -p "$LOGS"
 
@@ -50,7 +51,38 @@ push_parent_if_needed() {
 }
 push_parent_if_needed "$parent"
 
-slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-40 | sed 's/-$//'; }
+# Branch slug: a brief description — at most the first four words of the title,
+# with trailing function words dropped so it does not end mid-phrase.
+slug() {
+  local -a words=()
+  read -ra words <<<"$1"
+  (( ${#words[@]} > 4 )) && words=("${words[@]:0:4}")
+  while (( ${#words[@]} > 1 )); do
+    case "${words[-1],,}" in
+      and|or|the|a|an|to|into|of|for|on|in|with|from|by) words=("${words[@]:0:${#words[@]}-1}") ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "${words[*]}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//'
+}
+
+# Descriptive branch suffix: ask the small model for a brief slug based on the
+# task. The task/task-N prefix stays deterministic; only this suffix is
+# model-chosen, so any failure or non-conforming reply falls back to slug.
+branch_slug() {
+  local title="$1" details="$2" out=""
+  out="$(cd "$(mktemp -d)" && timeout "$SLUG_TIMEOUT" crush run -y -q -m "$SMALL_MODEL" \
+    "Suggest a git branch slug for this backlog task. Do not use any tools and do not edit any files. Reply with ONLY the slug: lowercase words joined by hyphens, at most four words, no other text. Example: document-edit-preview-tabs
+
+Task: $title
+
+$(printf '%s' "$details" | head -c 3000)" 2>/dev/null || true)"
+  out="$(printf '%s' "$out" | tr -d '\r' | grep -m1 -v '^[[:space:]]*$' | tr '[:upper:]' '[:lower:]' | sed -E 's/^[^a-z0-9]*//; s/[^a-z0-9-]+$//')"
+  if [[ "$out" =~ ^[a-z0-9]+(-[a-z0-9]+){0,3}$ ]]; then
+    printf '%s' "$out"; return
+  fi
+  slug "$title"
+}
 
 # A description is usable only if it describes the work: both sections present
 # and more than a one-liner. Quality beyond that is the prompt's job.
@@ -86,7 +118,7 @@ while :; do
   details="$(backlog task view "$id" --plain)"
   title="$(sed -n 's/^# [^ ]* - //p' <<<"$details" | head -n1)"; title="${title:-backlog task}"
   task_branch="task/$(tr '[:upper:]' '[:lower:]' <<<"$id")"
-  s="$(slug "$title")"; [[ -n "$s" ]] && task_branch="$task_branch-$s"
+  s="$(branch_slug "$title" "$details")"; [[ -n "$s" ]] && task_branch="$task_branch-$s"
   if git show-ref --verify --quiet "refs/heads/$task_branch"; then
     echo "Branch $task_branch already exists; resolve it before rerunning."; exit 1
   fi
