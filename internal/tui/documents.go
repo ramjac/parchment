@@ -1196,7 +1196,9 @@ func (s *documentsScreen) statusLine() string {
 		redo = "redo available"
 	}
 	message := s.activity.View()
-	if message == "" {
+	if s.pending && s.status == "Cancelling…" {
+		message = s.status
+	} else if message == "" {
 		message = s.status
 		if s.errMessage != "" {
 			message = "Error: " + s.errMessage

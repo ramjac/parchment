@@ -520,6 +520,9 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 	m.applyHistoryAvailability(msg.history)
 	if msg.err != nil {
 		m.errMessage = ""
+		if errors.Is(msg.err, context.Canceled) {
+			return m, m.activity.info("Cancelled")
+		}
 		_ = m.activity.fail(msg.err.Error())
 		if msg.changed {
 			m.stage = stageFailed
@@ -1093,7 +1096,9 @@ func (m Model) statusLine() string {
 		redo = "redo available"
 	}
 	message := m.activity.View()
-	if message == "" {
+	if m.pending && m.status == "Cancelling…" {
+		message = m.status
+	} else if message == "" {
 		message = m.status
 		if m.errMessage != "" {
 			message = "Error: " + m.errMessage

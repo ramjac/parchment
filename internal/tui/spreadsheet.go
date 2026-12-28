@@ -311,6 +311,7 @@ func (m *spreadsheetModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.book.Charts) > 0 {
 			return model, tea.Batch(cmd, m.prepareGridCharts())
 		}
+		m.chartActivity.finish()
 	}
 	return model, cmd
 }
@@ -401,8 +402,8 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case spreadsheetChartFormPreviewRequest:
 		return m, m.prepareChartFormPreview(msg)
 	case spreadsheetGridChartsMsg:
+		m.chartActivity.finishOwned(gridChartOwner(msg.seq))
 		if msg.seq == m.gridChartSeq {
-			m.chartActivity.finish()
 			m.gridCharts = msg.charts
 			m.gridChartInfo = msg.info
 		}

@@ -127,6 +127,9 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishOperation()
 		if msg.err != nil {
 			m.err = ""
+			if errors.Is(msg.err, context.Canceled) {
+				return m, m.activity.info("Cancelled")
+			}
 			m.activity.fail(msg.err.Error())
 			return m, nil
 		}
@@ -551,7 +554,9 @@ func (m *imageModel) viewContent() string {
 		}
 	}
 	status := m.activity.View()
-	if status == "" {
+	if m.pending && m.status == "Cancelling operation" {
+		status = m.status
+	} else if status == "" {
 		status = m.status
 	}
 	if status == "" {
