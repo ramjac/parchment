@@ -259,7 +259,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		switch msg := message.(type) {
 		case presentationAutosaveTickMsg:
-			if msg.session == m.autosaveSession && m.editing {
+			if msg.session == m.autosaveSession && m.editLoaded {
 				return m, m.saveRecovery(msg.session)
 			}
 		case presentationAutosaveFinishedMsg:
@@ -336,11 +336,13 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			m.startAutosaveSession()
 			return m, tea.Batch(m.setError("Save failed", msg.err), m.scheduleAutosave(m.autosaveSession))
 		}
-		if m.editing {
+		if m.editing || m.editLoaded {
 			m.editor.ResetHistory()
 			m.editor.MarkContentSaved()
 			m.workbookDirty = false
-			m.leaveEditor()
+			if m.editing {
+				m.leaveEditor()
+			}
 		}
 		m.setItem(msg.item)
 		savedText := "Saved"
@@ -353,7 +355,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		m.status = ""
 		return m, m.activity.succeed(savedText)
 	case presentationAutosaveTickMsg:
-		if msg.session == m.autosaveSession && m.editing {
+		if msg.session == m.autosaveSession && m.editLoaded {
 			return m, m.saveRecovery(msg.session)
 		}
 		return m, nil
@@ -369,7 +371,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			if msg.err != nil && !errors.Is(msg.err, context.Canceled) {
 				m.errMessage = "Autosave failed: " + msg.err.Error()
 			}
-			if m.editing {
+			if m.editLoaded {
 				return m, m.scheduleAutosave(msg.session)
 			}
 		}
@@ -651,6 +653,8 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Batch(transitionCmd, m.find.open(m.width))
 	}
 	switch key {
+	case "ctrl+s":
+		return m.save()
 	case "ctrl+p":
 		return m.openPDFPrompt()
 	case "f5":
@@ -921,10 +925,16 @@ func (m *presentationModel) enterEdit() tea.Cmd {
 // switchToPreview switches to the Preview tab on the slide containing the
 // cursor, preserving the editor draft, workbook, and recovery state.
 func (m *presentationModel) switchToPreview() {
+	if m.editLoaded {
+		if deck, err := presentation.Parse(m.editor.Value()); err == nil {
+			m.deck = deck
+		} else {
+			m.errMessage = "Invalid presentation: " + err.Error()
+		}
+	}
 	m.goToPage(pageForSourceLine(m.editor.Value(), m.editor.Cursor.Line))
 	m.editing, m.discardWarning = false, false
 	m.editor.Blur()
-	m.stopAutosave()
 }
 
 // toggleTab switches between the Edit and Preview tabs.
@@ -1258,12 +1268,23 @@ func (m *presentationModel) setItem(item presentation.Presentation) {
 		return
 	}
 	m.item, m.deck, m.loaded = item, deck, true
-	m.workbook = item.Workbook.Clone()
-	if m.editing {
+	hasDraft := m.editLoaded && m.dirty()
+	if !m.editLoaded || !hasDraft {
+		m.workbook = item.Workbook.Clone()
+	}
+	if m.editing || hasDraft {
 		// History replaced the baseline out from under the open editor:
 		// measure the buffer against the new file text, and the workbook
 		// now matches the file again.
 		m.editor.SetSavedBaseline(notetext.Document{Text: item.Source})
+		if !hasDraft {
+			m.workbookDirty = false
+		}
+	} else if m.editLoaded {
+		// A clean retained buffer is refreshed from the new saved item
+		// instead of restoring the obsolete text on re-entry to Edit.
+		m.editor.SetValue(item.Source)
+		m.editor.MarkContentSaved()
 		m.workbookDirty = false
 	}
 	m.imageGraphicsUsed = m.imageGraphicsUsed || len(item.Images) > 0

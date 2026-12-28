@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -712,6 +713,9 @@ func (s *documentsScreen) updateMouse(msg mouseEvent) tea.Cmd {
 	if s.pending || s.showChanges || s.prompt != promptNone || s.pagesMode {
 		return nil
 	}
+	if handled, cmd := s.clickTab(msg); handled {
+		return cmd
+	}
 	placed, _ := s.buttonLayout(max(s.width, 20))
 	buttons := s.toolbarButtons()
 	if msg.Action == mousePress && msg.Button == mouseLeft {
@@ -1260,14 +1264,71 @@ func (s *documentsScreen) editorOutline() []document.Section {
 		s.editorOutlineLayout == s.layout {
 		return s.editorOutlineCache
 	}
+	if s.editorOutlineCached && s.editorOutlineLayout == s.layout &&
+		s.editorOutlineLinesUnchangedOutline() {
+		s.editorOutlineRev = revision
+		return s.editorOutlineCache
+	}
 	outline, _ := document.ReaderOutline(document.Document{
 		Body: s.body.Value(), Layout: s.layout,
 	})
 	s.editorOutlineCache = outline
+	s.editorOutlineSnapshot = cloneEditorLines(s.body.Lines)
 	s.editorOutlineRev = revision
 	s.editorOutlineLayout = s.layout
 	s.editorOutlineCached = true
 	return s.editorOutlineCache
+}
+
+func cloneEditorLines(lines [][]rune) [][]rune {
+	cloned := make([][]rune, len(lines))
+	for i, line := range lines {
+		cloned[i] = append([]rune(nil), line...)
+	}
+	return cloned
+}
+
+// editorOutlineLinesUnchangedOutline reports whether the buffer differs from
+// the last parsed snapshot by a single non-structural line, so the cached
+// outline stays valid without rebuilding the whole document.
+func (s *documentsScreen) editorOutlineLinesUnchangedOutline() bool {
+	prev, cur := s.editorOutlineSnapshot, s.body.Lines
+	if len(prev) == 0 || len(prev) != len(cur) {
+		return false
+	}
+	diff := -1
+	for i := range cur {
+		if !slices.Equal(prev[i], cur[i]) {
+			if diff >= 0 {
+				return false
+			}
+			diff = i
+		}
+	}
+	if diff < 0 {
+		return false
+	}
+	if outlineRelevantLine(prev[diff]) || outlineRelevantLine(cur[diff]) {
+		return false
+	}
+	s.editorOutlineSnapshot = cloneEditorLines(cur)
+	return true
+}
+
+func outlineRelevantLine(line []rune) bool {
+	text := string(line)
+	if strings.Contains(text, "parchment-") {
+		return true
+	}
+	trimmed := strings.TrimLeft(text, " \t")
+	if trimmed == "" {
+		return false
+	}
+	switch trimmed[0] {
+	case '#', '`', '~', '>', '-', '*', '+', '=', '_':
+		return true
+	}
+	return trimmed[0] >= '0' && trimmed[0] <= '9'
 }
 
 func (s *documentsScreen) changeEditorOutlineSelection(step int) {

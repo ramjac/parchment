@@ -308,6 +308,7 @@ type documentEditorState struct {
 	discardWarning             bool
 	editorOutlineOffset        int
 	editorOutlineCache         []document.Section
+	editorOutlineSnapshot      [][]rune
 	editorOutlineRev           uint64
 	editorOutlineLayout        document.Layout
 	editorOutlineCached        bool
@@ -375,6 +376,8 @@ type documentReaderState struct {
 // It owns UI state only; document rules live in the document service.
 type documentsScreen struct {
 	imageState                documentImageState
+	pagesImageState           documentImageState
+	continuousOutline         []document.Section
 	readerSource              *readerWindowSource
 	readerProgress            func([]string) bool
 	readerProgressApproximate bool
@@ -462,6 +465,7 @@ func newDocumentsScreen(service *document.Service, path string, newContext func(
 func (s *documentsScreen) resize(width, height int) tea.Cmd {
 	if s.width != width || s.height != height {
 		s.imageState.frame++
+		s.pagesImageState.frame++
 	}
 	s.width, s.height = width, height
 	s.resizeChangeReview()
@@ -1130,8 +1134,8 @@ func (s *documentsScreen) view(header string) string {
 		return s.embeddedEditor.View().Content
 	}
 	view := s.renderDocumentImages(s.documentView(header), max(s.width, 1))
-	if s.imageState.graphicsUsed && termimg.DetectProtocol() != termimg.ProtocolNone {
-		view = repaintImageFrame(view, s.imageState.frame)
+	if s.activeImageState().graphicsUsed && termimg.DetectProtocol() != termimg.ProtocolNone {
+		view = repaintImageFrame(view, s.activeImageState().frame)
 	}
 	return s.clearDocumentImages() + view
 }

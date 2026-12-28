@@ -734,7 +734,7 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.find.active {
 		return m.updateFindKey(msg)
 	}
-	if key != "esc" && key != "ctrl+c" && key != "q" {
+	if !m.previewing && key != "esc" && key != "ctrl+c" {
 		m.discardWarning = false
 	}
 	if m.previewing {
@@ -756,6 +756,10 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.openFind(m.width)
 		}
 		switch key {
+		case "ctrl+s":
+			m.stopAutosave()
+			m.pending = true
+			return m.saveNote()
 		case "ctrl+p":
 			return m.openNotePDFPrompt()
 		case "esc", "f5":
@@ -909,11 +913,6 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 		s.body.SetTheme(theme)
 		setTextInputStyles(&s.find.input, theme.Chrome, theme.Muted)
 		switch {
-		case s.reading:
-			if s.readerPreambleShown {
-				s.showReaderPreamble()
-			}
-			cmds = append(cmds, s.refreshReader())
 		case s.pagesMode:
 			page, line := s.editPage, s.editPageLine
 			s.pagesMode = false
@@ -922,6 +921,11 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 			}
 			s.editPage, s.editPageLine = max(min(page, len(s.editPages)-1), 0), line
 			s.clampPreviewLine()
+		case s.reading:
+			if s.readerPreambleShown {
+				s.showReaderPreamble()
+			}
+			cmds = append(cmds, s.refreshReader())
 		}
 		if s.embeddedEditor != nil {
 			s.embeddedEditor.theme = theme

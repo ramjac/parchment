@@ -1384,7 +1384,8 @@ func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	immediate := key == "ctrl+c" || (!s.find.active &&
-		(((key == "q" || key == "esc") && s.readerPendingNavigationOnly()) ||
+		((key == "f5") ||
+			((key == "q" || key == "esc") && s.readerPendingNavigationOnly()) ||
 			(len(s.readerQueuedInput) == 0 && key == "e" && !s.readerProvisional)))
 	if s.readerRendering && !immediate {
 		s.queueReaderInput(msg)
@@ -1453,6 +1454,10 @@ func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		s.body.SetCursorAtRow(editor.Point{Line: line, Col: col}, row)
 		s.reading = false
+		if cmd == nil {
+			s.layoutEditor()
+			return s.focusBody()
+		}
 		return cmd
 	case "ctrl+p":
 		return s.openPDFPrompt()
@@ -1485,6 +1490,12 @@ func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (s *documentsScreen) updateReaderMouse(msg mouseEvent) tea.Cmd {
+	if s.prompt != promptNone || msg.Action != mousePress {
+		return nil
+	}
+	if handled, cmd := s.clickTab(msg); handled {
+		return cmd
+	}
 	if s.pagesMode && msg.Action == mousePress {
 		switch msg.Button {
 		case mouseLeft:
@@ -1675,6 +1686,10 @@ func (s *documentsScreen) editAtReaderLocation(row, column int) tea.Cmd {
 	}
 	s.body.SetCursorAtRow(editor.Point{Line: line, Col: col}, viewportRow)
 	s.reading = false
+	if cmd == nil {
+		s.layoutEditor()
+		return s.focusBody()
+	}
 	return cmd
 }
 

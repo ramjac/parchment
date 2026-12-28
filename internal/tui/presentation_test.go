@@ -1984,3 +1984,48 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 		t.Fatalf("draft still in store after clear: err=%v, hasDraft=%t", err, hasDraft)
 	}
 }
+
+func TestPresentationPreviewShowsDraftDeck(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	savedPages := m.pageCount()
+	m.beginEdit()
+	m.editor.SetCursorAtRow(editor.Point{Line: m.editor.LineCount() - 1}, 0)
+	m.editor.InsertString("\n## Added Slide\n\nNew content")
+	m.switchToPreview()
+	if m.editing || m.pageCount() <= savedPages {
+		t.Fatalf("Preview did not render the draft deck: editing=%v pages=%d saved=%d", m.editing, m.pageCount(), savedPages)
+	}
+	if strings.Contains(m.item.Source, "Added Slide") {
+		t.Fatal("Preview replaced the saved baseline with the draft")
+	}
+	if !m.dirty() {
+		t.Fatal("Preview lost the unsaved-draft state")
+	}
+}
+
+func TestPresentationPreviewCtrlSSavesRetainedDraft(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	m.beginEdit()
+	m.editor.SetCursorAtRow(editor.Point{Line: m.editor.LineCount() - 1}, 0)
+	m.editor.InsertString("\n## Saved From Preview")
+	m.switchToPreview()
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.editing || m.dirty() || !strings.Contains(m.item.Source, "Saved From Preview") {
+		t.Fatalf("Ctrl+S in Preview did not save: editing=%v dirty=%v saved=%q", m.editing, m.dirty(), m.item.Source)
+	}
+}
+
+func TestPresentationSetItemRefreshesCleanRetainedBuffer(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	m.beginEdit()
+	m.switchToPreview()
+	next := m.item
+	next.Source = "# Replaced\n\n## Fresh\n\nLoaded content"
+	m.setItem(next)
+	if m.editor.Value() != next.Source {
+		t.Fatalf("clean retained buffer was not refreshed: %q", m.editor.Value())
+	}
+	if m.dirty() {
+		t.Fatal("refreshed buffer should be clean")
+	}
+}
