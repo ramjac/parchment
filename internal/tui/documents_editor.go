@@ -3,7 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -172,13 +172,20 @@ func (s *documentsScreen) toolbarView() string {
 func (s *documentsScreen) startEdit(d document.Document) (tea.Cmd, bool) {
 	if !s.loadDocument(d) {
 		s.body.SetValue("")
-		s.errMessage = "This document exceeds editor limits or contains text the editor cannot preserve; edit it with a text editor"
+		s.editLoaded = false
+		s.editUnavailable = "document exceeds editor limits or contains text the editor cannot preserve"
+		s.errMessage = "This document exceeds editor limits or contains text the editor cannot preserve; open it in Preview"
 		s.status = ""
 		return nil, false
 	}
+	s.cancelPages()
 	s.cancelReaderRender()
 	s.cancelReaderSearch()
-	s.prompt, s.previewing, s.showChanges, s.reviewing = promptNone, false, false, false
+	s.reading = false
+	s.editLoaded = true
+	s.editUnavailable = ""
+	s.outlineVisible = true
+	s.prompt, s.pagesMode, s.showChanges, s.reviewing = promptNone, false, false, false
 	s.toolbarIndex = 0
 	s.editorOutlineOffset = 0
 	s.editorOutlineSelectionSet = false
@@ -224,6 +231,8 @@ func (s *documentsScreen) setBodyBaseline(body string) {
 
 func (s *documentsScreen) loadReaderDocument(d document.Document) {
 	s.body.SetValue("")
+	s.editLoaded = false
+	s.previewSource, s.previewSourceSet = d, true
 	s.snapshot, s.lastAutosave = d, nil
 	s.layout = d.Layout
 	if s.layout == (document.Layout{}) {
@@ -252,25 +261,23 @@ func (s *documentsScreen) markSaved(d document.Document) {
 
 // close discards the autosaved draft and quits.
 func (s *documentsScreen) close() tea.Cmd {
+	s.cancelPages()
 	s.cancelReaderRender()
 	s.cancelReaderSearch()
 	s.stopDocumentAutosave()
 	return closeEditor(s.recoveryStore, s.path)
 }
 
-// requestClose leaves the editor for the reader, first asking for
-// confirmation when edits are unsaved.
+// requestClose closes the document, first asking for confirmation when
+// edits are unsaved. It works from either tab.
 func (s *documentsScreen) requestClose(again string) tea.Cmd {
 	if s.dirty() && !s.discardWarning {
 		s.discardWarning = true
-		s.status = "Unsaved changes: Ctrl+S saves, " + again + " again discards them"
+		s.status = "Unsaved changes: Ctrl+S saves, " + again + " again discards and closes"
 		return nil
 	}
-	status := ""
-	if s.dirty() {
-		status = "Discarded unsaved changes"
-	}
-	return s.leaveEditor(status)
+	s.cancelPages()
+	return s.close()
 }
 
 // restoreRecovery opens the editor with an autosaved draft, keeping the saved
@@ -326,7 +333,7 @@ func (s *documentsScreen) scheduleDocumentAutosave(session uint64) tea.Cmd {
 }
 
 func (s *documentsScreen) saveDocumentRecovery(session uint64) tea.Cmd {
-	if s.recoveryStore == nil {
+	if s.recoveryStore == nil || !s.editLoaded {
 		return nil
 	}
 	if !s.dirty() {
@@ -444,7 +451,7 @@ func (s *documentsScreen) editorDocument() document.Document {
 	return d
 }
 
-func (s *documentsScreen) updatePreviewKey(msg tea.KeyPressMsg) tea.Cmd {
+func (s *documentsScreen) updatePagesKey(msg tea.KeyPressMsg) tea.Cmd {
 	if s.find.active {
 		return s.updatePreviewFindKey(msg)
 	}
@@ -467,12 +474,21 @@ func (s *documentsScreen) updatePreviewKey(msg tea.KeyPressMsg) tea.Cmd {
 		s.searchPreview(s.find.query())
 		return s.find.open(s.width)
 	}
-	switch msg.String() {
-	case "esc", "f5", "q":
-		s.previewing = false
+	switch key {
+	case "esc":
+		if s.homeIsPreview() {
+			return s.requestClose("Esc")
+		}
+		return s.enterEdit()
+	case "f5":
+		return s.enterEdit()
+	case "q", "ctrl+c":
+		return s.requestClose("q")
+	case "p":
+		s.pagesMode = false
 	case "right", "pgdown", "n", "]":
 		s.editPage, s.editPageLine = min(s.editPage+1, len(s.editPages)-1), 0
-	case "left", "pgup", "p", "[":
+	case "left", "pgup", "[":
 		s.editPage, s.editPageLine = max(s.editPage-1, 0), 0
 	case "down", "j":
 		s.editPageLine++
@@ -567,8 +583,7 @@ func (s *documentsScreen) updateEditorShortcuts(msg tea.KeyPressMsg, key string)
 	case "f4":
 		return s.loadChanges(), true
 	case "f5":
-		s.openPreview()
-		return nil, true
+		return s.toggleTab(), true
 	case "ctrl+p":
 		return s.openPDFPrompt(), true
 	case "f6":
@@ -613,9 +628,6 @@ func (s *documentsScreen) updateEditorKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	if s.prompt != promptNone {
 		return s.updatePrompt(msg)
-	}
-	if s.previewing {
-		return s.updatePreviewKey(msg)
 	}
 	if s.find.active {
 		return s.updateFindKey(msg)
@@ -698,21 +710,11 @@ func (s *documentsScreen) updateToolbarKey(key string) tea.Cmd {
 }
 
 func (s *documentsScreen) updateMouse(msg mouseEvent) tea.Cmd {
-	if s.previewing && msg.Action == mousePress {
-		switch msg.Button {
-		case mouseLeft:
-			s.clickPreviewLink(msg.X, msg.Y)
-			return nil
-		case mouseWheelDown:
-			s.editPageLine += 3
-		case mouseWheelUp:
-			s.editPageLine -= 3
-		}
-		s.clampPreviewLine()
+	if s.pending || s.showChanges || s.prompt != promptNone || s.pagesMode {
 		return nil
 	}
-	if s.pending || s.showChanges || s.prompt != promptNone || s.previewing {
-		return nil
+	if handled, cmd := s.clickTab(msg); handled {
+		return cmd
 	}
 	placed, _ := s.buttonLayout(max(s.width, 20))
 	buttons := s.toolbarButtons()
@@ -811,20 +813,6 @@ func (s *documentsScreen) toggleTracking() tea.Cmd {
 		}
 		return "Change tracking off", err
 	})
-}
-
-func (s *documentsScreen) openPreview() {
-	pages, links, err := s.paginateDocumentWithLinks(s.editorDocument())
-	if err != nil {
-		s.errMessage = err.Error()
-		return
-	}
-	s.errMessage = ""
-	s.outline = append([]document.Section(nil), s.imageState.outline...)
-	s.editPages, s.editLinks, s.editPage, s.editPageLine, s.previewing = pages, links, 0, 0, true
-	if s.find.query() != "" {
-		s.searchPreview(s.find.query())
-	}
 }
 
 func (s *documentsScreen) clickPreviewLink(x, y int) {
@@ -1002,8 +990,7 @@ func (s *documentsScreen) actDocument(action string) (tea.Cmd, bool) {
 	case "pdf":
 		return s.openPDFPrompt(), true
 	case "preview":
-		s.openPreview()
-		return nil, true
+		return s.toggleTab(), true
 	case "close":
 		return s.requestClose("Close"), true
 	}
@@ -1226,38 +1213,7 @@ func (s *documentsScreen) editorView(header string) string {
 	if s.snapshot.Tracking {
 		tracking = "on"
 	}
-	state += "  ·  Ctrl+F find  ·  Ctrl+P exports PDF  ·  F2 toolbar  ·  F6 outline  ·  Ctrl+S saves  ·  F3 tracking " + tracking + "  ·  F4 changes  ·  Esc returns to the reader"
-	if s.previewing {
-		// A printed page is usually taller than the terminal. Show only the
-		// lines that fit; an over-tall view would be clipped from the top,
-		// leaving only the page's blank bottom margin visible.
-		page := s.previewPage()
-		rows := s.previewRows()
-		first := min(max(s.editPageLine, 0), max(len(page.Lines)-rows, 0))
-		last := min(first+rows, len(page.Lines))
-		visible := document.Page{Lines: page.Lines[first:last]}
-		if s.find.visible && s.find.query() != "" {
-			visible.Lines = highlightLinesActive(visible.Lines, s.find.query(), s.theme, s.previewActiveOrdinal(first, last))
-		}
-		position := fmt.Sprintf("page %d/%d", s.editPage+1, len(s.editPages))
-		if len(page.Lines) > rows {
-			position += fmt.Sprintf(", lines %d–%d of %d", first+1, last, len(page.Lines))
-		}
-		title := runewidth.Truncate("Print preview  ·  "+position+"  ·  Ctrl+P PDF  ·  ↑/↓ scroll  ·  ←/→ pages  ·  Esc returns", max(s.width, 1), "…")
-		if s.prompt != promptNone {
-			help := "  ·  Enter export PDF  ·  Esc cancel"
-			if s.prompt == promptPDFOverwrite {
-				help = "  ·  y overwrite  ·  n/Esc cancel"
-			}
-			title = runewidth.Truncate(s.promptInput.View()+help, max(s.width, 1), "…")
-		}
-		status := ansi.Truncate(s.statusLine(), max(s.width, 1), "…")
-		if s.find.visible {
-			status = s.find.view(len(s.previewMatches), s.previewMatch, s.width)
-		}
-		content := pageText(visible, max(s.width, 1))
-		return header + "\n" + title + "\n" + content + "\n" + status
-	}
+	state += "  ·  Ctrl+F find  ·  Ctrl+P exports PDF  ·  F2 toolbar  ·  F6 outline  ·  Ctrl+S saves  ·  F3 tracking " + tracking + "  ·  F4 changes  ·  Esc closes"
 	var content strings.Builder
 	if s.prompt != promptNone {
 		content.WriteString(s.promptInput.View() + "\n")
@@ -1305,14 +1261,71 @@ func (s *documentsScreen) editorOutline() []document.Section {
 		s.editorOutlineLayout == s.layout {
 		return s.editorOutlineCache
 	}
+	if s.editorOutlineCached && s.editorOutlineLayout == s.layout &&
+		s.editorOutlineLinesUnchangedOutline() {
+		s.editorOutlineRev = revision
+		return s.editorOutlineCache
+	}
 	outline, _ := document.ReaderOutline(document.Document{
 		Body: s.body.Value(), Layout: s.layout,
 	})
 	s.editorOutlineCache = outline
+	s.editorOutlineSnapshot = cloneEditorLines(s.body.Lines)
 	s.editorOutlineRev = revision
 	s.editorOutlineLayout = s.layout
 	s.editorOutlineCached = true
 	return s.editorOutlineCache
+}
+
+func cloneEditorLines(lines [][]rune) [][]rune {
+	cloned := make([][]rune, len(lines))
+	for i, line := range lines {
+		cloned[i] = append([]rune(nil), line...)
+	}
+	return cloned
+}
+
+// editorOutlineLinesUnchangedOutline reports whether the buffer differs from
+// the last parsed snapshot by a single non-structural line, so the cached
+// outline stays valid without rebuilding the whole document.
+func (s *documentsScreen) editorOutlineLinesUnchangedOutline() bool {
+	prev, cur := s.editorOutlineSnapshot, s.body.Lines
+	if len(prev) == 0 || len(prev) != len(cur) {
+		return false
+	}
+	diff := -1
+	for i := range cur {
+		if !slices.Equal(prev[i], cur[i]) {
+			if diff >= 0 {
+				return false
+			}
+			diff = i
+		}
+	}
+	if diff < 0 {
+		return false
+	}
+	if outlineRelevantLine(prev[diff]) || outlineRelevantLine(cur[diff]) {
+		return false
+	}
+	s.editorOutlineSnapshot = cloneEditorLines(cur)
+	return true
+}
+
+func outlineRelevantLine(line []rune) bool {
+	text := string(line)
+	if strings.Contains(text, "parchment-") {
+		return true
+	}
+	trimmed := strings.TrimLeft(text, " \t")
+	if trimmed == "" {
+		return false
+	}
+	switch trimmed[0] {
+	case '#', '`', '~', '>', '-', '*', '+', '=', '_':
+		return true
+	}
+	return trimmed[0] >= '0' && trimmed[0] <= '9'
 }
 
 func (s *documentsScreen) changeEditorOutlineSelection(step int) {

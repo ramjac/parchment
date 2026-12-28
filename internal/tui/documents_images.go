@@ -1064,13 +1064,20 @@ func (s *documentsScreen) renderDocumentImages(content string, width int) string
 	return strings.Join(lines, "\n")
 }
 
+func (s *documentsScreen) activeImageState() *documentImageState {
+	if s.pagesMode {
+		return &s.pagesImageState
+	}
+	return &s.imageState
+}
+
 func (s *documentsScreen) documentImagePlacements(content string, width int) (string, []documentImagePlacement) {
 	lines := strings.Split(content, "\n")
 	var placements []documentImagePlacement
 	for i, line := range lines {
 		for offset := 0; offset < len(line); {
 			marker, size := utf8.DecodeRuneInString(line[offset:])
-			row, ok := s.imageState.rows[marker]
+			row, ok := s.activeImageState().rows[marker]
 			if !ok {
 				offset += size
 				continue
@@ -1109,14 +1116,14 @@ func (s *documentsScreen) documentImagePlacements(content string, width int) (st
 }
 
 func (s *documentsScreen) clearDocumentImages() string {
-	if s.imageState.graphicsUsed && termimg.DetectProtocol() == termimg.ProtocolKitty {
+	if s.activeImageState().graphicsUsed && termimg.DetectProtocol() == termimg.ProtocolKitty {
 		return termimg.ClearKittyPlacements()
 	}
 	return ""
 }
 
 func (s *documentsScreen) documentImagesVisible() bool {
-	return s.imageState.graphicsUsed && !s.showChanges && (s.reading || s.previewing)
+	return s.activeImageState().graphicsUsed && !s.showChanges && (s.reading || s.pagesMode)
 }
 
 func (s *documentsScreen) documentImageFrame() []documentImagePlacement {
@@ -1130,7 +1137,7 @@ func (s *documentsScreen) documentImageFrame() []documentImagePlacement {
 
 func (s *documentsScreen) invalidateDocumentImages(previous []documentImagePlacement) {
 	if !slices.Equal(previous, s.documentImageFrame()) {
-		s.imageState.frame++
+		s.activeImageState().frame++
 	}
 }
 

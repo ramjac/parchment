@@ -103,9 +103,10 @@ func TestDocumentReaderAndPrintPreviewSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	reader := h.m.documents
 	if !reader.reading {
-		t.Fatal("document did not open in the reader")
+		t.Fatal("document did not open in Preview")
 	}
 	h.key("/")
 	h.typeText("needle")
@@ -114,13 +115,14 @@ func TestDocumentReaderAndPrintPreviewSearch(t *testing.T) {
 	}
 
 	h.key("esc")
-	h.key("e")
 	h.key("f5")
+	h.key("f5")
+	h.key("p")
 	h.key("/")
 	h.typeText("needle")
-	if !reader.previewing || len(reader.previewMatches) != 1 || reader.previewMatch != 0 {
-		t.Fatalf("print preview search: previewing=%t matches=%+v current=%d",
-			reader.previewing, reader.previewMatches, reader.previewMatch)
+	if !reader.pagesMode || len(reader.previewMatches) != 1 || reader.previewMatch != 0 {
+		t.Fatalf("Pages search: pagesMode=%t matches=%+v current=%d",
+			reader.pagesMode, reader.previewMatches, reader.previewMatch)
 	}
 }
 
@@ -367,10 +369,18 @@ func newSearchHarness(t *testing.T, kind artifact.Kind, mode string) *harness {
 		t.Fatal(err)
 	}
 	h.open(kind)
-	if (kind == artifact.DocumentKind || kind == artifact.PresentationKind) && mode != "reader" {
+	if kind == artifact.DocumentKind {
+		switch mode {
+		case "reader":
+			h.key("f5")
+		case "preview":
+			h.key("f5")
+			h.key("p")
+		}
+	} else if kind == artifact.PresentationKind && mode != "reader" {
 		h.key("e")
 	}
-	if mode == "preview" {
+	if mode == "preview" && kind != artifact.DocumentKind {
 		h.key("f5")
 	}
 	return h
@@ -577,6 +587,7 @@ func TestViewerResizePreservesSearchResultAndScroll(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.open(artifact.DocumentKind)
+		h.key("f5")
 		h.key("/")
 		h.typeText("needle")
 		h.key("enter")

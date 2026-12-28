@@ -287,6 +287,13 @@ excluding file loading; the corresponding open-to-completed-render median
 was 3.229 s and allocated 542 MB. The preview now includes up to 16 safe
 initial blocks (at most 8 KiB); unsupported first blocks show a pending
 indicator instead of an unverified preview.
+After consolidating Document views into Edit and Preview tabs (TASK-6),
+three `ModelReaderFirstFrame` samples on the same in-memory path were
+0.72, 0.68 and 0.63 ms (median 0.68 ms), and `OpenReader80x24` took
+17.3, 16.7 and 16.5 ms. The war-and-peace fixture still opens in Preview
+with a notice instead of failing, and the 843 KB us-history text opens in
+Edit; these uncontrolled samples show no first-frame regression from the
+tab consolidation.
 A separate single pseudo-terminal run sent `G` as soon as the first content
 appeared: the end became visible at 3.211 seconds and sampled peak RSS was
 397,576 KiB. This confirms that queued End navigation completed, not that
