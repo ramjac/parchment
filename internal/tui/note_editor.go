@@ -98,6 +98,20 @@ func (n *noteEditor) markTextSaved(snapshot note.TextSnapshot) {
 	n.originalBody = snapshot.Document.Text
 }
 
+// enterPreview switches to the Preview tab, rendering the current draft
+// without touching the editor's cursor, selection, or viewport.
+func (n *noteEditor) enterPreview(width, height int) {
+	n.bodyInput.Blur()
+	n.previewing = true
+	n.resizePreview(width, height)
+}
+
+// enterEdit switches to the Edit tab, restoring editor focus.
+func (n *noteEditor) enterEdit() tea.Cmd {
+	n.previewing = false
+	return n.bodyInput.Focus()
+}
+
 func (n *noteEditor) resizePreview(width, height int) {
 	offset, current := n.preview.YOffset(), n.previewMatch
 	promptRows := 0
