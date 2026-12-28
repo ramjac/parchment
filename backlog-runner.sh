@@ -16,6 +16,7 @@ REMOTE="${REMOTE:-origin}"
 ACTIVE="${ACTIVE:-In Progress}"; DONE="${DONE:-Done}"; TODO="${TODO:-To Do}"
 SKIP_LABEL="${SKIP_LABEL:-manual}"   # auto mode skips tasks carrying this label
 BLOCKED_FILE=".runner-blocked"       # agent writes a reason here instead of faking a blocked task
+PR_DESC_FILE=".pr-description.md"     # agent writes the PR description here; runner uses it, then deletes it
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-3}"
 TIMEOUT="${TIMEOUT:-90m}"
 LOGS="${LOGS:-$HOME/.cache/backlog-runner/$(basename "$PWD")}"   # outside the repo
@@ -51,6 +52,14 @@ push_parent_if_needed "$parent"
 
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-40 | sed 's/-$//'; }
 
+# A description is usable only if it describes the work: both sections present
+# and more than a one-liner. Quality beyond that is the prompt's job.
+valid_pr_description() {
+  [[ -s "$PR_DESC_FILE" ]] || return 1
+  grep -q '^## Summary' "$PR_DESC_FILE" && grep -q '^## Changes' "$PR_DESC_FILE" \
+    && (( $(wc -l <"$PR_DESC_FILE") >= 6 ))
+}
+
 # First ready task without the skip label: in the first status, with every dependency finished.
 next_ready() {
   backlog task list --ready --json | jq -r --arg l "$SKIP_LABEL" \
@@ -82,6 +91,7 @@ while :; do
     echo "Branch $task_branch already exists; resolve it before rerunning."; exit 1
   fi
   git checkout -q -b "$task_branch" "$parent"
+  rm -f "$PR_DESC_FILE"
   echo "==> $id: $title (branch $task_branch off $parent)"
   backlog task edit "$id" -s "$ACTIVE" >/dev/null
 
@@ -89,6 +99,11 @@ while :; do
 Follow AGENTS.md and run the project's checks before you finish. Check off each acceptance criterion as you meet it.
 Do not commit, push, create branches, or open pull requests; the runner does all of that.
 Do not change the task's status; the runner does that.
+Before you finish, write the pull-request description to $PR_DESC_FILE in the repo root. It is the only record of the work in the PR, so describe what was done, not the process of doing it:
+- ## Summary: 1-3 sentences on what changed and its user-visible effect. Do not restate the task title and do not say 'Implements $id'.
+- ## Changes: bullets of concrete behaviour and the files/components changed; note anything bundled in or deferred.
+- ## Validation: only checks and benchmarks actually run, with results. Mention $CHECK here only, never as the whole description. Add a ## Status section only if an acceptance criterion remains unverified.
+Do not describe commit/push/PR mechanics, runner internals, or checking off criteria. Do not add a stacking/base note; the runner appends it. Leave the file uncommitted; the runner reads it, then deletes it before committing.
 If any acceptance criterion needs something unavailable in this environment (another OS or machine, a human's judgement, visual review, an external service), stop before changing anything: write a one-line reason to the file $BLOCKED_FILE in the repo root, leave the working tree otherwise clean, and end. Never check off a criterion you did not verify."
   prompt="$rules
 
@@ -126,13 +141,20 @@ Stacked on \`$parent\` — merge that PR first, then this one.")" \
       parent="$task_branch"
       blocked=true; break
     fi
-    if bash -c "$CHECK" >"$LOGS/$id.check.log" 2>&1; then passed=true; break; fi
-    echo "  checks failed (attempt $attempt/$MAX_ATTEMPTS)"
-    cont=(--continue)
-    prompt="$rules
-The checks failed. Fix these failures without starting other work.
+    if ! bash -c "$CHECK" >"$LOGS/$id.check.log" 2>&1; then
+      echo "  checks failed (attempt $attempt/$MAX_ATTEMPTS)"
+      cont=(--continue)
+      prompt="$rules
+The checks failed. Fix these failures without starting other work. Update $PR_DESC_FILE if your fix changes the work.
 
 $(tail -n 150 "$LOGS/$id.check.log")"
+      continue
+    fi
+    if valid_pr_description; then passed=true; break; fi
+    echo "  checks passed, but $PR_DESC_FILE is missing or incomplete (attempt $attempt/$MAX_ATTEMPTS)"
+    cont=(--continue)
+    prompt="$rules
+The checks passed, but $PR_DESC_FILE is missing or incomplete: it needs a ## Summary and a ## Changes section describing the work actually done (see the rules above). Do not change any code; write it from the task and 'git diff $parent' / 'git status'."
   done
 
   if $blocked; then continue; fi
@@ -143,8 +165,8 @@ $(tail -n 150 "$LOGS/$id.check.log")"
   fi
 
   if ! $passed; then
-    backlog task edit "$id" --append-notes "Runner: checks still failing after $MAX_ATTEMPTS attempts." >/dev/null || true
-    echo "Stopped at $id: checks still failing. Branch $task_branch left checked out with uncommitted changes. Logs: $LOGS"; exit 1
+    backlog task edit "$id" --append-notes "Runner: checks or PR description still incomplete after $MAX_ATTEMPTS attempts." >/dev/null || true
+    echo "Stopped at $id: checks or PR description still incomplete. Branch $task_branch left checked out with uncommitted changes. Logs: $LOGS"; exit 1
   fi
 
   # Backlog refuses Done while acceptance criteria are open; treat that as a stop.
@@ -153,6 +175,15 @@ $(tail -n 150 "$LOGS/$id.check.log")"
     echo "Stopped at $id: checks pass, but Backlog refused Done (open criteria?). Branch $task_branch left checked out with uncommitted changes. Logs: $LOGS"; exit 1
   fi
 
+  # Snapshot the agent-written description outside the repo, then drop the
+  # working-tree copy so it is never committed.
+  cp "$PR_DESC_FILE" "$LOGS/$id.pr-body.md"
+  if [[ "$parent" == "$start_branch" ]]; then
+    printf '\nBased on `%s`.\n' "$parent" >>"$LOGS/$id.pr-body.md"
+  else
+    printf '\nStacked on `%s` — merge that PR first, then this one.\n' "$parent" >>"$LOGS/$id.pr-body.md"
+  fi
+  rm -f "$PR_DESC_FILE"
   git add -A
   if ! git diff --cached --quiet; then git commit -q -m "$id: $title"; fi
   [[ "$(git rev-parse HEAD)" != "$(git rev-parse "$parent")" ]] \
@@ -160,11 +191,7 @@ $(tail -n 150 "$LOGS/$id.check.log")"
   push_parent_if_needed "$parent"
   git push -q -u "$REMOTE" "$task_branch" || { echo "Push of $task_branch failed; stopping before PR creation."; exit 1; }
   pr_url="$(gh pr create --base "$parent" --head "$task_branch" --title "$id: $title" \
-    --body "Implements $id.
-
-Checks: \`$CHECK\` passed.
-
-Stacked on \`$parent\` — merge that PR first, then this one.")" \
+    --body-file "$LOGS/$id.pr-body.md")" \
     || { echo "gh pr create failed for $task_branch (branch is pushed); stopping."; exit 1; }
   done_count=$((done_count + 1))
   echo "  committed $(git rev-parse --short HEAD), pushed $task_branch, PR: $pr_url"
