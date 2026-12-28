@@ -40,23 +40,21 @@ UNRESOLVED='query($owner: String!, $name: String!, $number: Int!, $endCursor: St
       nodes { isResolved } } } } }'
 
 # Sets COUNT to the number of unresolved threads on PR $1.
-# Returns 0 on success, 1 if the PR is no longer open (skip it), 2 on a real
-# API error (stop the run).
+# Verifies the PR is open first (the thread query succeeds for closed and
+# merged PRs too). Returns 0 on success, 1 if the PR is not open (skip it),
+# 2 on a real API error (stop the run).
 unresolved_count() {
-  local pr="$1" out rc=0
+  local pr="$1" state out
+  state="$(gh pr view "$pr" --json state --jq .state 2>>"$LOGS/pr-$pr.log")" \
+    || { echo "Failed to read state of #$pr; stopping. Log: $LOGS/pr-$pr.log"; return 2; }
+  case "$state" in
+    OPEN) ;;
+    CLOSED|MERGED) echo "#$pr: no longer open (state: $state); skipping."; return 1 ;;
+    *) echo "Unexpected state '$state' for #$pr; stopping."; return 2 ;;
+  esac
   out="$(gh api graphql --paginate -f query="$UNRESOLVED" -F owner='{owner}' -F name='{repo}' -F number="$pr" \
     --jq '[.data.repository.pullRequest.reviewThreads.nodes[]? | select(.isResolved | not)] | length' \
-    2>>"$LOGS/pr-$pr.log")" || rc=$?
-  if (( rc != 0 )); then
-    local state
-    state="$(gh pr view "$pr" --json state --jq .state 2>/dev/null || true)"
-    if [[ "$state" != "OPEN" ]]; then
-      echo "#$pr: no longer open (state: ${state:-unknown}); skipping."
-      return 1
-    fi
-    echo "Failed to count unresolved threads on #$pr; stopping. Log: $LOGS/pr-$pr.log"
-    return 2
-  fi
+    2>>"$LOGS/pr-$pr.log")" || { echo "Failed to count unresolved threads on #$pr; stopping. Log: $LOGS/pr-$pr.log"; return 2; }
   COUNT="$(awk '{ s += $1 } END { print s + 0 }' <<<"$out")"
   [[ "$COUNT" =~ ^[0-9]+$ ]] || { echo "Unexpected thread count for #$pr: '$COUNT'; stopping."; return 2; }
   return 0
@@ -93,7 +91,7 @@ for pr in "${prs[@]}"; do
     || { echo "Could not read head branch of #$pr; stopping."; exit 1; }
   IFS=$'\t' read -r branch remote_sha <<<"$head_info"
   if git show-ref --verify --quiet "refs/heads/$branch" && [[ "$(git rev-parse "$branch")" != "$remote_sha" ]] \
-     && ! git merge-base --is-ancestor "$remote_sha" "$branch"; then
+     && ! git merge-base --is-ancestor "$branch" "$remote_sha"; then
     echo "Local branch $branch has commits not on #$pr's remote head; refusing to discard them. Push or stash first."
     exit 1
   fi

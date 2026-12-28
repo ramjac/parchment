@@ -25,10 +25,19 @@ for pr in $prs; do
   read -r state base <<<"$info"
   [[ "$state" == OPEN ]] || { echo "#$pr is $state; skipping."; continue; }
   if [[ "$base" != "$default" ]]; then
-    merged="$(gh pr list --head "$base" --state merged --json number --jq length)"
-    if (( merged == 0 )); then echo "#$pr is stacked on $base, which hasn't merged; skipping."; continue; fi
+    # Retarget only if the current parent PR (the most recent PR from $base)
+    # merged into the default branch. Any historical merged PR from a reused
+    # branch, or a merge into another stacked branch, does not count.
+    parent="$(gh pr list --head "$base" --state all --limit 200 --json number,state,baseRefName \
+      --jq 'if length == 0 then empty else (max_by(.number) | "\(.number) \(.state) \(.baseRefName)") end' \
+      2>>"$LOGS/pr-$pr.log")" || { echo "Could not look up parent PR for $base; stopping."; exit 1; }
+    read -r parent_num parent_state parent_base <<<"$parent"
+    if [[ -z "${parent_num:-}" || "$parent_state" != "MERGED" || "$parent_base" != "$default" ]]; then
+      echo "#$pr is stacked on $base, whose current parent PR has not merged into $default; skipping."
+      continue
+    fi
     gh pr edit "$pr" --base "$default" >>"$LOGS/pr-$pr.log" 2>&1
-    echo "#$pr: $base has merged; retargeted to $default."
+    echo "#$pr: parent #$parent_num ($base) merged into $default; retargeted to $default."
   fi
 
   gh pr checkout "$pr" >>"$LOGS/pr-$pr.log" 2>&1 || { echo "Could not check out #$pr; stopping."; exit 1; }
