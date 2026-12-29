@@ -132,6 +132,9 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishOperation()
 		if msg.err != nil {
 			m.err = ""
+			if errors.Is(msg.err, context.Canceled) {
+				return m, m.activity.info("Cancelled")
+			}
 			m.activity.fail(msg.err.Error())
 			return m, nil
 		}
@@ -185,6 +188,13 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.updateKey(msg)
 	case mouseEvent:
 		return m, m.updateMouse(msg)
+	}
+	if m.helpState.open {
+		if msg, ok := message.(mouseEvent); ok && m.helpState.handleWheel(msg) {
+			_, defs := m.imageBindings()
+			m.helpState.clampScroll(len(defs), m.height)
+		}
+		return m, nil
 	}
 	if len(m.fields) > 0 && !m.pending {
 		var cmd tea.Cmd
@@ -271,7 +281,13 @@ func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
 
 func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	wasOpen := m.helpState.open
 	if m.helpState.handleKey(msg, m.prompt == imageBrowse && len(m.fields) == 0) {
+		_, defs := m.imageBindings()
+		m.helpState.clampScroll(len(defs), m.height)
+		if m.helpState.open != wasOpen {
+			m.frame++
+		}
 		return nil
 	}
 	if m.pending {
@@ -674,6 +690,9 @@ func (m *imageModel) viewContent() string {
 		if m.err != "" {
 			lines = append(lines, "Error: "+sanitizeTerminalLine(m.err))
 		}
+		if view := m.activity.View(); view != "" {
+			lines = append(lines, sanitizeTerminalLine(view))
+		}
 		for i := range lines {
 			lines[i] = ansi.Truncate(lines[i], max(m.width, 0), "")
 		}
@@ -712,7 +731,9 @@ func (m *imageModel) viewContent() string {
 		}
 	}
 	status := m.activity.View()
-	if status == "" {
+	if m.pending && m.status == "Cancelling operation" {
+		status = m.status
+	} else if status == "" {
 		status = m.status
 	}
 	if status == "" {

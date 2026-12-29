@@ -327,7 +327,7 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.stage == stageDocument && m.documents != nil {
 		switch message.(type) {
-		case tea.KeyPressMsg, mouseEvent:
+		case tea.KeyPressMsg, mouseEvent, activityTickMsg:
 			return m, m.documents.update(message)
 		}
 	}
@@ -353,6 +353,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
 	case tea.PasteMsg:
+		if m.stage == stageNote && m.helpState.open {
+			return m, nil
+		}
 		if m.stage == stageNote && !m.pending && m.pdfPrompt == promptPDF {
 			var cmd tea.Cmd
 			m.pdfInput, cmd = m.pdfInput.Update(msg)
@@ -520,6 +523,9 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 	m.applyHistoryAvailability(msg.history)
 	if msg.err != nil {
 		m.errMessage = ""
+		if errors.Is(msg.err, context.Canceled) {
+			return m, m.activity.info("Cancelled")
+		}
 		_ = m.activity.fail(msg.err.Error())
 		if msg.changed {
 			m.stage = stageFailed
@@ -545,6 +551,13 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 }
 
 func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
+	if m.stage == stageNote && m.helpState.open {
+		if m.helpState.handleWheel(msg) {
+			_, defs := m.noteBindings()
+			m.helpState.clampScroll(len(defs), m.height)
+		}
+		return m, nil
+	}
 	if m.stage == stageRecovery && msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 6 {
 		_, areas := renderButtons([]string{"Recover draft", "Discard draft", "Quit"}, []string{"recover", "discard", "quit"}, m.recoveryFocus, m.theme)
 		if action, ok := hitAt(areas, msg.X, 0); ok {
@@ -784,6 +797,8 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.helpState.handleKey(msg, m.previewing && !m.find.active && !m.find.visible && m.pdfPrompt == promptNone) {
+		_, defs := m.noteBindings()
+		m.helpState.clampScroll(len(defs), m.height)
 		return nil
 	}
 	if m.pdfPrompt != promptNone {
@@ -811,7 +826,7 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	}
-	if key != "esc" && key != "ctrl+c" && key != "q" {
+	if !m.previewing && key != "esc" && key != "ctrl+c" && key != "q" {
 		m.discardWarning = false
 	}
 	if m.previewing {
@@ -830,12 +845,16 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 				return nil
 			}
 		}
-		if id, ok := matchHelpID(msg, filterHelp(notePreviewBindings(), "find", "pdf", "edit", "quit")); ok {
+		if id, ok := matchHelpID(msg, filterHelp(notePreviewBindings(), "find", "pdf", "edit", "quit", "save")); ok {
 			switch id {
 			case "find":
 				return m.openFind(m.width)
 			case "pdf":
 				return m.openNotePDFPrompt()
+			case "save":
+				m.stopAutosave()
+				m.pending = true
+				return m.saveNote()
 			case "edit":
 				return m.enterEdit()
 			case "quit":
@@ -995,11 +1014,6 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 		s.body.SetTheme(theme)
 		setTextInputStyles(&s.find.input, theme.Chrome, theme.Muted)
 		switch {
-		case s.reading:
-			if s.readerPreambleShown {
-				s.showReaderPreamble()
-			}
-			cmds = append(cmds, s.refreshReader())
 		case s.pagesMode:
 			page, line := s.editPage, s.editPageLine
 			s.pagesMode = false
@@ -1008,6 +1022,11 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 			}
 			s.editPage, s.editPageLine = max(min(page, len(s.editPages)-1), 0), line
 			s.clampPreviewLine()
+		case s.reading:
+			if s.readerPreambleShown {
+				s.showReaderPreamble()
+			}
+			cmds = append(cmds, s.refreshReader())
 		}
 		if s.embeddedEditor != nil {
 			s.embeddedEditor.theme = theme
@@ -1169,6 +1188,9 @@ func chromeLayout(width, height int, header, shortcuts, content, status string, 
 }
 
 func (m Model) statusLine() string {
+	if m.discardWarning && m.status != "" {
+		return sanitizeTerminalLine(m.status)
+	}
 	undo, redo := "undo unavailable", "redo unavailable"
 	if m.canUndo || m.bodyInput.CanUndo() {
 		undo = "undo available"
@@ -1177,7 +1199,9 @@ func (m Model) statusLine() string {
 		redo = "redo available"
 	}
 	message := m.activity.View()
-	if message == "" {
+	if m.pending && m.status == "Cancelling…" {
+		message = m.status
+	} else if message == "" {
 		message = m.status
 		if m.errMessage != "" {
 			message = "Error: " + m.errMessage
