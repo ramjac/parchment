@@ -99,6 +99,7 @@ type spreadsheetAsync struct {
 	pendingShortcut     string
 	loadedStatus        string
 	activity            activity
+	chartActivity       activity
 	newOperationContext func() (context.Context, context.CancelFunc)
 	cancelOperation     context.CancelFunc
 }
@@ -184,6 +185,7 @@ func newSpreadsheetModel(service *spreadsheet.Service, path string, theme Theme,
 		return context.WithCancel(context.Background())
 	}
 	m.activity = newActivity()
+	m.chartActivity = newActivity()
 	return m
 }
 
@@ -310,6 +312,7 @@ func (m *spreadsheetModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.book.Charts) > 0 {
 			return model, tea.Batch(cmd, m.prepareGridCharts())
 		}
+		m.chartActivity.finish()
 	}
 	return model, cmd
 }
@@ -318,7 +321,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	message = normalizeTerminalKey(message)
 	switch msg := message.(type) {
 	case activityTickMsg:
-		return m, m.activity.update(msg)
+		return m, tea.Batch(m.activity.update(msg), m.chartActivity.update(msg))
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(1, m.width-12))
@@ -336,16 +339,16 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("Load failed", msg.err)
-			return m, nil
+			return m, m.setError("Load failed", msg.err)
 		}
 		m.setBook(msg.book)
 		if m.loadedStatus != "" {
-			_ = m.activity.succeed(m.loadedStatus)
+			text := m.loadedStatus
 			m.loadedStatus = ""
-		} else {
-			m.activity.finish()
+			m.status = ""
+			return m, m.activity.succeed(text)
 		}
+		m.activity.finish()
 		m.status = ""
 		return m, nil
 	case spreadsheetSavedMsg:
@@ -354,8 +357,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("Save failed", msg.err)
-			return m, m.syncAutosave()
+			return m, tea.Batch(m.setError("Save failed", msg.err), m.syncAutosave())
 		}
 		selecting, selectionRow, selectionColumn := m.selecting, m.selectionRow, m.selectionColumn
 		m.setBook(msg.book)
@@ -374,11 +376,11 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishOperation()
 		if msg.err != nil {
 			m.closing = false
-			m.setError("Discard autosaved draft", msg.err)
+			errCmd := m.setError("Discard autosaved draft", msg.err)
 			if m.dirty() {
-				return m, m.syncAutosave()
+				return m, tea.Batch(errCmd, m.syncAutosave())
 			}
-			return m, nil
+			return m, errCmd
 		}
 		m.draftStored = false
 		return m, tea.Quit
@@ -388,8 +390,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("History failed", msg.err)
-			return m, nil
+			return m, m.setError("History failed", msg.err)
 		}
 		cmd := m.load()
 		m.loadedStatus = msg.description
@@ -402,8 +403,8 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case spreadsheetChartFormPreviewRequest:
 		return m, m.prepareChartFormPreview(msg)
 	case spreadsheetGridChartsMsg:
+		m.chartActivity.finishOwned(gridChartOwner(msg.seq))
 		if msg.seq == m.gridChartSeq {
-			m.activity.finish()
 			m.gridCharts = msg.charts
 			m.gridChartInfo = msg.info
 		}
@@ -563,12 +564,10 @@ func (m *spreadsheetModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 			if m.pdfPending {
 				m.pdfPending = false
 				m.status, m.errMessage = "", ""
-				_ = m.activity.info("PDF export cancelled")
-			} else {
-				m.status, m.errMessage = "", ""
-				_ = m.activity.info("Save cancelled")
+				return tea.Batch(m.activity.info("PDF export cancelled"), m.syncAutosave())
 			}
-			return m.syncAutosave()
+			m.status, m.errMessage = "", ""
+			return tea.Batch(m.activity.info("Save cancelled"), m.syncAutosave())
 		} else {
 			if m.pdfPending {
 				m.status = "Exporting PDF… (esc cancels)"
@@ -644,12 +643,10 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 				if m.pdfPending {
 					m.pdfPending = false
 					m.status, m.errMessage = "", ""
-					_ = m.activity.info("PDF export cancelled")
-				} else {
-					m.status, m.errMessage = "", ""
-					_ = m.activity.info("Cancelled")
+					return tea.Batch(m.activity.info("PDF export cancelled"), m.syncAutosave())
 				}
-				return m.syncAutosave()
+				m.status, m.errMessage = "", ""
+				return tea.Batch(m.activity.info("Cancelled"), m.syncAutosave())
 			}
 			if m.selecting {
 				m.selecting = false
@@ -1108,15 +1105,15 @@ func (m *spreadsheetModel) cancelPending() {
 	m.activity.finish()
 }
 
-func (m *spreadsheetModel) setError(prefix string, err error) {
+func (m *spreadsheetModel) setError(prefix string, err error) tea.Cmd {
 	m.status, m.errMessage = "", ""
 	switch {
 	case errors.Is(err, context.Canceled):
-		_ = m.activity.info("Cancelled")
+		return m.activity.info("Cancelled")
 	case errors.Is(err, spreadsheet.ErrNotFound):
-		_ = m.activity.fail(prefix + ": spreadsheet not found")
+		return m.activity.fail(prefix + ": spreadsheet not found")
 	default:
-		_ = m.activity.fail(prefix + ": " + err.Error())
+		return m.activity.fail(prefix + ": " + err.Error())
 	}
 }
 
@@ -1155,7 +1152,7 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 	selectedSheet := m.book.Sheets[m.sheet].Name
 	next := cloneSpreadsheetState(m.book)
 	if err := edit(&next); err != nil {
-		m.setError("Edit failed", err)
+		_ = m.setError("Edit failed", err)
 		return false
 	}
 	if m.embedded {
@@ -1166,7 +1163,7 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 		}
 		next.Sheets, next.Charts = workbook.Sheets, workbook.Charts
 	} else if err := spreadsheet.Normalize(&next); err != nil {
-		m.setError("Edit failed", err)
+		_ = m.setError("Edit failed", err)
 		return false
 	}
 	if spreadsheet.Equal(m.book, next) {
@@ -1834,7 +1831,13 @@ func (m *spreadsheetModel) handleSheetTabClick(x int) bool {
 }
 
 func (m *spreadsheetModel) renderStatus() string {
+	if m.closeWarning && m.status != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(m.status), m.width, "…")
+	}
 	if view := m.activity.View(); view != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
+	}
+	if view := m.chartActivity.View(); view != "" {
 		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
 	}
 	status := m.status
@@ -1891,8 +1894,7 @@ func (m *spreadsheetModel) openSelectedRangeChart() tea.Cmd {
 	span := m.selectedCellRange()
 	row, column := span.FirstRow-1, span.FirstColumn-1
 	if err := m.chartTargetError(row, column); err != nil {
-		m.setError("Chart", err)
-		return nil
+		return m.setError("Chart", err)
 	}
 	if !m.finalizeSelectedSpan(span) {
 		return nil
@@ -1947,8 +1949,7 @@ func (m *spreadsheetModel) openCellChart() tea.Cmd {
 		}
 	}
 	if err := m.chartTargetError(m.row, m.column); err != nil {
-		m.setError("Chart", err)
-		return nil
+		return m.setError("Chart", err)
 	}
 	return m.openChartForm(false)
 }

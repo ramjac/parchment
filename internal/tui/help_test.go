@@ -43,6 +43,7 @@ func TestHelpOverlayShowsAllBindings(t *testing.T) {
 		{"Document Preview", documentReaderBindings()},
 		{"Document Pages", documentPagesBindings()},
 		{"Document Changes", documentChangesListBindings()},
+		{"Document Change Review", documentChangesReviewBindings()},
 	} {
 		t.Run(tc.title, func(t *testing.T) { assertOverlayShowsAll(t, tc.defs, tc.title) })
 	}

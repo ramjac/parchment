@@ -100,10 +100,11 @@ func (m *Model) exportNotePDF(path string, overwrite bool) tea.Cmd {
 func (m *Model) notePDFExported(msg notePDFExportedMsg) tea.Cmd {
 	m.finishOperation()
 	m.pending = false
+	var cmd tea.Cmd
 	switch {
 	case errors.Is(msg.err, context.Canceled):
 		m.errMessage, m.status = "", ""
-		_ = m.activity.info("PDF export cancelled")
+		cmd = m.activity.info("PDF export cancelled")
 	case errors.Is(msg.err, fs.ErrExist):
 		m.errMessage, m.status = "", ""
 		m.activity.finish()
@@ -123,7 +124,7 @@ func (m *Model) notePDFExported(msg notePDFExportedMsg) tea.Cmd {
 		if msg.warning != nil {
 			exported += " (could not remember PDF path: " + msg.warning.Error() + ")"
 		}
-		_ = m.activity.succeed(exported)
+		cmd = m.activity.succeed(exported)
 	}
-	return nil
+	return cmd
 }

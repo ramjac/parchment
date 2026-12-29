@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -44,6 +45,40 @@ func (s *documentsScreen) withTabs(header string) string {
 	return header + tabs
 }
 
+// restoreContinuousOutline reverts the outline to the continuous reader's
+// when leaving Pages, whose layout carries page numbers.
+func (s *documentsScreen) restoreContinuousOutline() {
+	if s.continuousOutline != nil {
+		s.outline = s.continuousOutline
+		s.continuousOutline = nil
+	}
+}
+
+// clickTab hit-tests the header tab labels. It reports whether the click
+// landed on the header row, and switches tabs when the inactive label is
+// clicked. Pending operations and prompts are handled by callers.
+func (s *documentsScreen) clickTab(msg mouseEvent) (bool, tea.Cmd) {
+	if msg.Action != mousePress || msg.Button != mouseLeft || msg.Y != 0 || s.width <= 0 {
+		return false, nil
+	}
+	tabs := "  ·  " + s.tabLabel()
+	headerWidth := ansi.StringWidth("parchment  ·  " + sanitizeTerminalLine(s.path))
+	if headerWidth+ansi.StringWidth(tabs) > s.width {
+		headerWidth = max(s.width-ansi.StringWidth(tabs), 1)
+	}
+	label := s.tabLabel()
+	close := strings.Index(label, "]")
+	if close < 0 {
+		return true, nil
+	}
+	firstEnd := headerWidth + 5 + close
+	secondStart := firstEnd + 2
+	if msg.X > firstEnd && msg.X < secondStart+ansi.StringWidth(label[close+2:]) {
+		return true, s.toggleTab()
+	}
+	return true, nil
+}
+
 // toggleTab switches between the Edit and Preview tabs, preserving editor
 // state, reader viewport, and outline.
 func (s *documentsScreen) toggleTab() tea.Cmd {
@@ -59,6 +94,8 @@ func (s *documentsScreen) enterEdit() tea.Cmd {
 		return nil
 	}
 	s.cancelPages()
+	s.cancelReaderRender()
+	s.restoreContinuousOutline()
 	s.pagesMode = false
 	if !s.editLoaded {
 		cmd, ok := s.startEdit(s.snapshot)
@@ -88,12 +125,15 @@ func (s *documentsScreen) showPreviewPreamble() {
 
 func (s *documentsScreen) enterPreview() tea.Cmd {
 	s.cancelPages()
+	s.restoreContinuousOutline()
 	s.pagesMode = false
 	if s.editLoaded {
 		s.previewSource, s.previewSourceSet = s.editorDocument(), true
 	} else {
 		s.previewSource, s.previewSourceSet = s.snapshot, true
 	}
+	restoreOffset := s.backgroundReader && len(s.previewDocument().Body) >= asyncReaderSearchBytes && len(s.readerLines) > 0
+	savedOffset := s.readerOffset()
 	s.body.Blur()
 	s.reading = true
 	s.prompt, s.showChanges, s.reviewing = promptNone, false, false
@@ -103,6 +143,9 @@ func (s *documentsScreen) enterPreview() tea.Cmd {
 	s.readerApproximate = false
 	s.readerPreviewBase = 0
 	s.readerWindowed = false
+	if restoreOffset {
+		s.readerReflowOffset, s.readerReflowTarget = savedOffset, true
+	}
 	s.showPreviewPreamble()
 	return s.refreshReader()
 }
@@ -129,6 +172,7 @@ func (s *documentsScreen) togglePages() tea.Cmd {
 	}
 	if s.pagesMode {
 		s.pagesMode = false
+		s.restoreContinuousOutline()
 		return nil
 	}
 	if ok, reason := s.pagesAvailable(); !ok {
@@ -149,7 +193,10 @@ func (s *documentsScreen) togglePages() tea.Cmd {
 			return documentPagesMsg{session: session, err: err}
 		}
 		renderer := &documentsScreen{theme: theme}
-		pages, links, err := renderer.paginateDocumentWithLinks(doc)
+		pages, links, err := renderer.paginateDocumentWithLinksContext(ctx, doc)
+		if err == nil {
+			err = ctx.Err()
+		}
 		return documentPagesMsg{session: session, pages: pages, links: links, images: renderer.imageState, err: err}
 	}
 }
@@ -159,6 +206,7 @@ func (s *documentsScreen) cancelPages() {
 		s.pagesCancel()
 		s.pagesCancel = nil
 	}
+	s.pagesSession++
 	s.pagesPending = false
 }
 
@@ -186,8 +234,11 @@ func (s *documentsScreen) pagesFinished(msg documentPagesMsg) tea.Cmd {
 	s.editPages, s.editLinks = msg.pages, msg.links
 	msg.images.frame = s.imageState.frame
 	msg.images.graphicsUsed = msg.images.graphicsUsed || s.imageState.graphicsUsed
-	s.imageState = msg.images
-	s.outline = append([]document.Section(nil), s.imageState.outline...)
+	if s.continuousOutline == nil {
+		s.continuousOutline = s.outline
+	}
+	s.pagesImageState = msg.images
+	s.outline = append([]document.Section(nil), s.pagesImageState.outline...)
 	s.pagesMode, s.editPage, s.editPageLine, s.pagesStale = true, 0, 0, false
 	s.errMessage = ""
 	if s.find.query() != "" {

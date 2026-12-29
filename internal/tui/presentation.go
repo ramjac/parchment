@@ -261,7 +261,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		switch msg := message.(type) {
 		case presentationAutosaveTickMsg:
-			if msg.session == m.autosaveSession && m.editing {
+			if msg.session == m.autosaveSession && m.editLoaded {
 				return m, m.saveRecovery(msg.session)
 			}
 		case presentationAutosaveFinishedMsg:
@@ -316,16 +316,16 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("Load failed", msg.err)
-			return m, nil
+			return m, m.setError("Load failed", msg.err)
 		}
 		m.setItem(msg.item)
 		if m.loadedStatus != "" {
-			_ = m.activity.succeed(m.loadedStatus)
+			text := m.loadedStatus
 			m.loadedStatus = ""
-		} else {
-			m.activity.finish()
+			m.status = ""
+			return m, m.activity.succeed(text)
 		}
+		m.activity.finish()
 		m.status = ""
 		return m, nil
 	case presentationSavedMsg:
@@ -335,15 +335,16 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		m.finishOperation()
 		if msg.err != nil {
 			// Keep the editor open so the draft is not lost.
-			m.setError("Save failed", msg.err)
 			m.startAutosaveSession()
-			return m, m.scheduleAutosave(m.autosaveSession)
+			return m, tea.Batch(m.setError("Save failed", msg.err), m.scheduleAutosave(m.autosaveSession))
 		}
-		if m.editing {
+		if m.editing || m.editLoaded {
 			m.editor.ResetHistory()
 			m.editor.MarkContentSaved()
 			m.workbookDirty = false
-			m.leaveEditor()
+			if m.editing {
+				m.leaveEditor()
+			}
 		}
 		m.setItem(msg.item)
 		savedText := "Saved"
@@ -356,7 +357,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		m.status = ""
 		return m, m.activity.succeed(savedText)
 	case presentationAutosaveTickMsg:
-		if msg.session == m.autosaveSession && m.editing {
+		if msg.session == m.autosaveSession && m.editLoaded {
 			return m, m.saveRecovery(msg.session)
 		}
 		return m, nil
@@ -372,7 +373,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			if msg.err != nil && !errors.Is(msg.err, context.Canceled) {
 				m.errMessage = "Autosave failed: " + msg.err.Error()
 			}
-			if m.editing {
+			if m.editLoaded {
 				return m, m.scheduleAutosave(msg.session)
 			}
 		}
@@ -383,8 +384,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("History failed", msg.err)
-			return m, nil
+			return m, m.setError("History failed", msg.err)
 		}
 		cmd := m.load()
 		m.loadedStatus = msg.description
@@ -511,7 +511,7 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.find.active {
 		return m.updateFindKey(msg)
 	}
-	if key == "ctrl+c" {
+	if _, ok := matchHelpID(msg, filterHelp(presentationEditBindings(), "quit")); ok {
 		if m.editor.Selection.Active {
 			var cmd tea.Cmd
 			m.editor, cmd = m.editor.Update(msg)
@@ -526,10 +526,9 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.cancelPending()
 			m.status, m.errMessage = "", ""
 			if pdfPending {
-				_ = m.activity.info("PDF export cancelled")
-			} else {
-				_ = m.activity.info("Save cancelled")
+				return m.activity.info("PDF export cancelled")
 			}
+			return m.activity.info("Save cancelled")
 		} else {
 			m.status = "Saving… (esc cancels)"
 			if m.pdfPending {
@@ -645,11 +644,9 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 				m.cancelPending()
 				m.status, m.errMessage = "", ""
 				if pdfPending {
-					_ = m.activity.info("PDF export cancelled")
-				} else {
-					_ = m.activity.info("Cancelled")
+					return m.activity.info("PDF export cancelled")
 				}
-				return nil
+				return m.activity.info("Cancelled")
 			}
 			m.cancelPending()
 			return m.requestClose("Esc")
@@ -681,6 +678,8 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if id, ok := matchHelpID(msg, presentationBrowseBindings()); ok {
 		switch id {
+		case "save":
+			return m.save()
 		case "pdf":
 			return m.openPDFPrompt()
 		case "edit":
@@ -954,10 +953,16 @@ func (m *presentationModel) enterEdit() tea.Cmd {
 // switchToPreview switches to the Preview tab on the slide containing the
 // cursor, preserving the editor draft, workbook, and recovery state.
 func (m *presentationModel) switchToPreview() {
+	if m.editLoaded {
+		if deck, err := presentation.Parse(m.editor.Value()); err == nil {
+			m.deck = deck
+		} else {
+			m.errMessage = "Invalid presentation: " + err.Error()
+		}
+	}
 	m.goToPage(pageForSourceLine(m.editor.Value(), m.editor.Cursor.Line))
 	m.editing, m.discardWarning = false, false
 	m.editor.Blur()
-	m.stopAutosave()
 }
 
 // toggleTab switches between the Edit and Preview tabs.
@@ -1271,15 +1276,15 @@ func (m *presentationModel) cancelPending() {
 	m.pdfPending = false
 }
 
-func (m *presentationModel) setError(prefix string, err error) {
+func (m *presentationModel) setError(prefix string, err error) tea.Cmd {
 	m.status, m.errMessage = "", ""
 	switch {
 	case errors.Is(err, context.Canceled):
-		_ = m.activity.info("Cancelled")
+		return m.activity.info("Cancelled")
 	case errors.Is(err, presentation.ErrNotFound):
-		_ = m.activity.fail(prefix + ": presentation not found")
+		return m.activity.fail(prefix + ": presentation not found")
 	default:
-		_ = m.activity.fail(prefix + ": " + err.Error())
+		return m.activity.fail(prefix + ": " + err.Error())
 	}
 }
 
@@ -1291,12 +1296,23 @@ func (m *presentationModel) setItem(item presentation.Presentation) {
 		return
 	}
 	m.item, m.deck, m.loaded = item, deck, true
-	m.workbook = item.Workbook.Clone()
-	if m.editing {
+	hasDraft := m.editLoaded && m.dirty()
+	if !m.editLoaded || !hasDraft {
+		m.workbook = item.Workbook.Clone()
+	}
+	if m.editing || hasDraft {
 		// History replaced the baseline out from under the open editor:
 		// measure the buffer against the new file text, and the workbook
 		// now matches the file again.
 		m.editor.SetSavedBaseline(notetext.Document{Text: item.Source})
+		if !hasDraft {
+			m.workbookDirty = false
+		}
+	} else if m.editLoaded {
+		// A clean retained buffer is refreshed from the new saved item
+		// instead of restoring the obsolete text on re-entry to Edit.
+		m.editor.SetValue(item.Source)
+		m.editor.MarkContentSaved()
 		m.workbookDirty = false
 	}
 	m.imageGraphicsUsed = m.imageGraphicsUsed || len(item.Images) > 0
@@ -1775,6 +1791,9 @@ func fitPresentationTransitionPart(part string, width int) string {
 }
 
 func (m *presentationModel) renderStatus() string {
+	if m.discardWarning && m.status != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(m.status), m.width, "…")
+	}
 	if view := m.activity.View(); view != "" {
 		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
 	}

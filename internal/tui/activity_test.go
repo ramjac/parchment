@@ -142,3 +142,31 @@ func TestActivitySuccessReplacesBusyAndFailure(t *testing.T) {
 		t.Fatalf("success did not replace failure: %q", a.View())
 	}
 }
+
+func TestActivityFinishPreservesNotification(t *testing.T) {
+	a := newActivity()
+	a.now = func() time.Time { return time.Unix(100, 0) }
+	_ = a.succeed("Saved")
+	gen := a.generation
+	a.finish()
+	if a.generation != gen || !strings.Contains(a.View(), "Saved") {
+		t.Fatalf("finish cleared notification: generation=%d view=%q", a.generation, a.View())
+	}
+	_ = a.update(activityTickMsg{generation: gen, at: time.Unix(104, 0)})
+	if a.View() != "" {
+		t.Fatalf("notification did not expire: %q", a.View())
+	}
+}
+
+func TestActivityFinishOwnedOnlyClearsOwner(t *testing.T) {
+	a := newActivity()
+	_ = a.startOwned("reader-render", "Rendering…", "")
+	a.finishOwned("reader-search")
+	if !a.busy {
+		t.Fatal("finishOwned cleared another owner's work")
+	}
+	a.finishOwned("reader-render")
+	if a.busy {
+		t.Fatal("finishOwned did not clear the owning work")
+	}
+}
