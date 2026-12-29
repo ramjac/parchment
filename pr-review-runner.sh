@@ -14,6 +14,8 @@ PROMPT="Use the review-pull-request skill on the PR on the branch currently chec
 mkdir -p "$LOGS"
 
 start_branch="$(git branch --show-current)"
+[[ -n "$start_branch" ]] || { echo "Detached HEAD; check out a branch first."; exit 1; }
+[[ -z "$(git status --porcelain)" ]] || { echo "Working tree not clean; commit or stash changes before running."; exit 1; }
 default="$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name)"
 # Published PRs from branches in this repo (not forks), oldest first.
 prs="$(gh pr list --state open --limit 200 --json number,isDraft,isCrossRepository \
