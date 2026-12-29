@@ -112,8 +112,10 @@ func shortHelpWithPrefix(prefix string, defs []helpBinding, width int, theme The
 		return shortHelpView(defs, width, theme)
 	}
 	// Reserve room for the F1 hint first: the strip always gets at least
-	// len("F1 help") columns, shortening the state text instead.
-	budget := width - 4 - len("F1 help")
+	// len("F1 help") columns, shortening the state text instead. The
+	// separator "  ·  " is five columns wide.
+	const separatorWidth = 5
+	budget := width - separatorWidth - len("F1 help")
 	if budget < 1 {
 		return shortHelpView(defs, width, theme)
 	}
@@ -123,7 +125,7 @@ func shortHelpWithPrefix(prefix string, defs []helpBinding, width int, theme The
 		}
 	}
 	prefix = runewidth.Truncate(prefix, budget, "…")
-	rest := width - runewidth.StringWidth(prefix) - 4
+	rest := width - runewidth.StringWidth(prefix) - separatorWidth
 	if rest <= 0 {
 		return prefix
 	}

@@ -104,10 +104,6 @@ func documentChangesReviewBindings() []helpBinding {
 	}
 }
 
-func documentChangesBindings() []helpBinding {
-	return documentChangesListBindings()
-}
-
 func (s *documentsScreen) documentBindings() (string, []helpBinding) {
 	switch {
 	case s.showChanges:
