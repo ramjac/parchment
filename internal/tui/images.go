@@ -56,20 +56,24 @@ type imagePreviewMsg struct {
 }
 
 type imageModel struct {
-	service  *imageedit.Service
-	session  *imageedit.Session
-	theme    Theme
-	width    int
-	height   int
-	prompt   imagePrompt
-	fields   []textinput.Model
-	focus    int
-	status   string
-	err      string
-	pending  bool
-	activity activity
-	seq      uint64
-	quitting bool
+	service   *imageedit.Service
+	session   *imageedit.Session
+	theme     Theme
+	width     int
+	height    int
+	prompt    imagePrompt
+	fields    []textinput.Model
+	focus     int
+	status    string
+	err       string
+	errField  int
+	onButtons bool
+	btnFocus  int
+	confirm   confirmFocus
+	pending   bool
+	activity  activity
+	seq       uint64
+	quitting  bool
 
 	newOperationContext func() (context.Context, context.CancelFunc)
 	cancelOperation     context.CancelFunc
@@ -108,7 +112,7 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.width, m.height = msg.Width, msg.Height
 		for i := range m.fields {
-			m.fields[i].SetWidth(max(1, m.width-18))
+			m.fields[i].SetWidth(m.imageFieldWidth(i, m.prompt))
 		}
 		return m, m.renderPreview()
 	case imagePreviewMsg:
@@ -157,6 +161,7 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.confirm {
 			m.activity.finish()
 			m.prompt, m.fields = imageConfirmSave, nil
+			m.confirm.reset()
 			return m, m.renderPreview()
 		}
 		return m, m.save()
@@ -181,6 +186,8 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.activity.succeed("Saved "+msg.img.Path()), m.closePrompt())
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
+	case mouseEvent:
+		return m, m.updateMouse(msg)
 	}
 	if m.helpState.open {
 		if msg, ok := message.(mouseEvent); ok && m.helpState.handleWheel(msg) {
@@ -195,6 +202,81 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress || msg.Button != mouseLeft || m.width < 40 || m.height < 10 {
+		return nil
+	}
+	lines := m.formLines()
+	if len(lines) == 0 {
+		return nil
+	}
+	buttonRow := 4 + len(lines) - 1
+	if msg.Y == buttonRow {
+		switch m.prompt {
+		case imageConfirmSave, imageConfirmQuit:
+			labels := []string{"Cancel", "Replace"}
+			if m.prompt == imageConfirmQuit {
+				labels[1] = "Discard"
+			}
+			if action, ok := buttonHitAt(msg.X, msg.Y, buttonRow, labels, []string{"cancel", "confirm"}, m.confirm.focus, m.theme); ok {
+				if action == "confirm" {
+					if m.prompt == imageConfirmQuit {
+						return m.quit()
+					}
+					return m.save()
+				}
+				m.prepared = imagePreparedMsg{}
+				return m.closePrompt()
+			}
+			return nil
+		default:
+			if len(m.fields) == 0 {
+				return nil
+			}
+			hitX := msg.X
+			if m.onButtons {
+				hitX = msg.X - 2
+			}
+			if action, ok := buttonHitAt(hitX, msg.Y, buttonRow, []string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus, m.theme); ok {
+				m.onButtons = true
+				if action == "apply" {
+					m.btnFocus = 1
+					return m.submit()
+				}
+				m.btnFocus = 0
+				m.err = ""
+				return m.closePrompt()
+			}
+			return nil
+		}
+	}
+	if len(m.fields) == 0 {
+		return nil
+	}
+	fieldLine := func(index int) int {
+		switch m.prompt {
+		case imageCrop:
+			if m.height == 10 {
+				return 5 + index/2
+			}
+			return 5 + index
+		case imageResize:
+			return 5 + index
+		case imageSaveAs:
+			return 5
+		}
+		return -1
+	}
+	for i := range m.fields {
+		if msg.Y == fieldLine(i) {
+			m.onButtons = false
+			m.focus = i
+			return m.fields[i].Focus()
+		}
+	}
+	return nil
 }
 
 func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -223,33 +305,66 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.prompt == imageConfirmSave || m.prompt == imageConfirmQuit {
-		if id, ok := matchHelpID(msg, imageConfirmBindings()); ok {
-			switch id {
-			case "confirm":
+		if action, handled := m.confirm.handleKey(key); handled {
+			if action == 1 {
 				if m.prompt == imageConfirmQuit {
 					return m.quit()
 				}
 				return m.save()
-			case "cancel":
-				m.prepared = imagePreparedMsg{}
-				return m.closePrompt()
 			}
+			m.prepared = imagePreparedMsg{}
+			return m.closePrompt()
 		}
 		return nil
 	}
 	if len(m.fields) > 0 {
+		if m.onButtons {
+			switch key {
+			case "left", "up":
+				m.btnFocus = 0
+			case "right", "down":
+				m.btnFocus = 1
+			case "shift+tab":
+				m.onButtons = false
+				return m.fields[m.focus].Focus()
+			case "tab":
+				if m.btnFocus == 1 {
+					m.btnFocus = 0
+				} else {
+					m.onButtons = false
+					m.focus = 0
+					return m.fields[0].Focus()
+				}
+				return nil
+			case "enter", "space", " ":
+				if m.btnFocus == 1 {
+					return m.submit()
+				}
+				m.err = ""
+				return m.closePrompt()
+			case "esc", "ctrl+c":
+				m.err = ""
+				return m.closePrompt()
+			}
+			return nil
+		}
 		if id, ok := matchHelpID(msg, imageFormBindings()); ok {
 			switch id {
 			case "cancel":
 				m.err = ""
 				return m.closePrompt()
-			case "fieldNext", "fieldPrev":
-				m.fields[m.focus].Blur()
-				step := 1
-				if id == "fieldPrev" {
-					step = len(m.fields) - 1
+			case "fieldNext":
+				if m.focus == len(m.fields)-1 {
+					m.fields[m.focus].Blur()
+					m.onButtons, m.btnFocus = true, 1
+					return nil
 				}
-				m.focus = (m.focus + step) % len(m.fields)
+				m.fields[m.focus].Blur()
+				m.focus++
+				return m.fields[m.focus].Focus()
+			case "fieldPrev":
+				m.fields[m.focus].Blur()
+				m.focus = (m.focus + len(m.fields) - 1) % len(m.fields)
 				return m.fields[m.focus].Focus()
 			case "submit":
 				return m.submit()
@@ -263,6 +378,7 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	if _, ok := matchHelpID(msg, filterHelp(imageBrowseBindings(), "quit")); ok {
 		if m.session.Dirty() {
 			m.prompt = imageConfirmQuit
+			m.confirm.reset()
 			return m.renderPreview()
 		}
 		return m.quit()
@@ -305,8 +421,16 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+func (m *imageModel) imageFieldWidth(index int, prompt imagePrompt) int {
+	if m.height == 10 && prompt == imageCrop && index < 2 {
+		return max(1, (m.width-4-8)/2)
+	}
+	return max(1, m.width-18)
+}
+
 func (m *imageModel) openForm(prompt imagePrompt, values ...string) tea.Cmd {
 	m.prompt, m.focus, m.err = prompt, 0, ""
+	m.errField, m.onButtons, m.btnFocus = -1, false, 1
 	m.fields = make([]textinput.Model, len(values))
 	for i, value := range values {
 		field := textinput.New()
@@ -316,7 +440,7 @@ func (m *imageModel) openForm(prompt imagePrompt, values ...string) tea.Cmd {
 			field.CharLimit = 64 << 10
 			field.Placeholder = "output.png or output.jpg"
 		}
-		field.SetWidth(max(1, m.width-18))
+		field.SetWidth(m.imageFieldWidth(i, prompt))
 		setTextInputStyles(&field, m.theme.Chrome, m.theme.Image)
 		styles := field.Styles()
 		styles.Cursor.Color = m.theme.Accent.GetForeground()
@@ -330,24 +454,26 @@ func (m *imageModel) openForm(prompt imagePrompt, values ...string) tea.Cmd {
 
 func (m *imageModel) closePrompt() tea.Cmd {
 	m.prompt, m.fields, m.focus = imageBrowse, nil, 0
+	m.errField, m.onButtons = -1, false
 	return m.renderPreview()
 }
 
 func (m *imageModel) submit() tea.Cmd {
-	m.err = ""
+	m.err, m.errField, m.onButtons = "", -1, false
 	if m.prompt == imageSaveAs {
 		path := m.fields[0].Value()
 		if strings.TrimSpace(path) == "" {
-			m.err = "An output path is required"
-			return nil
+			m.err, m.errField, m.focus = "An output path is required", 0, 0
+			return m.fields[0].Focus()
 		}
 		abs, err := filepath.Abs(path)
 		if err != nil {
-			m.err = err.Error()
-			return nil
+			m.err, m.errField, m.focus = err.Error(), 0, 0
+			return m.fields[0].Focus()
 		}
 		return m.prepareSave(abs, false)
 	}
+	labels := []string{"X", "Y", "Width", "Height"}
 	values := make([]int, len(m.fields))
 	for i, field := range m.fields {
 		text := strings.TrimSpace(field.Value())
@@ -356,14 +482,21 @@ func (m *imageModel) submit() tea.Cmd {
 		}
 		value, err := strconv.Atoi(text)
 		if err != nil || value < 0 || (value == 0 && (m.prompt == imageResize || i >= 2)) {
-			m.err = "Use positive pixel dimensions and nonnegative crop coordinates"
-			return nil
+			m.err, m.errField = labels[i]+" must be a whole number"+func() string {
+				if m.prompt == imageResize || i >= 2 {
+					return " greater than 0"
+				}
+				return " of 0 or more"
+			}(), i
+			m.focus = i
+			return m.fields[i].Focus()
 		}
 		values[i] = value
 	}
 	if m.prompt == imageResize && values[0] == 0 && values[1] == 0 {
-		m.err = "Enter width or height; leave the other blank to preserve proportions"
-		return nil
+		m.err, m.errField = "Enter width or height; leave the other blank to preserve proportions", 0
+		m.focus = 0
+		return m.fields[0].Focus()
 	}
 	img, prompt := m.session.Image(), m.prompt
 	ctx, seq := m.startOperation()
@@ -442,25 +575,42 @@ func (m *imageModel) quit() tea.Cmd {
 }
 
 func (m *imageModel) formLines() []string {
+	buttons, _ := renderButtons([]string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus, m.theme)
+	if m.onButtons {
+		buttons = "▸ " + buttons
+	}
 	switch m.prompt {
 	case imageCrop:
-		lines := []string{"Crop (oriented pixels): Tab fields; Enter apply; Esc cancel",
+		lines := []string{"Crop (oriented pixels)",
 			"X: " + m.fields[0].View(), "Y: " + m.fields[1].View(),
-			"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View()}
+			"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View(), buttons}
+		if m.errField >= 0 && m.err != "" {
+			lines = append(lines[:m.errField+2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[m.errField+2:]...)...)
+		}
 		if m.height == 10 {
-			lines = lines[1:]
+			lines = []string{"X: " + m.fields[0].View() + "  Y: " + m.fields[1].View(),
+				"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View(), buttons}
 		}
 		return lines
 	case imageResize:
-		return []string{"Resize: blank dimension keeps ratio; both set exact size",
-			"Width: " + m.fields[0].View(), "Height: " + m.fields[1].View(),
-			"Tab fields; Enter apply; Esc cancel"}
+		lines := []string{"Resize: blank dimension keeps ratio; both set exact size",
+			"Width: " + m.fields[0].View(), "Height: " + m.fields[1].View(), buttons}
+		if m.errField >= 0 && m.err != "" {
+			lines = append(lines[:m.errField+2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[m.errField+2:]...)...)
+		}
+		return lines
 	case imageSaveAs:
-		return []string{"Save as: .png / .jpg / .jpeg; Enter save; Esc cancel", m.fields[0].View()}
+		lines := []string{"Save as: .png / .jpg / .jpeg", m.fields[0].View(), buttons}
+		if m.errField >= 0 && m.err != "" {
+			lines = append(lines[:2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[2:]...)...)
+		}
+		return lines
 	case imageConfirmSave:
-		return []string{"Replace image? [y/N]  Esc cancels", sanitizeTerminalLine(m.prepared.target.Path())}
+		confirmLine, _ := renderButtons([]string{"Cancel", "Replace"}, []string{"cancel", "confirm"}, m.confirm.focus, m.theme)
+		return []string{"Replace image?", sanitizeTerminalLine(m.prepared.target.Path()), confirmLine}
 	case imageConfirmQuit:
-		return []string{"Discard unsaved image edits and quit? [y/N]"}
+		confirmLine, _ := renderButtons([]string{"Cancel", "Discard"}, []string{"cancel", "confirm"}, m.confirm.focus, m.theme)
+		return []string{"Discard unsaved image edits and quit?", confirmLine}
 	}
 	return nil
 }

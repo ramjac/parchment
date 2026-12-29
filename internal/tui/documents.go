@@ -401,6 +401,8 @@ type documentsScreen struct {
 	pdfStore            PDFExportStore
 	lastPDFPath         string
 	pdfOverwritePath    string
+	pdfFocus            int
+	pdfConfirm          confirmFocus
 	find                findBar
 	autosaveSession     uint64
 	autosaveCancel      context.CancelFunc
@@ -410,6 +412,10 @@ type documentsScreen struct {
 	lastAutosave      *documentAutosaveState
 	autosaveScheduler func(uint64) tea.Cmd
 	helpState         helpOverlay
+	discardFocus      confirmFocus
+	choice            *picker
+	choiceAction      string
+	choicePending     string
 
 	documentChangesState
 	documentEditorState
@@ -584,7 +590,7 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 	case imageLoadedMsg:
 		return s.imageLoaded(msg)
 	case tea.PasteMsg:
-		if s.helpState.open {
+		if s.choice != nil || s.helpState.open {
 			return nil
 		}
 		if s.reading && s.readerRendering {
@@ -629,6 +635,12 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 				s.helpState.clampScroll(len(defs), s.height)
 			}
 			return nil
+		}
+		if s.choice != nil {
+			return s.updateChoiceMouse(msg)
+		}
+		if s.prompt != promptNone {
+			return s.updatePromptMouse(msg)
 		}
 		if s.reading && !s.pending && !s.showChanges {
 			return s.updateReaderMouse(msg)
@@ -828,7 +840,7 @@ func (s *documentsScreen) documentPDFExported(msg documentPDFExportedMsg) tea.Cm
 		s.errMessage, s.status = "", ""
 		s.activity.finish()
 		s.pdfOverwritePath = msg.path
-		return s.openPrompt(promptPDFOverwrite, "PDF exists. Overwrite? [y/N] ", "")
+		return s.openPrompt(promptPDFOverwrite, "PDF exists. Overwrite? ", "")
 	case msg.err != nil:
 		s.errMessage, s.status = "", ""
 		s.activity.fail("PDF export failed: " + msg.err.Error())

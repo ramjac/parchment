@@ -189,6 +189,23 @@ func TestRenderPreservesMarkdownEmphasisAndHeadings(t *testing.T) {
 	}
 }
 
+func TestRenderIsDeterministic(t *testing.T) {
+	d := document.Document{Body: "Saved body with unsaved changes", Layout: document.DefaultLayout()}
+	var first, second bytes.Buffer
+	if err := Render(&first, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := Render(&second, d); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first.Bytes(), second.Bytes()) {
+		t.Fatal("identical renders produced different PDF bytes")
+	}
+	if !strings.Contains(first.String(), "(D:19700101000000)") {
+		t.Fatal("PDF metadata dates are not pinned to the epoch")
+	}
+}
+
 func TestPrepareGIFAsPNG(t *testing.T) {
 	var out bytes.Buffer
 	img := image.NewPaletted(image.Rect(0, 0, 1, 1), color.Palette{color.Transparent, color.RGBA{R: 255, A: 255}})

@@ -125,6 +125,8 @@ type spreadsheetModel struct {
 	pdfPrompt          promptKind
 	pdfOverwritePath   string
 	pdfPending         bool
+	pdfFocus           int
+	pdfConfirm         confirmFocus
 	clipboard          *spreadsheet.CellClipboard
 	clipboardRead      func() (string, error)
 	clipboardWrite     func(string) error
@@ -137,7 +139,8 @@ type spreadsheetModel struct {
 	gridCharts         map[[2]int][]string
 	gridChartInfo      map[[2]int]string
 
-	undoLimit int
+	undoLimit  int
+	closeFocus confirmFocus
 	// workbookBufferEntry keeps the buffer state together with its saved flag
 	// so undo and redo can restore it.
 	bufferUndo   []workbookBufferEntry
@@ -480,6 +483,24 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.pasteClipboardText(msg.Content, m.book.Sheets[m.sheet].Name, m.row+1, m.column+1)
 	case tea.KeyPressMsg:
 		m.gridClicks.reset()
+		if m.closeWarning {
+			switch msg.String() {
+			case "tab", "right", "down":
+				m.closeFocus.move(1)
+				m.status = discardStatus(m.closeFocus.focus)
+				return m, nil
+			case "shift+tab", "left", "up":
+				m.closeFocus.move(-1)
+				m.status = discardStatus(m.closeFocus.focus)
+				return m, nil
+			case "enter", "space", " ":
+				m.closeWarning = false
+				if m.closeFocus.focus == 1 {
+					return m, m.close()
+				}
+				return m, nil
+			}
+		}
 		if m.charts.mode == chartClosed && m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
 			_, defs := m.spreadsheetBindings()
 			m.helpState.clampScroll(len(defs), m.height)
@@ -503,6 +524,33 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			if m.helpState.handleWheel(msg) {
 				_, defs := m.spreadsheetBindings()
 				m.helpState.clampScroll(len(defs), m.height)
+			}
+			return m, nil
+		}
+		if m.charts.mode != chartClosed {
+			return m, m.updateChartMouse(msg)
+		}
+		if m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
+			if m.pdfPrompt == promptPDFOverwrite {
+				if action, ok := buttonHitAt(msg.X, msg.Y, 5, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+					if action == "confirm" {
+						path := m.pdfOverwritePath
+						m.pdfOverwritePath = ""
+						return m, tea.Batch(m.closePDFPrompt(), m.exportPDF(path, true))
+					}
+					m.pdfOverwritePath = ""
+					m.status = "PDF export cancelled"
+					return m, m.closePDFPrompt()
+				}
+				return m, nil
+			}
+			if action, ok := buttonHitAt(msg.X, msg.Y, 5, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+				if action == "cancel" {
+					m.status = "PDF export cancelled"
+					return m, m.closePDFPrompt()
+				}
+				path := strings.TrimSpace(m.pdfInput.Value())
+				return m, tea.Batch(m.closePDFPrompt(), m.exportPDF(path, false))
 			}
 			return m, nil
 		}
@@ -809,6 +857,7 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 					if m.book.Charts[i].ID == chart.ID {
 						m.charts.index = i
 						m.charts.mode = chartDelete
+						m.charts.deleteConfirm.reset()
 						break
 					}
 				}
@@ -1029,7 +1078,8 @@ func (m *spreadsheetModel) finishEmbeddedChartReference() tea.Cmd {
 func (m *spreadsheetModel) requestClose() tea.Cmd {
 	if m.dirty() && !m.closeWarning {
 		m.closeWarning = true
-		m.status, m.errMessage = "Unsaved changes: Ctrl+S saves, Esc/q again discards and quits", ""
+		m.closeFocus.reset()
+		m.status, m.errMessage = discardStatus(m.closeFocus.focus), ""
 		return nil
 	}
 	return m.close()
@@ -1984,7 +2034,7 @@ func (m *spreadsheetModel) viewContent() string {
 		content += "\n" + m.renderSheetTabs()
 	}
 	if m.pdfPrompt != promptNone {
-		content = m.pdfInput.View() + "\n" + content
+		content = m.pdfPromptView() + "\n" + content
 	}
 	status := m.renderStatus()
 	if m.find.visible {

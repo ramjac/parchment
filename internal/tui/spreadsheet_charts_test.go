@@ -23,7 +23,8 @@ func TestSpreadsheetChartUIStagesAndRecovers(t *testing.T) {
 	driveSheet(t, m, sheetKey("right"))
 	driveSheet(t, m, sheetKey("right"))
 	driveSheet(t, m, sheetKey("g"))
-	for i, value := range []string{"bar", "Sheet1", "A1:B3", "yes", "yes", "Sales"} {
+	m.charts.draft.Type, m.charts.draft.Header, m.charts.draft.Labels = "bar", true, true
+	for i, value := range map[int]string{1: "Sheet1", 2: "A1:B3", 5: "Sales"} {
 		m.charts.fields[i].SetValue(value)
 	}
 	_, _ = m.Update(sheetKey("ctrl+s"))
@@ -138,9 +139,9 @@ func TestSpreadsheetChartFormRejectsPie(t *testing.T) {
 	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "3"}}})
 	m.column = 1
 	_, _ = m.Update(sheetKey("g"))
-	m.charts.fields[0].SetValue("pie")
+	m.charts.draft.Type = "pie"
 	_, _ = m.Update(sheetKey("ctrl+s"))
-	if m.charts.stage != 0 || m.errMessage != "type must be bar or line" {
+	if m.charts.stage != 0 || m.errMessage != "type must be Bar or Line" {
 		t.Fatalf("pie chart type was not rejected: stage=%d error=%q", m.charts.stage, m.errMessage)
 	}
 }

@@ -38,18 +38,6 @@ var marginPresets = []struct {
 	mm   int
 }{{"Narrow", 13}, {"Normal", 25}, {"Wide", 38}}
 
-var pageSizes = []string{document.PageLetter, document.PageA4, document.PageLegal}
-var numberPlacements = []string{document.NumbersNone, document.NumbersLeft, document.NumbersCenter, document.NumbersRight}
-
-func nextOf(values []string, current string) string {
-	for i, v := range values {
-		if v == current {
-			return values[(i+1)%len(values)]
-		}
-	}
-	return values[0]
-}
-
 func (s *documentsScreen) marginName() string {
 	m := s.layout.Margins
 	for _, p := range marginPresets {
@@ -273,11 +261,38 @@ func (s *documentsScreen) close() tea.Cmd {
 func (s *documentsScreen) requestClose(again string) tea.Cmd {
 	if s.dirty() && !s.discardWarning {
 		s.discardWarning = true
-		s.status = "Unsaved changes: Ctrl+S saves, " + again + " again discards and closes"
+		s.discardFocus.reset()
+		s.status = discardStatus(s.discardFocus.focus)
 		return nil
 	}
 	s.cancelPages()
 	return s.close()
+}
+
+// handleDiscardKey answers Tab/Enter while a discard confirmation is shown.
+// It reports whether the key was consumed.
+func (s *documentsScreen) handleDiscardKey(key string) (tea.Cmd, bool) {
+	if !s.discardWarning {
+		return nil, false
+	}
+	switch key {
+	case "tab", "right", "down":
+		s.discardFocus.move(1)
+		s.status = discardStatus(s.discardFocus.focus)
+		return nil, true
+	case "shift+tab", "left", "up":
+		s.discardFocus.move(-1)
+		s.status = discardStatus(s.discardFocus.focus)
+		return nil, true
+	case "enter", "space", " ":
+		s.discardWarning = false
+		if s.discardFocus.focus == 1 {
+			s.cancelPages()
+			return s.close(), true
+		}
+		return nil, true
+	}
+	return nil, false
 }
 
 // restoreRecovery opens the editor with an autosaved draft, keeping the saved
@@ -439,6 +454,9 @@ func (s *documentsScreen) layoutEditor() {
 	height := s.height - s.toolbarRows() - 5
 	if s.prompt != promptNone {
 		height--
+	}
+	if s.choice != nil {
+		height -= len(s.choice.options) + 1
 	}
 	s.body.SetHeight(max(height, 1))
 }
@@ -625,8 +643,180 @@ func (s *documentsScreen) updateEditorShortcuts(msg tea.KeyPressMsg, key string)
 	return nil, false
 }
 
+func (s *documentsScreen) openChoice(action, title string, options []pickerOption, current string) {
+	p := &picker{title: title, options: options}
+	for i, opt := range options {
+		if opt.value == current {
+			p.selected = i
+		}
+	}
+	s.choice, s.choiceAction, s.choicePending = p, action, ""
+	s.body.Blur()
+}
+
+func (s *documentsScreen) closeChoice() {
+	s.choice, s.choiceAction, s.choicePending = nil, "", ""
+}
+
+func (s *documentsScreen) updateChoiceKey(msg tea.KeyPressMsg) tea.Cmd {
+	key := msg.String()
+	value, selected, handled := s.choice.handleKey(key)
+	if !handled {
+		return nil
+	}
+	if key == "esc" {
+		s.closeChoice()
+		return s.focusBody()
+	}
+	if !selected {
+		return nil
+	}
+	action := s.choiceAction
+	s.closeChoice()
+	switch action {
+	case "break":
+		return s.applyBreak(value)
+	case "margins":
+		for _, preset := range marginPresets {
+			if preset.name == value {
+				s.layout.Margins = document.Margins{Top: preset.mm, Right: preset.mm, Bottom: preset.mm, Left: preset.mm}
+			}
+		}
+	case "size":
+		s.layout.PageSize = value
+	case "orientation":
+		s.layout.Orientation = value
+	case "font":
+		s.layout.Font = value
+	case "numbers-pos":
+		s.layout.PageNumbers = value
+	}
+	return s.focusBody()
+}
+
+func (s *documentsScreen) updateChoiceMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress {
+		return nil
+	}
+	top := toolbarTop + s.toolbarRows() + 1
+	switch msg.Button {
+	case mouseWheelDown:
+		s.choice.move(1)
+		return nil
+	case mouseWheelUp:
+		s.choice.move(-1)
+		return nil
+	case mouseLeft:
+		idx := msg.Y - top - 1
+		if idx >= 0 && idx < len(s.choice.options) {
+			s.choice.selected = idx
+			return s.updateChoiceKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+		}
+	}
+	return nil
+}
+
+func (s *documentsScreen) updatePromptMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress || msg.Button != mouseLeft {
+		return nil
+	}
+	row := toolbarTop + s.toolbarRows() + 2
+	if s.prompt == promptPDFOverwrite {
+		action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, s.pdfConfirm.focus, s.theme)
+		if !ok {
+			return nil
+		}
+		if action == "confirm" {
+			path := s.pdfOverwritePath
+			s.pdfOverwritePath = ""
+			s.prompt = promptNone
+			s.promptInput.Blur()
+			return s.exportPDF(path, true)
+		}
+		s.pdfOverwritePath = ""
+		s.prompt = promptNone
+		s.promptInput.Blur()
+		s.status = "PDF export cancelled"
+		return nil
+	}
+	if s.prompt == promptPDF {
+		action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Export", "Cancel"}, []string{"export", "cancel"}, s.pdfFocus, s.theme)
+		if !ok {
+			return nil
+		}
+		if action == "cancel" {
+			s.prompt = promptNone
+			s.promptInput.Blur()
+			s.status = "PDF export cancelled"
+			return nil
+		}
+		value := strings.TrimSpace(s.promptInput.Value())
+		s.prompt = promptNone
+		s.promptInput.Blur()
+		return s.finishPrompt(promptPDF, value)
+	}
+	return nil
+}
+
+func (s *documentsScreen) openBreakChoice() {
+	s.openChoice("break", "Insert break", []pickerOption{
+		{label: "Page break", value: "p", accelerator: "p"},
+		{label: "Next column", value: "cb", accelerator: "cb"},
+		{label: "Continuous break, 1 column", value: "1c", accelerator: "1c"},
+		{label: "Continuous break, 2 columns", value: "2c", accelerator: "2c"},
+		{label: "Continuous break, 3 columns", value: "3c", accelerator: "3c"},
+		{label: "Continuous break, 4 columns", value: "4c", accelerator: "4c"},
+	}, "p")
+}
+
+func (s *documentsScreen) openPageChoice(action string) {
+	switch action {
+	case "margins":
+		var options []pickerOption
+		accelerators := map[string]string{"Narrow": "n", "Normal": "o", "Wide": "w"}
+		for _, preset := range marginPresets {
+			acc, ok := accelerators[preset.name]
+			if !ok {
+				acc = strings.ToLower(preset.name[:1])
+			}
+			options = append(options, pickerOption{label: preset.name, value: preset.name, accelerator: acc})
+		}
+		s.openChoice(action, "Margins", options, s.marginName())
+	case "size":
+		s.openChoice(action, "Page size", []pickerOption{
+			{label: "Letter", value: document.PageLetter, accelerator: "l"},
+			{label: "A4", value: document.PageA4, accelerator: "a"},
+			{label: "Legal", value: document.PageLegal, accelerator: "g"},
+		}, s.layout.PageSize)
+	case "orientation":
+		s.openChoice(action, "Orientation", []pickerOption{
+			{label: "Portrait", value: document.Portrait, accelerator: "p"},
+			{label: "Landscape", value: document.Landscape, accelerator: "l"},
+		}, s.layout.Orientation)
+	case "font":
+		s.openChoice(action, "Font", []pickerOption{
+			{label: "Courier", value: "courier", accelerator: "c"},
+			{label: "Helvetica", value: "helvetica", accelerator: "h"},
+			{label: "Times", value: "times", accelerator: "t"},
+		}, s.layout.Font)
+	case "numbers-pos":
+		s.openChoice(action, "Page number position", []pickerOption{
+			{label: "None", value: document.NumbersNone, accelerator: "n"},
+			{label: "Left", value: document.NumbersLeft, accelerator: "l"},
+			{label: "Center", value: document.NumbersCenter, accelerator: "c"},
+			{label: "Right", value: document.NumbersRight, accelerator: "r"},
+		}, s.layout.PageNumbers)
+	}
+}
+
 func (s *documentsScreen) updateEditorKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	if cmd, handled := s.handleDiscardKey(key); handled {
+		return cmd
+	}
+	if s.choice != nil {
+		return s.updateChoiceKey(msg)
+	}
 	if s.prompt != promptNone {
 		return s.updatePrompt(msg)
 	}
@@ -888,26 +1078,9 @@ func (s *documentsScreen) act(action string) tea.Cmd {
 		return cmd
 	}
 	switch action {
-	case "margins":
-		next := marginPresets[0].mm
-		for i, p := range marginPresets {
-			if s.marginName() == p.name {
-				next = marginPresets[(i+1)%len(marginPresets)].mm
-			}
-		}
-		s.layout.Margins = document.Margins{Top: next, Right: next, Bottom: next, Left: next}
-	case "size":
-		s.layout.PageSize = nextOf(pageSizes, s.layout.PageSize)
-	case "orientation":
-		if s.layout.Orientation == document.Portrait {
-			s.layout.Orientation = document.Landscape
-		} else {
-			s.layout.Orientation = document.Portrait
-		}
-	case "font":
-		s.layout.Font = nextOf([]string{"courier", "helvetica", "times"}, s.layout.Font)
-	case "numbers-pos":
-		s.layout.PageNumbers = nextOf(numberPlacements, s.layout.PageNumbers)
+	case "margins", "size", "orientation", "font", "numbers-pos":
+		s.openPageChoice(action)
+		return nil
 	case "header":
 		return s.openPrompt(promptHeader, "Header (left|center|right; {title} {page} {pages}): ", s.layout.Header)
 	case "footer":
@@ -915,7 +1088,8 @@ func (s *documentsScreen) act(action string) tea.Cmd {
 	case "link":
 		return s.openPrompt(promptLink, "Link URL: ", "https://")
 	case "break":
-		return s.openPrompt(promptBreak, breakPromptLabel(s.body.Width), "")
+		s.openBreakChoice()
+		return nil
 	case "pagebreak":
 		s.insertBlock(document.PageBreakMarkup)
 	case "columnbreak":
@@ -1043,6 +1217,10 @@ func breakPromptLabel(width int) string {
 
 func (s *documentsScreen) openPrompt(kind promptKind, label, value string) tea.Cmd {
 	s.prompt = kind
+	s.pdfFocus = -1
+	if kind == promptPDFOverwrite {
+		s.pdfConfirm.reset()
+	}
 	s.promptInput.CharLimit = document.MaxRunningTextLength * 2
 	if kind == promptPDF {
 		s.promptInput.CharLimit = 64 << 10
@@ -1053,22 +1231,76 @@ func (s *documentsScreen) openPrompt(kind promptKind, label, value string) tea.C
 	return s.promptInput.Focus()
 }
 
+func (s *documentsScreen) promptView() string {
+	if s.prompt == promptPDFOverwrite {
+		line, _ := renderOverwriteButtons(s.pdfConfirm.focus, s.theme)
+		return "PDF exists. Overwrite?\n" + line
+	}
+	if s.prompt == promptPDF {
+		line, _ := renderPDFButtons(s.pdfFocus, s.theme)
+		return s.promptInput.View() + "\n" + line
+	}
+	return s.promptInput.View()
+}
+
 func (s *documentsScreen) updatePrompt(msg tea.KeyPressMsg) tea.Cmd {
 	if s.prompt == promptPDFOverwrite {
-		switch msg.String() {
-		case "y", "Y":
-			path := s.pdfOverwritePath
-			s.pdfOverwritePath = ""
-			s.prompt = promptNone
-			s.promptInput.Blur()
-			return s.exportPDF(path, true)
-		case "n", "N", "esc", "enter", "ctrl+c":
+		if action, handled := s.pdfConfirm.handleKey(msg.String()); handled {
+			if action == 1 {
+				path := s.pdfOverwritePath
+				s.pdfOverwritePath = ""
+				s.prompt = promptNone
+				s.promptInput.Blur()
+				return s.exportPDF(path, true)
+			}
 			s.pdfOverwritePath = ""
 			s.prompt = promptNone
 			s.promptInput.Blur()
 			s.status = "PDF export cancelled"
 		}
 		return nil
+	}
+	if s.prompt == promptPDF {
+		switch msg.String() {
+		case "tab":
+			if s.pdfFocus < 1 {
+				s.pdfFocus++
+			} else {
+				s.pdfFocus = -1
+			}
+			return nil
+		case "shift+tab":
+			if s.pdfFocus >= 0 {
+				s.pdfFocus--
+			} else {
+				s.pdfFocus = 1
+			}
+			return nil
+		case "left":
+			if s.pdfFocus >= 0 {
+				if s.pdfFocus == 1 {
+					s.pdfFocus = 0
+				}
+				return nil
+			}
+		case "right":
+			if s.pdfFocus >= 0 {
+				if s.pdfFocus == 0 {
+					s.pdfFocus = 1
+				}
+				return nil
+			}
+		case "enter":
+			if s.pdfFocus == 1 {
+				s.prompt = promptNone
+				s.promptInput.Blur()
+				s.status = "PDF export cancelled"
+				return nil
+			}
+		}
+		if s.pdfFocus >= 0 && msg.String() != "enter" && msg.String() != "esc" {
+			return nil
+		}
 	}
 	switch msg.String() {
 	case "esc":
@@ -1123,28 +1355,34 @@ func (s *documentsScreen) finishPrompt(kind promptKind, value string) tea.Cmd {
 	case promptPDF:
 		return s.exportPDF(value, false)
 	case promptBreak:
-		value = strings.ToLower(value)
-		switch value {
-		case "p":
-			return s.act("pagebreak")
-		case "cb":
-			return s.act("columnbreak")
-		}
-		trimmed := strings.TrimSuffix(value, "c")
-		continuous := trimmed != value
-		columns, err := strconv.Atoi(trimmed)
-		if err != nil || columns < 1 || columns > document.MaxColumns {
-			s.errMessage = "Enter p for a page break, cb for a column break, or 1c-4c for a continuous break with 1-4 columns"
-			return nil
-		}
-		if !continuous {
-			s.errMessage = "Continuous breaks use 1c, 2c, 3c, or 4c"
-			return nil
-		}
-		s.insertBlock(document.SectionBreakMarkup(columns, continuous))
-		return s.focusBody()
+		return s.applyBreak(value)
 	}
 	return nil
+}
+
+// applyBreak inserts the break named by a code such as p, cb, or 2c. The
+// picker shows these as visible choices; the codes remain as accelerators.
+func (s *documentsScreen) applyBreak(value string) tea.Cmd {
+	value = strings.ToLower(value)
+	switch value {
+	case "p":
+		return s.act("pagebreak")
+	case "cb":
+		return s.act("columnbreak")
+	}
+	trimmed := strings.TrimSuffix(value, "c")
+	continuous := trimmed != value
+	columns, err := strconv.Atoi(trimmed)
+	if err != nil || columns < 1 || columns > document.MaxColumns {
+		s.errMessage = "Choose a page break, a column break, or a continuous break with 1-4 columns"
+		return nil
+	}
+	if !continuous {
+		s.errMessage = "Continuous breaks use 1c, 2c, 3c, or 4c"
+		return nil
+	}
+	s.insertBlock(document.SectionBreakMarkup(columns, continuous))
+	return s.focusBody()
 }
 
 func (s *documentsScreen) moveLeft(n int) {
@@ -1210,8 +1448,10 @@ func (s *documentsScreen) currentLineEmpty() bool {
 func (s *documentsScreen) editorView(header string) string {
 	header = ansi.Truncate(header, max(s.width, 1), "…")
 	var content strings.Builder
-	if s.prompt != promptNone {
-		content.WriteString(s.promptInput.View() + "\n")
+	if s.choice != nil {
+		content.WriteString(s.choice.view(s.theme, max(s.width-4, 1)) + "\n")
+	} else if s.prompt != promptNone {
+		content.WriteString(s.promptView() + "\n")
 	}
 	content.WriteString(s.body.View())
 
