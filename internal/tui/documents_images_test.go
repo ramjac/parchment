@@ -142,6 +142,7 @@ func TestDocumentChartFallbackKeepsReadableLabels(t *testing.T) {
 	book, reference := embeddedChartTestWorkbook(t, "line")
 	h := newDocumentHarness(t, document.Draft{Body: reference, Workbook: book})
 	h.openWithTheme(artifact.DocumentKind, false, config.Theme{Mode: "dark"})
+	h.key("f5")
 	prepareGoldenView(h, 80, 26)
 	s := h.m.documents
 	rendered := ansi.Strip(strings.Join(s.readerLines, "\n"))
@@ -189,7 +190,7 @@ func TestDocumentImagesRendererUpdates(t *testing.T) {
 				Body:   "![Diagram](" + img.Name + ")\n\n" + document.PageBreakMarkup + "\n\n" + strings.Repeat("More text.\n\n", 30) + "Text only.",
 				Images: []artifact.Image{img},
 			})
-			h.key("esc")
+			h.key("f5")
 			prepareGoldenView(h, 96, 30)
 			s := h.m.documents
 			_, row := firstDocumentImageRow(t, s, []document.Page{{Lines: s.readerLines}})
@@ -283,7 +284,7 @@ func TestDocumentImagesReaderAndDraftPreview(t *testing.T) {
 	img := documentTestImage(t)
 	body := "# Illustrated\n\n![A diagram](./" + img.Name + " \"Title\")\n\n[Continue](#next)\n\n## Next\n\nAfter image."
 	h := newDocumentHarness(t, document.Draft{Body: body, Images: []artifact.Image{img}})
-	h.key("esc")
+	h.key("f5")
 	s := h.m.documents
 	saved := s.snapshot
 	_, row := firstDocumentImageRow(t, s, []document.Page{{Lines: s.readerLines}})
@@ -299,7 +300,7 @@ func TestDocumentImagesReaderAndDraftPreview(t *testing.T) {
 	if !strings.Contains(ansi.Strip(s.readerLines[box.row]), "Continue") {
 		t.Fatal("link hitbox no longer points at its label")
 	}
-	h.key("e")
+	h.key("f5")
 	if !strings.Contains(h.m.View().Content, img.Name) || strings.Contains(h.m.View().Content, "▀") {
 		t.Fatal("source editor did not retain the canonical image link")
 	}
@@ -316,6 +317,7 @@ func TestDocumentImagesReaderAndDraftPreview(t *testing.T) {
 	s.images = append(s.images, draftImage)
 	s.body.SetValue("# Unsaved\n\n![Draft diagram][picture]\n\n[picture]: " + draftImage.Name + " \"Draft title\"")
 	h.key("f5")
+	h.key("p")
 	page, row := firstDocumentImageRow(t, s, s.editPages)
 	s.editPage, s.editPageLine = page, row
 	if view := h.m.View().Content; !strings.Contains(ansi.Strip(view), "▀") {
@@ -536,7 +538,7 @@ func TestDocumentImagesProtocolsAndTransitions(t *testing.T) {
 				Body:   "# Image\n\n![Diagram](" + img.Name + ")\n\n" + document.PageBreakMarkup + "\n\n" + strings.Repeat("More text.\n\n", 30) + "Text only.",
 				Images: []artifact.Image{img},
 			})
-			h.key("esc")
+			h.key("f5")
 			s := h.m.documents
 			_, row := firstDocumentImageRow(t, s, []document.Page{{Lines: s.readerLines}})
 			s.reader.SetYOffset(row)
@@ -609,6 +611,7 @@ func TestDocumentImagesProtocolsAndTransitions(t *testing.T) {
 				t.Fatal("editor transition did not clear Kitty placements")
 			}
 			h.key("f5")
+			h.key("p")
 			page, row := firstDocumentImageRow(t, s, s.editPages)
 			s.editPage, s.editPageLine = page, row
 			if !strings.Contains(h.m.View().Content, prefix) {

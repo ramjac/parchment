@@ -7,14 +7,14 @@ This guide covers the workflows shown in the [example artifacts](../examples/).
 
 ## Install and open files
 
-The [Linux amd64 beta release](https://github.com/ramjac/parchment/releases/tag/v0.5.0-beta.1)
+The [Linux amd64 beta release](https://github.com/ramjac/parchment/releases/tag/v0.6.0-beta.1)
 includes a prebuilt executable. Download and verify it:
 
 ```sh
-curl -fLO https://github.com/ramjac/parchment/releases/download/v0.5.0-beta.1/parchment_v0.5.0-beta.1_linux_amd64.tar.gz
-curl -fLO https://github.com/ramjac/parchment/releases/download/v0.5.0-beta.1/checksums.txt
+curl -fLO https://github.com/ramjac/parchment/releases/download/v0.6.0-beta.1/parchment_v0.6.0-beta.1_linux_amd64.tar.gz
+curl -fLO https://github.com/ramjac/parchment/releases/download/v0.6.0-beta.1/checksums.txt
 sha256sum -c checksums.txt
-tar -xzf parchment_v0.5.0-beta.1_linux_amd64.tar.gz
+tar -xzf parchment_v0.6.0-beta.1_linux_amd64.tar.gz
 mkdir -p "$HOME/.local/bin"
 install -m 755 parchment "$HOME/.local/bin/parchment"
 ```
@@ -47,7 +47,7 @@ parchment tui ~/Documents/brief.md --kind document
 
 If a file does not exist and no kind was specified, Parchment asks which kind
 to create. Existing plain Markdown opens as a note and remains plain Markdown
-when saved. Existing Parchment files open in the matching editor or reader;
+when saved. Existing Parchment files open in the matching editor or Preview;
 PNG and JPEG images open in the image viewer/editor. Every operation addresses
 the file by path. Parchment does not list, search, or delete files; use your
 usual file manager or command-line tools for those tasks.
@@ -105,10 +105,13 @@ parchment note print ~/Documents/ideas.md
 parchment note print ~/Documents/ideas.md --format pdf -o ideas.pdf
 ```
 
-In the note editor, `Ctrl+S` saves, `F5` toggles a rendered Markdown preview,
-`Ctrl+F` finds text, and `Ctrl+Z` / `Ctrl+R` undo and redo. Preview is a view
-of the source; it does not replace the Markdown saved in the file. `Ctrl+P`
-exports the current text, including unsaved edits, to PDF.
+In the note editor, `Ctrl+S` saves, `F5` toggles between the Edit and Preview
+tabs (or click the tab in the header), `Ctrl+F` finds text, and `Ctrl+Z` /
+`Ctrl+R` undo and redo. Preview is a view of the source; it does not replace
+the Markdown saved in the file. Switching tabs keeps unsaved edits and the
+editor cursor; `Esc` in Preview returns to Edit, and `q` or `Ctrl+C` asks
+before discarding unsaved changes. `Ctrl+P` exports the current text,
+including unsaved edits, to PDF.
 
 ### External plain-text notes
 
@@ -146,27 +149,35 @@ bytes; it does not overwrite a file changed outside Parchment.
 
 ## Documents
 
-Documents add a reader, heading outline, clickable internal links, print
-layout, embedded images, and optional change tracking to Markdown. These features are
+Documents add an Edit and Preview tab pair, heading outline, clickable
+internal links, print layout, embedded images, and optional change tracking
+to Markdown. These features are
 Document-only: notes remain flat and presentations use slides instead. The
 [document example](../examples/document.md) demonstrates Markdown, anchors,
 layout, printing, and embedded media.
 
 ### Navigate and edit
 
-An existing document opens in its continuously scrolling reader, with an outline
-beside the rendered text on wide terminals. Use `↑` / `↓` to scroll, `{` / `}`
-to move between sections, and click an outline entry to jump. Print layout and
-page breaks are shown only in print preview and printed output.
-Scroll the mouse wheel over the outline to browse its headings independently;
-scrolling the document resumes automatic outline tracking. The editor outline
-also scrolls with the mouse wheel.
-Press `e` to edit, `v` to list tracked changes, `u` or `Ctrl+R` to undo or redo, and
-`Esc` or `q` to leave the reader.
+Documents open in the **Edit** tab with the heading outline beside the source
+on wide terminals. Switch to **Preview** with `F5` (or click the tab); Preview
+is the continuously scrolling rendered document, with its outline and
+in-document links. Use `↑` / `↓` to scroll, `{` / `}` to move between sections,
+and click an outline entry to jump. Double-click ordinary text in Preview to
+open Edit at the corresponding source position. Switching tabs preserves the
+cursor, selection, viewport, and outline, and Preview shows unsaved edits.
+Press `v` to list tracked changes and `u` or `Ctrl+R` to undo or redo saved-file
+history; `Esc` returns to Edit, and `q` or `Esc` in Edit closes (confirming
+first when edits are unsaved). A document the editor cannot preserve (over
+the editor's size or text limits) opens in Preview instead, with a notice and
+the Edit tab marked unavailable.
+Press `p` in Preview to toggle **Pages**, the paginated print layout. Pages are
+laid out only when requested; while layout is pending, Preview stays
+scrollable and `Esc` cancels the layout. Pages is unavailable, with a reason,
+for documents over the editor's limits.
 For long documents, a full-screen preview can appear while the rest loads.
 The early preview is marked "preview may change": later references may change
 its formatting, and images and charts appear as placeholders. Navigation from
-that preview waits for verified rendering. The reader then adds rendered content
+that preview waits for verified rendering. Preview then adds rendered content
 in batches and moves a loading indicator to the end; you can scroll the
 verified portion and use the outline as soon as it appears. Outline and
 section jumps work as soon as their target has rendered; later targets wait
@@ -175,21 +186,21 @@ finishes. Other queued navigation and clicking text to open the editor wait
 until rendering is complete.
 After loading, some long documents load distant sections on demand and show
 "Loading section…" while doing so. Whole-document search may also take time;
-the reader shows "Searching…" until its results are ready.
+Preview shows "Searching…" until its results are ready.
 Searches in large documents are limited to 1,048,576 matches; if that limit
 is exceeded, refine the search.
-The reader reports an error if rendered output exceeds 256 MiB, 1,048,576
+Preview reports an error if rendered output exceeds 256 MiB, 1,048,576
 lines, or 4 MiB for one line. These limits apply to rendered output, including
 terminal styling; they do not change the saved document.
-The reader also limits retained scaled images to 64 MiB and 4,096 distinct
+Preview also limits retained scaled images to 64 MiB and 4,096 distinct
 image/width combinations. If a limit is exceeded, the saved file is unchanged.
 For long documents, one Markdown block may contain at most 4 MiB of source.
 Markdown that cannot use progressive rendering is limited to 1 MiB of source.
-The reader limits embedded sheets and charts to 4,096 references total and
+Preview limits embedded sheets and charts to 4,096 references total and
 limits rendered chart text or generated chart images to 64 MiB. Expanded
 embedded content is limited to 256 MiB of Markdown.
 
-In the editor, `Ctrl+S` saves and `F5` previews the rendered pages. `Ctrl+O`
+In the editor, `Ctrl+S` saves and `F5` switches to the Preview tab. `Ctrl+O`
 toggles the outline; the toolbar provides text formatting, page setup, and
 save and tracking actions. `F2` and arrow keys navigate toolbar controls, and
 `F6` focuses the outline. `F3` toggles tracking for future edits; save or
@@ -259,7 +270,7 @@ Export uses the current document body and warns when pending review metadata is
 omitted. The same applies to Markdown output, printing and PDF.
 
 PDF output renders Markdown styling, links, layout, and embedded images.
-`Ctrl+P` in the reader or editor exports a PDF; the destination defaults to
+`Ctrl+P` in either tab exports a PDF from the current draft; the destination defaults to
 the last successful PDF destination, and overwriting an existing file
 requires confirmation. In non-interactive CLI use, pass `--force` to replace
 an existing PDF.
@@ -468,6 +479,11 @@ it does not affect terminal output.
 Embedded spreadsheet sheets appear as bounded tables in text output. PDF
 views render embedded charts graphically; DOCX and ODT document export uses
 visible static approximations and emits a warning for each embedded object.
+In the viewer, the slide view is the Preview tab and the Markdown source
+editor is the Edit tab. `F5` or a click on the header tab switches between
+them, keeping unsaved edits, the editor cursor, and the active slide;
+recovered drafts open in Edit. `Esc` in Edit returns to Preview, and `q`,
+`Esc`, or `Ctrl+C` in Preview asks before discarding unsaved changes.
 Slide navigation animates between text-only slides; slides with embedded images
 and terminals smaller than 40×10 switch immediately.
 

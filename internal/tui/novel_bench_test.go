@@ -403,9 +403,9 @@ func BenchmarkNovelDocumentScreen(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			m := NewModel(Config{Path: path, Kind: artifact.DocumentKind, Documents: service, UndoLimit: 10})
 			_, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-			_, cmd := m.Update(m.Init()())
+			_, cmd := m.Update(firstCmdMsg(m.Init()))
 			if cmd != nil {
-				_, _ = m.Update(cmd())
+				_, _ = m.Update(firstCmdMsg(cmd))
 			}
 			_ = m.View().Content
 			if m.stage != stageDocument || m.documents.errMessage != "" || !m.documents.reading {
@@ -489,7 +489,7 @@ func BenchmarkNovelDocumentScreen(b *testing.B) {
 			model := NewModel(Config{Kind: artifact.DocumentKind, Documents: service})
 			_, cmd := model.Update(fileOpenedMsg{kind: artifact.DocumentKind, document: doc})
 			if cmd != nil {
-				_, _ = model.Update(cmd())
+				_, _ = model.Update(firstCmdMsg(cmd))
 			}
 			if model.documents.errMessage != "" || !model.documents.reading || model.documents.reader.Width() < 2 {
 				b.Fatalf("reader failed to open: %s", model.documents.errMessage)

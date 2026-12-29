@@ -219,7 +219,7 @@ func newPresentationTestModel(t *testing.T) (*presentationModel, *presentation.S
 		return func() tea.Msg { return presentationTransitionTickMsg{generation: generation} }
 	}
 	drivePresentation(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-	drivePresentation(t, m, m.Init()())
+	drivePresentation(t, m, firstCmdMsg(m.Init()))
 	if !m.loaded || m.pending || m.errMessage != "" {
 		t.Fatalf("model not loaded: loaded %t pending %t err %q", m.loaded, m.pending, m.errMessage)
 	}
@@ -237,8 +237,15 @@ func TestPresentationEditorTerminalPaste(t *testing.T) {
 	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	drivePresentation(t, m, tea.PasteMsg{Content: " more"})
 	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
-	if !m.editing || !m.discardWarning {
-		t.Fatal("paste did not reset the discard confirmation")
+	if m.editing || !m.discardWarning {
+		t.Fatal("Esc from Edit should switch to Preview retaining the draft, then Esc should warn")
+	}
+	if !strings.Contains(m.editor.Value(), "pasted") {
+		t.Fatal("tab switch lost the pasted draft")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyF5})
+	if !m.editing || m.discardWarning {
+		t.Fatal("F5 should return to Edit and clear the close confirmation")
 	}
 	after := m.editor.Value()
 	m.pending = true
@@ -802,7 +809,7 @@ func TestPresentationImageRepaintState(t *testing.T) {
 				presentationSavedMsg{seq: m.seq, item: m.item},
 			} {
 				_, cmd := m.Update(message)
-				if cmd != nil || m.imageFrame == frame {
+				if firstCmdMsg(cmd) != nil || m.imageFrame == frame {
 					t.Fatal("image transition must repaint without a screen-clear command")
 				}
 				next := m.View().Content
@@ -958,8 +965,8 @@ func TestPresentationEditSavesSourceAndUndoes(t *testing.T) {
 		}
 	}
 	drivePresentation(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
-	if m.editing || m.pending || m.errMessage != "" || m.status != "Saved" {
-		t.Fatalf("save state: editing %t pending %t status %q err %q", m.editing, m.pending, m.status, m.errMessage)
+	if m.editing || m.pending || m.errMessage != "" || !strings.Contains(m.activity.View(), "Saved") {
+		t.Fatalf("save state: editing %t pending %t activity %q err %q", m.editing, m.pending, m.activity.View(), m.errMessage)
 	}
 	saved := storedPresentation(t, path)
 	if !strings.Contains(saved.Source, "## Start with a path q\n") || m.page != 1 ||
@@ -970,8 +977,8 @@ func TestPresentationEditSavesSourceAndUndoes(t *testing.T) {
 		t.Fatal("successful presentation save retained keystroke history")
 	}
 	drivePresentation(t, m, tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl})
-	if m.errMessage != "" || !strings.HasPrefix(m.status, "Undid") {
-		t.Fatalf("undo status %q err %q", m.status, m.errMessage)
+	if m.errMessage != "" || !strings.HasPrefix(m.activity.View(), "✓ Undid") {
+		t.Fatalf("undo activity %q err %q", m.activity.View(), m.errMessage)
 	}
 	if storedPresentation(t, path).Source != original || m.item.Source != original {
 		t.Fatal("undo did not restore original source")
@@ -1029,14 +1036,19 @@ func TestPresentationEditRejectsInvalidSourceAndConfirmsDiscard(t *testing.T) {
 		t.Fatal("invalid source was saved")
 	}
 	drivePresentation(t, m, sheetKey("esc"))
-	if !m.editing || !m.discardWarning {
-		t.Fatal("dirty esc did not warn")
+	if m.editing || !m.dirty() || m.editor.Value() != "not a presentation" {
+		t.Fatalf("Esc should switch to Preview retaining the draft: editing=%v dirty=%v value=%q", m.editing, m.dirty(), m.editor.Value())
 	}
 	drivePresentation(t, m, sheetKey("esc"))
-	if m.editing || m.item.Source != original {
-		t.Fatal("second esc did not discard draft")
+	if !m.discardWarning {
+		t.Fatal("Esc in Preview (home tab) did not ask for close confirmation")
 	}
-	drivePresentation(t, m, sheetKey("e"))
+	drivePresentation(t, m, sheetKey("f5"))
+	if !m.editing || m.editor.Value() != "not a presentation" {
+		t.Fatal("F5 did not restore the draft in Edit")
+	}
+	m.editor.SetValue(m.item.Source)
+	m.editor.MarkContentSaved()
 	drivePresentation(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if m.editing || m.status != "No changes" {
 		t.Fatalf("unchanged save state: editing %t status %q", m.editing, m.status)
@@ -1062,8 +1074,8 @@ func TestPresentationSaveErrorKeepsDraft(t *testing.T) {
 	draft := m.item.Source + "\nLocal edit\n"
 	m.editor.SetValue(draft)
 	drivePresentation(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
-	if !m.editing || m.pending || !strings.Contains(m.errMessage, "changed since it was loaded") {
-		t.Fatalf("save error state: editing %t pending %t err %q", m.editing, m.pending, m.errMessage)
+	if !m.editing || m.pending || !strings.Contains(m.activity.View(), "changed since it was loaded") {
+		t.Fatalf("save error state: editing %t pending %t activity %q", m.editing, m.pending, m.activity.View())
 	}
 	if m.editor.Value() != draft {
 		t.Fatal("save failure lost the draft")
@@ -1077,17 +1089,17 @@ func TestPresentationLoadErrorsAndStaleResults(t *testing.T) {
 	m, _, _ := newPresentationTestModel(t)
 	m.path = filepath.Join(t.TempDir(), "missing.md")
 	drivePresentation(t, m, sheetKey("r"))
-	if m.errMessage != "Load failed: presentation not found" {
-		t.Fatalf("missing load error = %q", m.errMessage)
+	if !strings.Contains(m.activity.View(), "Load failed: presentation not found") {
+		t.Fatalf("missing load error = %q", m.activity.View())
 	}
 	cmd := m.load()
 	drivePresentation(t, m, sheetKey("esc"))
-	if m.pending || m.status != "Cancelled" {
-		t.Fatalf("cancel state: pending %t status %q", m.pending, m.status)
+	if m.pending || !strings.Contains(m.activity.View(), "Cancelled") {
+		t.Fatalf("cancel state: pending %t activity %q", m.pending, m.activity.View())
 	}
 	before := m.item
-	drivePresentation(t, m, cmd())
-	if !presentation.Equal(before, m.item) || m.status != "Cancelled" {
+	drivePresentation(t, m, firstCmdMsg(cmd))
+	if !presentation.Equal(before, m.item) || !strings.Contains(m.activity.View(), "Cancelled") {
 		t.Fatal("stale load result was applied")
 	}
 	drivePresentation(t, m, presentationSavedMsg{seq: m.seq, err: context.Canceled})
@@ -1096,8 +1108,8 @@ func TestPresentationLoadErrorsAndStaleResults(t *testing.T) {
 	}
 	m.pending = true
 	drivePresentation(t, m, presentationHistoryMsg{seq: m.seq, err: errors.New("boom")})
-	if m.errMessage != "History failed: boom" {
-		t.Fatalf("history error = %q", m.errMessage)
+	if !strings.Contains(m.activity.View(), "History failed: boom") {
+		t.Fatalf("history error = %q", m.activity.View())
 	}
 }
 
@@ -1218,7 +1230,7 @@ func TestPresentationView(t *testing.T) {
 
 		mNoPath := newPresentationModel(service, "", Theme{})
 		mNoPath.width, mNoPath.height = 80, 20
-		if viewNoPath := mNoPath.View().Content; !strings.HasPrefix(viewNoPath, "Presentation\n") {
+		if viewNoPath := mNoPath.View().Content; !strings.HasPrefix(viewNoPath, "Presentation  ·  Edit [Preview]") {
 			t.Fatalf("unloaded model without path view wrong:\n%s", viewNoPath)
 		}
 	})
@@ -1318,7 +1330,7 @@ func TestPresentationView(t *testing.T) {
 		if !strings.Contains(view, "— editing source") {
 			t.Fatalf("edit mode header missing '— editing source':\n%s", view)
 		}
-		if !strings.Contains(view, "ctrl+s save • esc cancel • ctrl+c quit") {
+		if !strings.Contains(view, "ctrl+s save • F5 Preview • esc Preview • ctrl+c quit") {
 			t.Fatalf("edit mode help text missing:\n%s", view)
 		}
 	})
@@ -1358,7 +1370,7 @@ func TestPresentationViewUnloadedAndErrorStates(t *testing.T) {
 	// Model without path
 	mNoPath := newPresentationModel(service, "", Theme{})
 	mNoPath.width, mNoPath.height = 80, 20
-	if viewNoPath := mNoPath.View().Content; !strings.HasPrefix(viewNoPath, "Presentation\n") {
+	if viewNoPath := mNoPath.View().Content; !strings.HasPrefix(viewNoPath, "Presentation  ·  Edit [Preview]") {
 		t.Fatalf("unloaded model without path view wrong:\n%s", viewNoPath)
 	}
 }
@@ -1374,7 +1386,7 @@ func TestPresentationViewEditMode(t *testing.T) {
 	if !strings.Contains(view, "— editing source") {
 		t.Fatalf("edit mode header missing '— editing source':\n%s", view)
 	}
-	if !strings.Contains(view, "ctrl+s save • esc cancel • ctrl+c quit") {
+	if !strings.Contains(view, "ctrl+s save • F5 Preview • esc Preview • ctrl+c quit") {
 		t.Fatalf("edit mode help text missing:\n%s", view)
 	}
 }
@@ -1486,8 +1498,8 @@ func TestPresentationUpdateStaleAndPendingOperations(t *testing.T) {
 	}
 
 	m.Update(sheetKey("esc"))
-	if m.pending || m.status != "Save cancelled" {
-		t.Fatalf("after esc while pending in edit mode: pending %t, status %q", m.pending, m.status)
+	if m.pending || !strings.Contains(m.activity.View(), "Save cancelled") {
+		t.Fatalf("after esc while pending in edit mode: pending %t, activity %q", m.pending, m.activity.View())
 	}
 }
 
@@ -1636,8 +1648,8 @@ func TestPresentationUpdateMessageHandlers(t *testing.T) {
 		m.seq++
 		currSeq := m.seq
 		m.Update(presentationLoadedMsg{seq: currSeq, err: errors.New("load error")})
-		if !strings.Contains(m.errMessage, "Load failed: load error") {
-			t.Fatalf("errMessage = %q, want containing 'Load failed: load error'", m.errMessage)
+		if !strings.Contains(m.activity.View(), "Load failed: load error") {
+			t.Fatalf("activity = %q, want containing 'Load failed: load error'", m.activity.View())
 		}
 
 		// Valid sequence without error
@@ -1646,8 +1658,8 @@ func TestPresentationUpdateMessageHandlers(t *testing.T) {
 		currSeq = m.seq
 		m.loadedStatus = "Loaded status test"
 		m.Update(presentationLoadedMsg{seq: currSeq, item: validItem})
-		if m.item.Source != validItem.Source || m.status != "Loaded status test" {
-			t.Fatalf("item.Source = %q, status = %q", m.item.Source, m.status)
+		if m.item.Source != validItem.Source || !strings.Contains(m.activity.View(), "Loaded status test") {
+			t.Fatalf("item.Source = %q, activity = %q", m.item.Source, m.activity.View())
 		}
 	})
 
@@ -1665,8 +1677,8 @@ func TestPresentationUpdateMessageHandlers(t *testing.T) {
 		if !m.editing {
 			t.Fatal("presentationSavedMsg with error exited edit mode")
 		}
-		if !strings.Contains(m.errMessage, "Save failed: save error") {
-			t.Fatalf("errMessage = %q, want containing 'Save failed: save error'", m.errMessage)
+		if !strings.Contains(m.activity.View(), "Save failed: save error") {
+			t.Fatalf("activity = %q, want containing 'Save failed: save error'", m.activity.View())
 		}
 
 		// Valid sequence without error
@@ -1677,8 +1689,8 @@ func TestPresentationUpdateMessageHandlers(t *testing.T) {
 		if m.editing {
 			t.Fatal("presentationSavedMsg without error did not exit edit mode")
 		}
-		if m.status != "Saved" || m.item.Source != validItem.Source {
-			t.Fatalf("status = %q, item.Source = %q", m.status, m.item.Source)
+		if !strings.Contains(m.activity.View(), "Saved") || m.item.Source != validItem.Source {
+			t.Fatalf("activity = %q, item.Source = %q", m.activity.View(), m.item.Source)
 		}
 	})
 
@@ -1692,8 +1704,8 @@ func TestPresentationUpdateMessageHandlers(t *testing.T) {
 
 		// Valid sequence with error
 		m.Update(presentationHistoryMsg{seq: currSeq, err: errors.New("history error")})
-		if !strings.Contains(m.errMessage, "History failed: history error") {
-			t.Fatalf("errMessage = %q, want containing 'History failed: history error'", m.errMessage)
+		if !strings.Contains(m.activity.View(), "History failed: history error") {
+			t.Fatalf("activity = %q, want containing 'History failed: history error'", m.activity.View())
 		}
 
 		// Valid sequence without error
@@ -1794,14 +1806,14 @@ func TestPresentationUpdateEscWhilePendingInBrowseMode(t *testing.T) {
 	m.seq = 10
 
 	_, cmd := m.Update(sheetKey("esc"))
-	if cmd != nil {
-		t.Fatalf("expected nil cmd when esc pressed while pending in browse mode, got %v", cmd)
+	if cmd == nil {
+		t.Fatal("expected an activity tick cmd when esc pressed while pending in browse mode")
 	}
 	if m.pending {
 		t.Fatal("expected pending to be false after esc in browse mode")
 	}
-	if m.status != "Cancelled" {
-		t.Fatalf("status = %q, want 'Cancelled'", m.status)
+	if !strings.Contains(m.activity.View(), "Cancelled") {
+		t.Fatalf("activity = %q, want 'Cancelled'", m.activity.View())
 	}
 
 	// 'q' in browse mode quits
@@ -1827,15 +1839,21 @@ func TestPresentationUpdateEscWhilePendingInBrowseMode(t *testing.T) {
 		t.Fatal("expected tea.QuitMsg for 'ctrl+c' in browse mode")
 	}
 
-	// 'ctrl+c' in edit mode without active selection quits
-	m.editing = true
+	// 'ctrl+c' in edit mode without active selection goes through Close
+	// confirmation when the draft is dirty.
+	m.editing, m.editLoaded = true, true
+	m.editor.SetValue(m.item.Source)
 	m.pending = true
 	_, cmd = m.Update(sheetKey("ctrl+c"))
+	if cmd != nil || !m.discardWarning {
+		t.Fatalf("expected close confirmation for dirty 'ctrl+c' in edit mode: cmd=%v warning=%v", cmd, m.discardWarning)
+	}
+	_, cmd = m.Update(sheetKey("ctrl+c"))
 	if cmd == nil {
-		t.Fatal("expected quit cmd for 'ctrl+c' in edit mode without selection")
+		t.Fatal("expected quit cmd for second 'ctrl+c' in edit mode")
 	}
 	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Fatal("expected tea.QuitMsg for 'ctrl+c' in edit mode")
+		t.Fatal("expected tea.QuitMsg for second 'ctrl+c' in edit mode")
 	}
 }
 
@@ -1864,20 +1882,20 @@ func TestPresentationSetErrorVariants(t *testing.T) {
 
 	// ErrNotFound
 	m.setError("Load failed", presentation.ErrNotFound)
-	if m.errMessage != "Load failed: presentation not found" || m.status != "" {
-		t.Fatalf("ErrNotFound state: status=%q, errMessage=%q", m.status, m.errMessage)
+	if !strings.Contains(m.activity.View(), "Load failed: presentation not found") || m.status != "" {
+		t.Fatalf("ErrNotFound state: status=%q, activity=%q", m.status, m.activity.View())
 	}
 
 	// context.Canceled
 	m.setError("Save failed", context.Canceled)
-	if m.status != "Cancelled" || m.errMessage != "" {
-		t.Fatalf("Canceled state: status=%q, errMessage=%q", m.status, m.errMessage)
+	if !strings.Contains(m.activity.View(), "Cancelled") || m.errMessage != "" {
+		t.Fatalf("Canceled state: activity=%q, errMessage=%q", m.activity.View(), m.errMessage)
 	}
 
 	// Generic error
 	m.setError("Action failed", errors.New("network failure"))
-	if m.errMessage != "Action failed: network failure" || m.status != "" {
-		t.Fatalf("Generic error state: status=%q, errMessage=%q", m.status, m.errMessage)
+	if !strings.Contains(m.activity.View(), "Action failed: network failure") || m.status != "" {
+		t.Fatalf("Generic error state: status=%q, activity=%q", m.status, m.activity.View())
 	}
 }
 
@@ -1896,7 +1914,7 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 	m := newPresentationModel(service, path, Theme{})
 	m.recoveryStore = repo
 	drivePresentation(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-	drivePresentation(t, m, m.Init()())
+	drivePresentation(t, m, firstCmdMsg(m.Init()))
 
 	// Initially not editing, not dirty
 	if m.dirty() {
@@ -1964,5 +1982,50 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 	_, hasDraft, err = repo.LoadRecovery(context.Background(), path)
 	if err != nil || hasDraft {
 		t.Fatalf("draft still in store after clear: err=%v, hasDraft=%t", err, hasDraft)
+	}
+}
+
+func TestPresentationPreviewShowsDraftDeck(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	savedPages := m.pageCount()
+	m.beginEdit()
+	m.editor.SetCursorAtRow(editor.Point{Line: m.editor.LineCount() - 1}, 0)
+	m.editor.InsertString("\n## Added Slide\n\nNew content")
+	m.switchToPreview()
+	if m.editing || m.pageCount() <= savedPages {
+		t.Fatalf("Preview did not render the draft deck: editing=%v pages=%d saved=%d", m.editing, m.pageCount(), savedPages)
+	}
+	if strings.Contains(m.item.Source, "Added Slide") {
+		t.Fatal("Preview replaced the saved baseline with the draft")
+	}
+	if !m.dirty() {
+		t.Fatal("Preview lost the unsaved-draft state")
+	}
+}
+
+func TestPresentationPreviewCtrlSSavesRetainedDraft(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	m.beginEdit()
+	m.editor.SetCursorAtRow(editor.Point{Line: m.editor.LineCount() - 1}, 0)
+	m.editor.InsertString("\n## Saved From Preview")
+	m.switchToPreview()
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.editing || m.dirty() || !strings.Contains(m.item.Source, "Saved From Preview") {
+		t.Fatalf("Ctrl+S in Preview did not save: editing=%v dirty=%v saved=%q", m.editing, m.dirty(), m.item.Source)
+	}
+}
+
+func TestPresentationSetItemRefreshesCleanRetainedBuffer(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	m.beginEdit()
+	m.switchToPreview()
+	next := m.item
+	next.Source = "# Replaced\n\n## Fresh\n\nLoaded content"
+	m.setItem(next)
+	if m.editor.Value() != next.Source {
+		t.Fatalf("clean retained buffer was not refreshed: %q", m.editor.Value())
+	}
+	if m.dirty() {
+		t.Fatal("refreshed buffer should be clean")
 	}
 }

@@ -103,9 +103,10 @@ func TestDocumentReaderAndPrintPreviewSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	reader := h.m.documents
 	if !reader.reading {
-		t.Fatal("document did not open in the reader")
+		t.Fatal("document did not open in Preview")
 	}
 	h.key("/")
 	h.typeText("needle")
@@ -114,13 +115,14 @@ func TestDocumentReaderAndPrintPreviewSearch(t *testing.T) {
 	}
 
 	h.key("esc")
-	h.key("e")
 	h.key("f5")
+	h.key("f5")
+	h.key("p")
 	h.key("/")
 	h.typeText("needle")
-	if !reader.previewing || len(reader.previewMatches) != 1 || reader.previewMatch != 0 {
-		t.Fatalf("print preview search: previewing=%t matches=%+v current=%d",
-			reader.previewing, reader.previewMatches, reader.previewMatch)
+	if !reader.pagesMode || len(reader.previewMatches) != 1 || reader.previewMatch != 0 {
+		t.Fatalf("Pages search: pagesMode=%t matches=%+v current=%d",
+			reader.pagesMode, reader.previewMatches, reader.previewMatch)
 	}
 }
 
@@ -168,7 +170,7 @@ func TestDocumentReaderSearchIgnoresStaleResults(t *testing.T) {
 	if first == nil || !screen.readerSearching || !strings.Contains(screen.readerStatus(), "Searching") {
 		t.Fatal("large reader search did not start asynchronously")
 	}
-	stale := first()
+	stale := firstCmdMsg(first)
 	screen.find.input.SetValue("beta")
 	second := screen.searchReader("beta")
 	screen.moveReaderMatch(1)
@@ -177,7 +179,7 @@ func TestDocumentReaderSearchIgnoresStaleResults(t *testing.T) {
 	if !screen.readerSearching || len(screen.readerMatches) != 0 {
 		t.Fatal("stale search result replaced the current search")
 	}
-	_, _ = model.Update(second())
+	_, _ = model.Update(firstCmdMsg(second))
 	if screen.readerSearching || len(screen.readerMatches) != 2 || screen.readerMatch != 1 || screen.reader.YOffset() != 1 {
 		t.Fatalf("current search = %+v, match=%d, offset=%d", screen.readerMatches, screen.readerMatch, screen.reader.YOffset())
 	}
@@ -185,7 +187,7 @@ func TestDocumentReaderSearchIgnoresStaleResults(t *testing.T) {
 	cancelled := screen.searchReader("alpha")
 	screen.find.close()
 	screen.searchReader("")
-	screen.update(cancelled())
+	screen.update(firstCmdMsg(cancelled))
 	if screen.readerSearching || len(screen.readerMatches) != 0 {
 		t.Fatal("closed search accepted a cancelled result")
 	}
@@ -249,7 +251,7 @@ func TestDocumentReaderSearchCancelWhileRunning(t *testing.T) {
 	screen.find.input.SetValue("absent")
 	cmd := screen.searchReader("absent")
 	done := make(chan tea.Msg, 1)
-	go func() { done <- cmd() }()
+	go func() { done <- firstCmdMsg(cmd) }()
 	screen.cancelReaderSearch()
 	select {
 	case result := <-done:
@@ -293,7 +295,7 @@ func TestSpreadsheetSearchIncludesOtherSheetsAndRawFormulas(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	driveSheet(t, m, m.load()())
+	driveSheet(t, m, firstCmdMsg(m.load()))
 	driveSheet(t, m, tea.KeyPressMsg{Code: []rune(string("/"))[0], Text: string("/")})
 	driveSheet(t, m, tea.KeyPressMsg{Code: []rune(string("1+2"))[0], Text: string("1+2")})
 	if !m.find.active || len(m.searchMatches) != 1 || m.sheet != 1 || m.row != 0 || m.column != 0 {
@@ -367,10 +369,18 @@ func newSearchHarness(t *testing.T, kind artifact.Kind, mode string) *harness {
 		t.Fatal(err)
 	}
 	h.open(kind)
-	if (kind == artifact.DocumentKind || kind == artifact.PresentationKind) && mode != "reader" {
+	if kind == artifact.DocumentKind {
+		switch mode {
+		case "reader":
+			h.key("f5")
+		case "preview":
+			h.key("f5")
+			h.key("p")
+		}
+	} else if kind == artifact.PresentationKind && mode != "reader" {
 		h.key("e")
 	}
-	if mode == "preview" {
+	if mode == "preview" && kind != artifact.DocumentKind {
 		h.key("f5")
 	}
 	return h
@@ -504,7 +514,7 @@ func TestSpreadsheetSearchInvalidatedByWorkbookChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	driveSheet(t, m, m.load()())
+	driveSheet(t, m, firstCmdMsg(m.load()))
 	search := func() {
 		t.Helper()
 		driveSheet(t, m, sheetKey("/"))
@@ -577,6 +587,7 @@ func TestViewerResizePreservesSearchResultAndScroll(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.open(artifact.DocumentKind)
+		h.key("f5")
 		h.key("/")
 		h.typeText("needle")
 		h.key("enter")

@@ -178,8 +178,8 @@ func TestSpreadsheetSelectionEnterConflictsAndExistingCells(t *testing.T) {
 		driveSheet(t, m, sheetKey("v"))
 		driveSheet(t, m, sheetKey("right"))
 		driveSheet(t, m, sheetKey("enter"))
-		if !spreadsheet.Equal(m.book, before) || !m.selecting || m.editing || m.errMessage == "" {
-			t.Fatalf("conflicting range was not rejected atomically: %q", m.errMessage)
+		if !spreadsheet.Equal(m.book, before) || !m.selecting || m.editing || m.activity.View() == "" {
+			t.Fatalf("conflicting range was not rejected atomically: %q", m.activity.View())
 		}
 	})
 	t.Run("single cell", func(t *testing.T) {

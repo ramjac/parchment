@@ -146,6 +146,7 @@ type Model struct {
 	pending       bool
 	status        string
 	errMessage    string
+	activity      activity
 
 	newOperationContext func() (context.Context, context.CancelFunc)
 	cancelOperation     context.CancelFunc
@@ -183,6 +184,7 @@ func NewModel(config Config) Model {
 		undoLimit:     undoLimit,
 		noteEncoding:  config.NoteEncoding,
 		noteEditor:    newNoteEditor(undoLimit, resolvedTheme),
+		activity:      newActivity(),
 		newOperationContext: func() (context.Context, context.CancelFunc) {
 			return context.WithCancel(context.Background())
 		},
@@ -220,6 +222,7 @@ func (m *Model) Init() tea.Cmd {
 func (m *Model) openFile(kind artifact.Kind) tea.Cmd {
 	m.kind, m.stage, m.pending = kind, stageOpening, true
 	ctx := m.startOperation()
+	tick := m.activity.start("Opening…", "Ctrl+C cancels")
 	path, notes, store, encoding := m.path, m.service, m.recoveryStore, m.noteEncoding
 	sheets, decks := m.spreadsheets, m.presentations
 	images := m.images
@@ -227,7 +230,7 @@ func (m *Model) openFile(kind artifact.Kind) tea.Cmd {
 	if m.documents != nil {
 		documents = m.documents.service
 	}
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		msg := fileOpenedMsg{kind: kind}
 		if kind == artifact.NoteKind && store != nil {
 			msg.draft, msg.hasDraft, msg.err = store.LoadRecovery(ctx, path)
@@ -284,6 +287,7 @@ func (m *Model) openFile(kind artifact.Kind) tea.Cmd {
 		}
 		return msg
 	}
+	return tea.Batch(op, tick)
 }
 
 // Update applies a terminal message to the editor.
@@ -323,11 +327,13 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.stage == stageDocument && m.documents != nil {
 		switch message.(type) {
-		case tea.KeyPressMsg, mouseEvent:
+		case tea.KeyPressMsg, mouseEvent, activityTickMsg:
 			return m, m.documents.update(message)
 		}
 	}
 	switch msg := message.(type) {
+	case activityTickMsg:
+		return m, m.activity.update(msg)
 	case fileOpenedMsg:
 		return m.handleFileOpened(msg)
 	case recoveryDiscardedMsg:
@@ -392,12 +398,10 @@ func (m *Model) handleFileOpened(msg fileOpenedMsg) (tea.Model, tea.Cmd) {
 	m.pending = false
 	if msg.err != nil {
 		m.stage, m.errMessage = stageFailed, msg.err.Error()
+		_ = m.activity.fail(msg.err.Error())
 		return m, nil
 	}
 	m.opened = msg
-	if msg.created {
-		m.status = "Created " + m.path
-	}
 	if msg.kind == artifact.NoteKind {
 		m.applyHistoryAvailability(msg.history)
 	} else if msg.kind == artifact.DocumentKind && m.documents != nil {
@@ -405,9 +409,38 @@ func (m *Model) handleFileOpened(msg fileOpenedMsg) (tea.Model, tea.Cmd) {
 	}
 	if msg.hasDraft {
 		m.stage = stageRecovery
+		if msg.created {
+			return m, m.activity.succeed("Created " + m.path)
+		}
+		m.activity.finish()
 		return m, nil
 	}
-	return m, m.enterEditor()
+	editorCmd := m.enterEditor()
+	if !msg.created {
+		m.activity.finish()
+		return m, editorCmd
+	}
+	createdText := "Created " + m.path
+	m.activity.finish()
+	switch msg.kind {
+	case artifact.SpreadsheetKind:
+		if m.sheet != nil {
+			return m, tea.Batch(m.sheet.activity.succeed(createdText), editorCmd)
+		}
+	case artifact.PresentationKind:
+		if m.deck != nil {
+			return m, tea.Batch(m.deck.activity.succeed(createdText), editorCmd)
+		}
+	case artifact.DocumentKind:
+		if m.documents != nil {
+			return m, tea.Batch(m.documents.activity.succeed(createdText), editorCmd)
+		}
+	case artifact.ImageKind:
+		if m.image != nil {
+			return m, tea.Batch(m.image.activity.succeed(createdText), editorCmd)
+		}
+	}
+	return m, tea.Batch(m.activity.succeed(createdText), editorCmd)
 }
 
 func (m *Model) handleRecoveryDiscarded(msg recoveryDiscardedMsg) (tea.Model, tea.Cmd) {
@@ -453,13 +486,16 @@ func (m *Model) handleNoteSaved(msg noteSavedMsg) (tea.Model, tea.Cmd) {
 	m.pending = false
 	m.applyHistoryAvailability(msg.history)
 	if msg.err != nil {
+		var infoCmd tea.Cmd
 		if errors.Is(msg.err, context.Canceled) {
-			m.errMessage, m.status = "", "Save cancelled; unsaved changes remain"
+			m.errMessage, m.status = "", ""
+			infoCmd = m.activity.info("Save cancelled; unsaved changes remain")
 		} else {
-			m.errMessage = msg.err.Error()
+			m.errMessage = ""
+			_ = m.activity.fail(msg.err.Error())
 		}
 		m.startAutosaveSession()
-		return m, m.scheduleAutosave(m.autosaveSession)
+		return m, tea.Batch(infoCmd, m.scheduleAutosave(m.autosaveSession))
 	}
 	m.bodyInput.ResetHistory()
 	if msg.text != nil {
@@ -467,13 +503,15 @@ func (m *Model) handleNoteSaved(msg noteSavedMsg) (tea.Model, tea.Cmd) {
 	} else {
 		m.markSaved(msg.note)
 	}
-	m.errMessage, m.status = "", "Saved “"+msg.note.Title+"”"
+	m.errMessage, m.status = "", ""
+	savedText := "Saved “" + msg.note.Title + "”"
 	if msg.cleanupErr != nil {
-		m.status += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
+		savedText += " (could not remove recovery draft: " + msg.cleanupErr.Error() + ")"
 	}
+	successCmd := m.activity.succeed(savedText)
 	m.applyHistoryAvailability(msg.history)
 	m.startAutosaveSession()
-	return m, m.scheduleAutosave(m.autosaveSession)
+	return m, tea.Batch(successCmd, m.scheduleAutosave(m.autosaveSession))
 }
 
 func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd) {
@@ -481,7 +519,11 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 	m.pending = false
 	m.applyHistoryAvailability(msg.history)
 	if msg.err != nil {
-		m.errMessage = msg.err.Error()
+		m.errMessage = ""
+		if errors.Is(msg.err, context.Canceled) {
+			return m, m.activity.info("Cancelled")
+		}
+		_ = m.activity.fail(msg.err.Error())
 		if msg.changed {
 			m.stage = stageFailed
 		}
@@ -490,20 +532,33 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 	if msg.text != nil {
 		if !m.startTextEdit(*msg.text) {
 			m.stage = stageFailed
+			_ = m.activity.fail("History operation failed")
 			return m, nil
 		}
 	} else {
 		m.loadNote(msg.note)
 	}
-	m.errMessage, m.status = "", msg.description
+	m.errMessage, m.status = "", ""
+	successCmd := m.activity.succeed(msg.description)
 	m.applyHistoryAvailability(msg.history)
 	if msg.text != nil {
-		return m, m.scheduleAutosave(m.autosaveSession)
+		return m, tea.Batch(successCmd, m.scheduleAutosave(m.autosaveSession))
 	}
-	return m, nil
+	return m, successCmd
 }
 
 func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
+	if m.stage == stageNote && !m.pending && m.pdfPrompt == promptNone && !m.find.active && msg.Y == 0 && msg.Action == mousePress && msg.Button == mouseLeft {
+		if wantEdit, ok := editPreviewTabHit(msg.X, m.width, "parchment  ·  "+sanitizeTerminalLine(m.path), !m.previewing); ok && wantEdit != !m.previewing {
+			if wantEdit {
+				return m, m.enterEdit()
+			}
+			m.enterPreview(m.width, m.height)
+			m.searchPreview(m.find.query())
+			return m, nil
+		}
+		return m, nil
+	}
 	if m.stage == stageNote && !m.pending && !m.previewing && m.pdfPrompt == promptNone {
 		mouseMsg := msg
 		mouseMsg.Y = msg.Y - 3
@@ -573,22 +628,19 @@ func (m *Model) enterEditor() tea.Cmd {
 		_, cmd := m.deck.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
 		return cmd
 	case artifact.DocumentKind:
-		// Existing documents open in the reader unless editing was requested;
-		// new ones start in the editor.
+		// Documents open in Edit; one the editor cannot preserve opens in
+		// Preview with a notice instead of failing.
 		if !m.sizeKnown {
 			m.width, m.height = 80, 24
 			m.documents.resize(m.width, m.height)
 		}
 		m.stage = stageDocument
-		if !m.opened.created && !m.edit {
-			cmd := m.documents.startReading(m.opened.document)
-			m.documents.status = m.status
-			return cmd
-		}
 		cmd, ok := m.documents.startEdit(m.opened.document)
 		if !ok {
-			m.stage, m.errMessage = stageFailed, m.documents.errMessage
-			return nil
+			cmd := m.documents.startReading(m.opened.document)
+			m.documents.errMessage = ""
+			m.documents.status = "Edit unavailable: " + m.documents.editUnavailable
+			return cmd
 		}
 		m.documents.status = m.status
 		return cmd
@@ -682,7 +734,7 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.find.active {
 		return m.updateFindKey(msg)
 	}
-	if key != "esc" && key != "ctrl+c" {
+	if !m.previewing && key != "esc" && key != "ctrl+c" {
 		m.discardWarning = false
 	}
 	if m.previewing {
@@ -704,12 +756,18 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.openFind(m.width)
 		}
 		switch key {
+		case "ctrl+s":
+			m.stopAutosave()
+			m.pending = true
+			return m.saveNote()
 		case "ctrl+p":
 			return m.openNotePDFPrompt()
-		case "esc", "f5", "q":
-			m.previewing = false
+		case "esc", "f5":
+			return m.enterEdit()
+		case "q":
+			return m.requestClose("q")
 		case "ctrl+c":
-			return m.requestClose()
+			return m.requestClose("Ctrl+C")
 		default:
 			m.preview, _ = m.preview.Update(msg)
 		}
@@ -726,16 +784,15 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.bodyInput, cmd = m.bodyInput.Update(msg)
 			return cmd
 		}
-		return m.requestClose()
+		return m.requestClose("Ctrl+C")
 	case "esc":
-		return m.requestClose()
+		return m.requestClose("Esc")
 	case "ctrl+s":
 		m.stopAutosave()
 		m.pending = true
 		return m.saveNote()
 	case "f5":
-		m.previewing = true
-		m.resizePreview()
+		m.enterPreview(m.width, m.height)
 		m.searchPreview(m.find.query())
 		return nil
 	case "ctrl+z", "ctrl+r", "ctrl+y", "ctrl+shift+z":
@@ -762,10 +819,11 @@ func (m *Model) updateNoteInput(msg tea.Msg) tea.Cmd {
 }
 
 // requestClose quits, first asking for confirmation when edits are unsaved.
-func (m *Model) requestClose() tea.Cmd {
+// again names the key whose second press confirms the close.
+func (m *Model) requestClose(again string) tea.Cmd {
 	if m.dirty() && !m.discardWarning {
 		m.discardWarning = true
-		m.status = "Unsaved changes: Ctrl+S saves, Esc again discards and quits"
+		m.status = "Unsaved changes: Ctrl+S saves, " + again + " again discards and quits"
 		return nil
 	}
 	return m.close()
@@ -791,12 +849,13 @@ func closeEditor(store recovery.Store, path string) tea.Cmd {
 func (m *Model) history(undo bool) tea.Cmd {
 	m.pending = true
 	ctx := m.startOperation()
+	tick := m.activity.start("Working…", "Ctrl+C cancels")
 	service, path, requested := m.service, m.path, m.noteEncoding
 	fallback := ""
 	if m.textSnapshot != nil {
 		fallback = m.textSnapshot.Format.Encoding
 	}
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		run, prefix := service.Redo, "Redid "
 		if undo {
 			run, prefix = service.Undo, "Undid "
@@ -825,6 +884,7 @@ func (m *Model) history(undo bool) tea.Cmd {
 		}
 		return msg
 	}
+	return tea.Batch(op, tick)
 }
 
 // View renders the current model without performing application operations.
@@ -853,16 +913,19 @@ func (m *Model) updateBackgroundTheme(dark bool) tea.Cmd {
 		s.body.SetTheme(theme)
 		setTextInputStyles(&s.find.input, theme.Chrome, theme.Muted)
 		switch {
+		case s.pagesMode:
+			page, line := s.editPage, s.editPageLine
+			s.pagesMode = false
+			if cmd := s.togglePages(); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+			s.editPage, s.editPageLine = max(min(page, len(s.editPages)-1), 0), line
+			s.clampPreviewLine()
 		case s.reading:
 			if s.readerPreambleShown {
 				s.showReaderPreamble()
 			}
 			cmds = append(cmds, s.refreshReader())
-		case s.previewing:
-			page, line := s.editPage, s.editPageLine
-			s.openPreview()
-			s.editPage, s.editPageLine = max(min(page, len(s.editPages)-1), 0), line
-			s.clampPreviewLine()
 		}
 		if s.embeddedEditor != nil {
 			s.embeddedEditor.theme = theme
@@ -970,12 +1033,13 @@ func (m Model) viewContent() string {
 	case stagePresentation:
 		return m.deck.View().Content
 	}
+	header = withEditPreviewTabs(header, m.width, !m.previewing)
 	state := "Editing note"
 	if m.dirty() {
 		state += " • unsaved"
 	}
 	if m.previewing {
-		shortcuts := ansi.Truncate("Preview  ·  Ctrl+P PDF  ·  ↑/↓ scroll  ·  Esc returns to the editor", m.width, "…")
+		shortcuts := ansi.Truncate("Preview  ·  F5 Edit  ·  Ctrl+P PDF  ·  ↑/↓ scroll  ·  Esc Edit  ·  q quit", m.width, "…")
 		content := m.preview.View()
 		if m.pdfPrompt != promptNone {
 			content = m.pdfInput.View() + "\n" + content
@@ -986,7 +1050,7 @@ func (m Model) viewContent() string {
 		}
 		return chromeLayout(m.width, m.height, header, shortcuts, content, status, m.theme.BorderColor)
 	}
-	shortcuts := ansi.Truncate(state+"  ·  Ctrl+F find  ·  Ctrl+S saves  ·  Ctrl+P PDF  ·  F5 preview  ·  Ctrl+Z/Ctrl+R undo/redo  ·  Esc quits", m.width, "…")
+	shortcuts := ansi.Truncate(state+"  ·  Ctrl+F find  ·  Ctrl+S saves  ·  Ctrl+P PDF  ·  F5 Preview  ·  Ctrl+Z/Ctrl+R undo/redo  ·  Esc quits", m.width, "…")
 	content := m.bodyInput.View()
 	if m.pdfPrompt != promptNone {
 		content = m.pdfInput.View() + "\n" + content
@@ -1025,6 +1089,9 @@ func chromeLayout(width, height int, header, shortcuts, content, status string, 
 }
 
 func (m Model) statusLine() string {
+	if m.discardWarning && m.status != "" {
+		return sanitizeTerminalLine(m.status)
+	}
 	undo, redo := "undo unavailable", "redo unavailable"
 	if m.canUndo || m.bodyInput.CanUndo() {
 		undo = "undo available"
@@ -1032,9 +1099,14 @@ func (m Model) statusLine() string {
 	if m.canRedo || m.bodyInput.CanRedo() {
 		redo = "redo available"
 	}
-	message := m.status
-	if m.errMessage != "" {
-		message = "Error: " + m.errMessage
+	message := m.activity.View()
+	if m.pending && m.status == "Cancelling…" {
+		message = m.status
+	} else if message == "" {
+		message = m.status
+		if m.errMessage != "" {
+			message = "Error: " + m.errMessage
+		}
 	}
 	if message == "" {
 		message = "Ready"
@@ -1096,7 +1168,8 @@ func (m *Model) saveNote() tea.Cmd {
 	}
 	store, path, service := m.recoveryStore, m.path, m.service
 	ctx := m.startOperation()
-	return func() tea.Msg {
+	tick := m.activity.start("Saving…", "Ctrl+C cancels")
+	op := func() tea.Msg {
 		var n note.Note
 		var savedText *note.TextSnapshot
 		var err error
@@ -1118,6 +1191,7 @@ func (m *Model) saveNote() tea.Cmd {
 			err: err, cleanupErr: cleanupErr,
 		}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *Model) startOperation() context.Context {

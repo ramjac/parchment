@@ -100,10 +100,11 @@ func TestDocumentReaderClickableInternalLinks(t *testing.T) {
 
 	h.openWithTheme(artifact.DocumentKind, false, config.Theme{Mode: "dark"})
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 30})
+	h.key("f5")
 
 	s := h.m.documents
 	if !s.reading {
-		t.Fatal("expected document to open in reader")
+		t.Fatal("expected document to open in Preview")
 	}
 	if s.reader.YOffset() != 0 {
 		t.Fatalf("expected initial offset 0, got %d", s.reader.YOffset())
@@ -171,16 +172,12 @@ func TestDocumentPreviewClickableInternalLinks(t *testing.T) {
 	h.open(artifact.DocumentKind)
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 30})
 
-	// Switch from reader to editor, then press F5 for preview
-	h.key("e")
-	s := h.m.documents
-	if s.reading {
-		t.Fatal("expected editor mode")
-	}
-
+	// Open Preview, then Pages.
 	h.key("f5")
-	if !s.previewing {
-		t.Fatal("expected preview mode")
+	h.key("p")
+	s := h.m.documents
+	if !s.pagesMode {
+		t.Fatal("expected Pages mode")
 	}
 	if s.editPage != 0 {
 		t.Fatalf("expected editPage 0, got %d", s.editPage)
@@ -227,6 +224,7 @@ func TestReaderScrolledLinkAndResize(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	for _, width := range []int{100, 60} {
 		h.send(tea.WindowSizeMsg{Width: width, Height: 20})
 		s := h.m.documents
@@ -282,6 +280,7 @@ func TestUnresolvedAndExternalLinksDoNotNavigate(t *testing.T) {
 	}
 
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 30})
 
 	s := h.m.documents

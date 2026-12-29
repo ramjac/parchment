@@ -118,6 +118,10 @@ func extractDocumentLinksTextContext(ctx context.Context, source string, rewrite
 // so raw URLs are not printed, styles links with the shared link role,
 // and computes hit-test boxes for mouse navigation in reader and preview.
 func (s *documentsScreen) paginateDocumentWithLinks(doc document.Document) ([]document.Page, []linkHitBox, error) {
+	return s.paginateDocumentWithLinksContext(context.Background(), doc)
+}
+
+func (s *documentsScreen) paginateDocumentWithLinksContext(ctx context.Context, doc document.Document) ([]document.Page, []linkHitBox, error) {
 	s.imageState.markNavigation = false
 	s.imageState.rows = make(map[rune]documentImageRow)
 	s.imageState.pendingRows = nil
@@ -130,7 +134,7 @@ func (s *documentsScreen) paginateDocumentWithLinks(doc document.Document) ([]do
 	s.imageState.source = doc.Body
 	_, allLinks := extractAndRewriteLinks(strings.Split(doc.Body, "\n"))
 
-	pages, err := document.PaginateWithFormatter(doc, s.documentMarkdownFormatter(doc))
+	pages, err := document.PaginateWithFormatterContext(ctx, doc, s.documentMarkdownFormatterContext(ctx, doc))
 	if err != nil {
 		return nil, nil, err
 	}

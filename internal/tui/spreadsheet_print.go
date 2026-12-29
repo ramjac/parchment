@@ -98,11 +98,13 @@ func (m *spreadsheetModel) exportPDF(path string, overwrite bool) tea.Cmd {
 	m.stopAutosave()
 	ctx, seq := m.startOperation()
 	m.pdfPending = true
-	m.status, m.errMessage = "Exporting PDF…", ""
+	m.errMessage = ""
+	tick := m.activity.start("Exporting PDF…", "Esc cancels")
 	store, source := m.pdfStore, m.path
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		return spreadsheetPDFExportedMsg{seq, writeSpreadsheetPDF(ctx, store, path, source, book, overwrite)}
 	}
+	return tea.Batch(op, tick)
 }
 
 func (m *spreadsheetModel) spreadsheetPDFExported(msg spreadsheetPDFExportedMsg) tea.Cmd {
@@ -113,9 +115,11 @@ func (m *spreadsheetModel) spreadsheetPDFExported(msg spreadsheetPDFExportedMsg)
 	m.pdfPending = false
 	switch {
 	case errors.Is(msg.err, context.Canceled):
-		m.errMessage, m.status = "", "PDF export cancelled"
+		m.errMessage, m.status = "", ""
+		return tea.Batch(m.activity.info("PDF export cancelled"), m.syncAutosave())
 	case errors.Is(msg.err, fs.ErrExist):
 		m.errMessage, m.status = "", ""
+		m.activity.finish()
 		m.pdfOverwritePath = msg.path
 		m.pdfPrompt = promptPDFOverwrite
 		m.pdfInput.Prompt = "PDF exists. Overwrite? [y/N] "
@@ -124,13 +128,16 @@ func (m *spreadsheetModel) spreadsheetPDFExported(msg spreadsheetPDFExportedMsg)
 		m.resizePDFPrompt()
 		return tea.Batch(m.pdfInput.Focus(), m.syncAutosave())
 	case msg.err != nil:
-		m.errMessage, m.status = "PDF export failed: "+msg.err.Error(), ""
+		m.errMessage, m.status = "", ""
+		m.activity.fail("PDF export failed: " + msg.err.Error())
 	default:
 		m.lastPDFPath = msg.path
-		m.errMessage, m.status = "", "PDF exported to "+msg.path
+		m.errMessage, m.status = "", ""
+		exported := "PDF exported to " + msg.path
 		if msg.warning != nil {
-			m.status += " (could not remember PDF path: " + msg.warning.Error() + ")"
+			exported += " (could not remember PDF path: " + msg.warning.Error() + ")"
 		}
+		return tea.Batch(m.activity.succeed(exported), m.syncAutosave())
 	}
 	return m.syncAutosave()
 }

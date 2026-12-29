@@ -192,6 +192,7 @@ func indexReaderSectionRows(ctx context.Context, rows []int) ([]readerSectionRow
 
 // startReading shows d, the saved document, in the reader.
 func (s *documentsScreen) startReading(d document.Document) tea.Cmd {
+	s.cancelPages()
 	s.cancelReaderRender()
 	s.stopDocumentAutosave()
 	s.loadReaderDocument(d)
@@ -199,7 +200,7 @@ func (s *documentsScreen) startReading(d document.Document) tea.Cmd {
 	s.reading = true
 	s.readerOutlineManual = false
 	s.readerClicks.reset()
-	s.prompt, s.previewing, s.showChanges, s.reviewing = promptNone, false, false, false
+	s.prompt, s.pagesMode, s.showChanges, s.reviewing = promptNone, false, false, false
 	s.readerPreambleShown = false
 	s.readerStreamPreview = false
 	s.readerProvisional = false
@@ -218,7 +219,7 @@ func (s *documentsScreen) startReading(d document.Document) tea.Cmd {
 
 // refreshReader reflows the saved document at the reader's current width.
 func (s *documentsScreen) refreshReader() tea.Cmd {
-	if s.backgroundReader && len(s.snapshot.Body) >= asyncReaderSearchBytes {
+	if s.backgroundReader && len(s.previewDocument().Body) >= asyncReaderSearchBytes {
 		return s.requestReaderRender()
 	}
 	s.renderReader()
@@ -248,7 +249,7 @@ func (s *documentsScreen) renderReader() {
 	}
 	s.reader.SetWidth(max(width, 1))
 	s.reader.SetHeight(max(height, 1))
-	lines, outline, rows, links, err := s.renderReaderDocument(s.snapshot, s.reader.Width())
+	lines, outline, rows, links, err := s.renderReaderDocument(s.previewDocument(), s.reader.Width())
 	if err != nil {
 		s.errMessage = err.Error()
 	} else {
@@ -417,7 +418,7 @@ func readerPlainBlock(block string) bool {
 }
 
 func (s *documentsScreen) showReaderPreamble() {
-	prefix := readerPreamble(s.snapshot.Body)
+	prefix := readerPreamble(s.previewDocument().Body)
 	if prefix == "" {
 		return
 	}
@@ -427,7 +428,7 @@ func (s *documentsScreen) showReaderPreamble() {
 		width = preview - 2
 	}
 	renderer := &documentsScreen{theme: s.theme}
-	doc := document.Document{Body: prefix, Layout: s.snapshot.Layout}
+	doc := document.Document{Body: prefix, Layout: s.previewDocument().Layout}
 	lines, _, _, _, err := renderer.renderReaderDocument(doc, max(width, 1))
 	if err != nil {
 		return
@@ -453,13 +454,14 @@ func (s *documentsScreen) showReaderPreamble() {
 
 func (s *documentsScreen) launchReaderRender() tea.Cmd {
 	s.readerRenderRunning = true
+	tick := s.activity.startOwned("reader-render", "Rendering…", "")
 	var ctx context.Context
 	if s.newOperationContext != nil {
 		ctx, s.readerRenderCancel = s.newOperationContext()
 	} else {
 		ctx, s.readerRenderCancel = context.WithCancel(context.Background())
 	}
-	session, doc, width, theme := s.readerRenderSession, s.snapshot, s.reader.Width(), s.theme
+	session, doc, width, theme := s.readerRenderSession, s.previewDocument(), s.reader.Width(), s.theme
 	if s.backgroundReader {
 		index := func() tea.Msg {
 			if err := ctx.Err(); err != nil {
@@ -490,10 +492,10 @@ func (s *documentsScreen) launchReaderRender() tea.Cmd {
 			}
 		}
 		if len(doc.Body) < asyncReaderSearchBytes || len(s.readerLines) >= s.reader.Height() {
-			return index
+			return tea.Batch(index, tick)
 		}
 		height := s.reader.Height()
-		return func() tea.Msg {
+		return tea.Batch(func() tea.Msg {
 			results := make(chan tea.Msg, 1)
 			go func() { results <- index() }()
 			body := earlyReaderPrefix(doc.Body)
@@ -510,9 +512,9 @@ func (s *documentsScreen) launchReaderRender() tea.Cmd {
 				}
 			}
 			return documentReaderEarlyMsg{session: session, lines: lines, next: results}
-		}
+		}, tick)
 	}
-	return func() tea.Msg {
+	return tea.Batch(func() tea.Msg {
 		renderer := &documentsScreen{theme: theme}
 		lines, outline, rows, links, err := renderer.renderReaderDocumentContext(ctx, doc, width)
 		var rowIndex []readerSectionRow
@@ -523,7 +525,7 @@ func (s *documentsScreen) launchReaderRender() tea.Cmd {
 			session: session, lines: lines, outline: outline, rows: rows,
 			rowIndex: rowIndex, links: links, images: renderer.imageState, err: err,
 		}
-	}
+	}, tick)
 }
 
 func earlyReaderPrefix(body string) string {
@@ -750,6 +752,7 @@ func (s *documentsScreen) cancelReaderRender() {
 	s.readerApproximate = false
 	s.readerPreviewBase = 0
 	s.readerWindowed = false
+	s.activity.finishOwned("reader-render")
 }
 
 func (s *documentsScreen) readerRenderFinished(msg documentReaderRenderMsg) tea.Cmd {
@@ -762,12 +765,15 @@ func (s *documentsScreen) readerRenderFinished(msg documentReaderRenderMsg) tea.
 		if s.reading && s.readerRendering {
 			return s.launchReaderRender()
 		}
+		s.activity.finishOwned("reader-render")
 		return nil
 	}
 	if !s.reading || !s.readerRendering {
+		s.activity.finishOwned("reader-render")
 		return nil
 	}
 	s.readerRendering = false
+	s.activity.finishOwned("reader-render")
 	offset := s.readerOffset()
 	section := s.currentSection()
 	if s.readerReflowTarget {
@@ -1068,6 +1074,7 @@ func (s *documentsScreen) cancelReaderSearch() {
 		s.readerSearchCancel = nil
 	}
 	s.readerSearching = false
+	s.activity.finishOwned("reader-search")
 	s.readerSearchSteps = 0
 	s.readerSearchRestore = false
 }
@@ -1080,7 +1087,7 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 	if query == "" {
 		return nil
 	}
-	if len(s.snapshot.Body) >= asyncReaderSearchBytes {
+	if len(s.previewDocument().Body) >= asyncReaderSearchBytes {
 		var ctx context.Context
 		var cancel context.CancelFunc
 		if s.newOperationContext != nil {
@@ -1090,8 +1097,9 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 		}
 		s.readerSearchCancel = cancel
 		s.readerSearching = true
+		tick := s.activity.startOwned("reader-search", "Searching…", "")
 		session, lines, source := s.readerSearchSession, s.readerLines, s.readerCache
-		return func() tea.Msg {
+		op := func() tea.Msg {
 			if source != nil {
 				matches, err := source.matches(ctx, query, len(lines), maxReaderSearchMatches)
 				return documentReaderSearchMsg{session: session, query: query, matches: matches, err: err}
@@ -1099,6 +1107,7 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 			matches, err := renderedReaderMatchesContext(ctx, lines, query, maxReaderSearchMatches)
 			return documentReaderSearchMsg{session: session, query: query, matches: matches, err: err}
 		}
+		return tea.Batch(op, tick)
 	}
 	s.rebuildReaderMatches(query)
 	if len(s.readerMatches) > 0 {
@@ -1109,7 +1118,11 @@ func (s *documentsScreen) searchReader(query string) tea.Cmd {
 }
 
 func (s *documentsScreen) readerSearchFinished(msg documentReaderSearchMsg) {
-	if msg.session != s.readerSearchSession || !s.reading || !s.find.visible || msg.query != s.find.query() {
+	s.activity.finishOwned("reader-search")
+	if msg.session != s.readerSearchSession {
+		return
+	}
+	if !s.reading || !s.find.visible || msg.query != s.find.query() {
 		return
 	}
 	steps := s.readerSearchSteps
@@ -1362,8 +1375,17 @@ func (s *documentsScreen) readerPendingNavigationOnly() bool {
 func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 	s.readerClicks.reset()
 	key := msg.String()
+	if s.pagesMode {
+		return s.updatePagesKey(msg)
+	}
+	if s.pagesPending && key == "esc" {
+		s.cancelPages()
+		s.status = "Page layout cancelled"
+		return nil
+	}
 	immediate := key == "ctrl+c" || (!s.find.active &&
-		(((key == "q" || key == "esc") && s.readerPendingNavigationOnly()) ||
+		((key == "f5") ||
+			((key == "q" || key == "esc") && s.readerPendingNavigationOnly()) ||
 			(len(s.readerQueuedInput) == 0 && key == "e" && !s.readerProvisional)))
 	if s.readerRendering && !immediate {
 		s.queueReaderInput(msg)
@@ -1393,22 +1415,37 @@ func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Batch(search, s.find.open(s.width))
 	}
 	switch key {
-	case "q", "esc", "ctrl+c":
-		if s.showChanges {
-			return s.updateChangesKey(msg)
+	case "esc":
+		if s.homeIsPreview() {
+			return s.requestClose("Esc")
 		}
-		return s.close()
+		return s.enterEdit()
+	case "q", "ctrl+c":
+		return s.requestClose("q")
+	case "f5":
+		return s.enterEdit()
+	case "p":
+		return s.togglePages()
 	case "e":
-		offset := s.readerOffset()
-		cmd, ok := s.startEdit(s.snapshot)
-		if !ok {
+		if s.editUnavailable != "" {
+			s.status = "Edit unavailable: " + s.editUnavailable
 			return nil
 		}
+		offset := s.readerOffset()
+		var cmd tea.Cmd
+		if !s.editLoaded {
+			var ok bool
+			cmd, ok = s.startEdit(s.snapshot)
+			if !ok {
+				return nil
+			}
+		}
+		body := s.previewDocument().Body
 		line, col, row := 0, 0, 0
 		if offset > 0 {
-			preferredLine := sourceLineForSection(s.snapshot.Body, s.outline, s.sectionAtReaderRow(offset))
+			preferredLine := sourceLineForSection(body, s.outline, s.sectionAtReaderRow(offset))
 			if mappedLine, mappedCol, mappedRow, found := sourcePositionAtViewport(
-				s.readerLines, offset, s.reader.Height(), s.snapshot.Body, preferredLine,
+				s.readerLines, offset, s.reader.Height(), body, preferredLine,
 			); found {
 				line, col, row = mappedLine, mappedCol, mappedRow
 			} else {
@@ -1417,6 +1454,10 @@ func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		s.body.SetCursorAtRow(editor.Point{Line: line, Col: col}, row)
 		s.reading = false
+		if cmd == nil {
+			s.layoutEditor()
+			return s.focusBody()
+		}
 		return cmd
 	case "ctrl+p":
 		return s.openPDFPrompt()
@@ -1449,6 +1490,25 @@ func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (s *documentsScreen) updateReaderMouse(msg mouseEvent) tea.Cmd {
+	if s.prompt != promptNone || msg.Action != mousePress {
+		return nil
+	}
+	if handled, cmd := s.clickTab(msg); handled {
+		return cmd
+	}
+	if s.pagesMode && msg.Action == mousePress {
+		switch msg.Button {
+		case mouseLeft:
+			s.clickPreviewLink(msg.X, msg.Y)
+			return nil
+		case mouseWheelDown:
+			s.editPageLine += 3
+		case mouseWheelUp:
+			s.editPageLine -= 3
+		}
+		s.clampPreviewLine()
+		return nil
+	}
 	if s.prompt != promptNone || msg.Action != mousePress {
 		return nil
 	}
@@ -1605,18 +1665,31 @@ func (s *documentsScreen) clickReaderLink(x, y int) bool {
 }
 
 func (s *documentsScreen) editAtReaderLocation(row, column int) tea.Cmd {
-	viewportRow := row - s.readerOffset()
-	cmd, ok := s.startEdit(s.snapshot)
-	if !ok {
+	if s.editUnavailable != "" {
+		s.status = "Edit unavailable: " + s.editUnavailable
 		return nil
 	}
-	preferredLine := sourceLineForSection(s.snapshot.Body, s.outline, s.sectionAtReaderRow(row))
-	line, col, found := sourcePositionForRenderedWord(s.readerLines[row], column, s.snapshot.Body, preferredLine)
+	viewportRow := row - s.readerOffset()
+	var cmd tea.Cmd
+	if !s.editLoaded {
+		var ok bool
+		cmd, ok = s.startEdit(s.snapshot)
+		if !ok {
+			return nil
+		}
+	}
+	body := s.previewDocument().Body
+	preferredLine := sourceLineForSection(body, s.outline, s.sectionAtReaderRow(row))
+	line, col, found := sourcePositionForRenderedWord(s.readerLines[row], column, body, preferredLine)
 	if !found {
 		line, col = preferredLine, 0
 	}
 	s.body.SetCursorAtRow(editor.Point{Line: line, Col: col}, viewportRow)
 	s.reading = false
+	if cmd == nil {
+		s.layoutEditor()
+		return s.focusBody()
+	}
 	return cmd
 }
 
@@ -1716,7 +1789,7 @@ func (s *documentsScreen) clickOutline(x, y int) {
 }
 
 func (s *documentsScreen) readerView(header string) string {
-	shortcuts := "e edit  Ctrl+P PDF  ↑/↓ scroll  { } section  v changes  u undo  Ctrl+R redo  esc/q quit"
+	shortcuts := "F5 Edit  p Pages  Ctrl+P PDF  ↑/↓ scroll  { } section  v changes  u undo  Ctrl+R redo  Esc home  q quit"
 	if s.prompt != promptNone {
 		shortcuts = "Enter export PDF  ·  Esc cancel"
 		if s.prompt == promptPDFOverwrite {
@@ -1790,6 +1863,12 @@ func (s *documentsScreen) readerContentView() string {
 }
 
 func (s *documentsScreen) readerStatus() string {
+	if s.pagesPending {
+		return "Laying out pages… Esc cancels"
+	}
+	if s.pagesMode {
+		return s.statusLine()
+	}
 	if s.readerRendering {
 		if s.errMessage != "" {
 			return sanitizeTerminalLine(s.errMessage)
@@ -1799,6 +1878,9 @@ func (s *documentsScreen) readerStatus() string {
 		}
 		if s.readerApproximate {
 			return "Loading… link styling pending"
+		}
+		if view := s.activity.View(); view != "" {
+			return sanitizeTerminalLine(view)
 		}
 		return "Rendering document… some navigation pending"
 	}
@@ -1835,22 +1917,6 @@ func (s *documentsScreen) updateReaderFindKey(msg tea.Msg) tea.Cmd {
 		return tea.Batch(cmd, s.searchReader(""))
 	}
 	return cmd
-}
-
-// leaveEditor returns from the editor to the reader, discarding unsaved edits
-// and the autosaved draft, as closing the editor normally does.
-func (s *documentsScreen) leaveEditor(status string) tea.Cmd {
-	store, path := s.recoveryStore, s.path
-	readerCmd := s.startReading(s.snapshot)
-	s.status = status
-	if store == nil {
-		s.draftStored = false
-		return readerCmd
-	}
-	discardCmd := func() tea.Msg {
-		return documentDraftDiscardedMsg{err: store.DeleteRecovery(context.Background(), path)}
-	}
-	return tea.Batch(readerCmd, discardCmd)
 }
 
 // draftDiscarded records the result of deleting the draft on leaving the

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -14,12 +15,15 @@ type spreadsheetGridChartsMsg struct {
 	info   map[[2]int]string
 }
 
+func gridChartOwner(seq uint64) string { return fmt.Sprintf("grid-chart-%d", seq) }
+
 func (m *spreadsheetModel) prepareGridCharts() tea.Cmd {
+	seq := m.gridChartSeq
+	tick := m.chartActivity.startOwned(gridChartOwner(seq), "Rendering charts…", "")
 	book := cloneSpreadsheetState(m.book)
 	sheet := m.sheet
-	seq := m.gridChartSeq
 	theme := m.theme
-	return func() tea.Msg {
+	op := func() tea.Msg {
 		result := spreadsheetGridChartsMsg{seq: seq, charts: make(map[[2]int][]string), info: make(map[[2]int]string)}
 		for _, chart := range book.Charts {
 			if !strings.EqualFold(chart.PlaceSheet, book.Sheets[sheet].Name) {
@@ -55,4 +59,5 @@ func (m *spreadsheetModel) prepareGridCharts() tea.Cmd {
 		}
 		return result
 	}
+	return tea.Batch(op, tick)
 }

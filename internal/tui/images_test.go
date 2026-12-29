@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -56,7 +57,7 @@ func newImageHarness(t *testing.T) *imageHarness {
 		Theme: config.Theme{Mode: "dark"}, UndoLimit: 5,
 	})
 	_, _ = root.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	_, cmd := root.Update(root.Init()())
+	_, cmd := root.Update(firstCmdMsg(root.Init()))
 	if root.stage != stageImage || root.image == nil || root.opened.image != nil {
 		t.Fatal("root failed to open image stage", root.errMessage)
 	}
@@ -80,7 +81,7 @@ func (h *imageHarness) run(cmd tea.Cmd) {
 		h.quit = true
 	case cursor.BlinkMsg:
 		// Form focus schedules one blink; avoid subsequent timer commands.
-	case nil:
+	case activityTickMsg, nil:
 	default:
 		_, next := h.m.Update(msg)
 		h.run(next)
@@ -181,7 +182,7 @@ func TestImageTUIFormsConflictsAndDirtyQuit(t *testing.T) {
 	}
 	h.key("esc")
 	h.form("c", "24", "0", "1", "1")
-	if h.m.err == "" || h.m.session.CanUndo() {
+	if h.m.activity.View() == "" || h.m.session.CanUndo() {
 		t.Fatal("out-of-bounds crop changed history")
 	}
 	h.key("esc")
@@ -193,7 +194,7 @@ func TestImageTUIFormsConflictsAndDirtyQuit(t *testing.T) {
 	}
 	h.key("esc")
 	h.form("s", h.path)
-	if h.m.err == "" {
+	if h.m.activity.View() == "" {
 		t.Fatal("save-as source alias accepted")
 	}
 	h.key("esc")
@@ -209,7 +210,7 @@ func TestImageTUIFormsConflictsAndDirtyQuit(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.key("y")
-	if h.m.err == "" || !h.m.session.Dirty() || h.m.session.SavingImage().Path() != h.path {
+	if h.m.activity.View() == "" || !h.m.session.Dirty() || h.m.session.SavingImage().Path() != h.path {
 		t.Fatal("save conflict lost unsaved work/active file")
 	}
 	if got, _ := os.ReadFile(dest); string(got) != "external" {
@@ -251,7 +252,7 @@ func TestImageTUIPendingAndStaleResults(t *testing.T) {
 	}
 	h.key("ctrl+c")
 	h.run(cmd)
-	if h.m.session.Dirty() || h.m.pending || h.m.err == "" {
+	if h.m.session.Dirty() || h.m.pending || h.m.activity.View() == "" {
 		t.Fatal("cancelled edit changed pixels or hung")
 	}
 	before := h.m.View().Content
@@ -259,6 +260,16 @@ func TestImageTUIPendingAndStaleResults(t *testing.T) {
 	h.send(imagePreviewMsg{seq: h.m.renderSeq - 1, output: "STALE", rows: 1})
 	if h.m.View().Content != before {
 		t.Fatal("stale operation/render message changed current frame")
+	}
+}
+
+func TestImageEditedCancelledIsInfoNotError(t *testing.T) {
+	documentImageEnv(t, "")
+	h := newImageHarness(t)
+	h.m.pending = true
+	h.send(imageEditedMsg{seq: h.m.seq, err: context.Canceled})
+	if h.m.pending || h.m.activity.kind != activityInfo || !strings.Contains(h.m.activity.View(), "Cancelled") {
+		t.Fatalf("cancelled edit: pending=%t kind=%d activity=%q", h.m.pending, h.m.activity.kind, h.m.activity.View())
 	}
 }
 
@@ -446,7 +457,7 @@ func TestImageTUIRejectsMalformedLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := NewModel(Config{Path: path, Kind: artifact.ImageKind, Images: imageedit.NewService(repo)})
-	_, _ = m.Update(m.Init()())
+	_, _ = m.Update(firstCmdMsg(m.Init()))
 	if m.stage != stageFailed || m.image != nil || m.errMessage == "" {
 		t.Fatal("malformed image reached usable editor")
 	}

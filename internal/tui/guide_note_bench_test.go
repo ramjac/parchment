@@ -35,7 +35,7 @@ func guideNoteModel(tb testing.TB, width, height int) (*Model, string, string) {
 	}
 	model := NewModel(Config{Path: path, Kind: artifact.NoteKind, Notes: note.NewService(repo, 10), UndoLimit: 10})
 	_, _ = model.Update(tea.WindowSizeMsg{Width: width, Height: height})
-	message := model.Init()()
+	message := firstCmdMsg(model.Init())
 	_, _ = model.Update(message)
 	if model.stage != stageNote || model.pending || model.errMessage != "" {
 		tb.Fatalf("guide note did not open: %s", model.errMessage)
@@ -49,7 +49,7 @@ func saveGuideNote(tb testing.TB, m *Model) {
 	if cmd == nil {
 		tb.Fatal("save did not return a command")
 	}
-	_, _ = m.Update(cmd())
+	_, _ = m.Update(firstCmdMsg(cmd))
 	if m.pending || m.errMessage != "" {
 		tb.Fatalf("save failed: %s", m.errMessage)
 	}
@@ -82,7 +82,7 @@ func BenchmarkGuideNoteWorkflow(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			m := NewModel(Config{Path: path, Kind: artifact.NoteKind, Notes: base.service, UndoLimit: 10})
 			_, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-			_, _ = m.Update(m.Init()())
+			_, _ = m.Update(firstCmdMsg(m.Init()))
 			_ = m.View().Content
 			if m.stage != stageNote || m.errMessage != "" {
 				b.Fatalf("guide note did not open: %s", m.errMessage)

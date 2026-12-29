@@ -77,8 +77,8 @@ func TestPresentationPDFExportErrorsAndCancellation(t *testing.T) {
 	h.key("enter")
 	h.key("y")
 	if saved, err := os.ReadFile(h.path); err != nil || !bytes.Equal(saved, before) ||
-		!strings.Contains(deck.errMessage, "cannot overwrite the source file") {
-		t.Fatalf("source protection failed: %v, %s", err, deck.errMessage)
+		!strings.Contains(deck.activity.View(), "cannot overwrite the source file") {
+		t.Fatalf("source protection failed: %v, %s", err, deck.activity.View())
 	}
 	h.key("e")
 	deck.editor.SetValue("not a presentation")
@@ -86,7 +86,7 @@ func TestPresentationPDFExportErrorsAndCancellation(t *testing.T) {
 	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	deck.pdfInput.SetValue(output)
 	h.key("enter")
-	if deck.errMessage == "" {
+	if deck.activity.View() == "" && deck.errMessage == "" {
 		t.Fatal("invalid draft did not produce an error")
 	}
 	if _, err := os.Stat(output); !os.IsNotExist(err) {
@@ -96,8 +96,8 @@ func TestPresentationPDFExportErrorsAndCancellation(t *testing.T) {
 	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	deck.pdfInput.SetValue(output)
 	h.key("enter")
-	if !strings.Contains(deck.errMessage, "fit on one PDF page") {
-		t.Fatalf("oversized draft error = %q", deck.errMessage)
+	if !strings.Contains(deck.activity.View(), "fit on one PDF page") {
+		t.Fatalf("oversized draft error = %q", deck.activity.View())
 	}
 	if _, err := os.Stat(output); !os.IsNotExist(err) {
 		t.Fatalf("oversized draft created output: %v", err)
@@ -108,10 +108,9 @@ func TestPresentationPDFExportErrorsAndCancellation(t *testing.T) {
 		t.Fatal("export did not start")
 	}
 	_, _ = deck.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	msg := cmd()
-	_, _ = deck.Update(msg)
-	if deck.pending || deck.pdfPending || deck.status != "PDF export cancelled" {
-		t.Fatalf("cancelled export state: pending=%v pdfPending=%v status=%q", deck.pending, deck.pdfPending, deck.status)
+	_, _ = deck.Update(firstCmdMsg(cmd))
+	if deck.pending || deck.pdfPending || !strings.Contains(deck.activity.View(), "PDF export cancelled") {
+		t.Fatalf("cancelled export state: pending=%v pdfPending=%v activity=%q", deck.pending, deck.pdfPending, deck.activity.View())
 	}
 	if _, err := os.Stat(output); !os.IsNotExist(err) {
 		t.Fatalf("cancelled export created output: %v", err)

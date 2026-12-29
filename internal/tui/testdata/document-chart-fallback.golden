@@ -1,5 +1,5 @@
-[1;38;2;114;191;176mparchment  ·  fixtures/example.md[m
-click outline to jump  e edit  Ctrl+P PDF  ↑/↓ scroll  { } section  v changes  …
+[1;38;2;114;191;176mparchment  ·  fixtures/example.md[m  ·  [Preview] Edit
+click outline to jump  F5 Edit  p Pages  Ctrl+P PDF  ↑/↓ scroll  { } section  v…
 [38;2;100;169;154m┌──────────────────────────────────────────────────────────────────────────────┐[m
 [38;2;100;169;154m│[m Outline                [38;2;100;169;154m│[m                                                     [38;2;100;169;154m│[m
 [38;2;100;169;154m│[m   No headings          [38;2;100;169;154m│[m   [1;38;2;242;198;109mMonthly results[m                                   [38;2;100;169;154m│[m

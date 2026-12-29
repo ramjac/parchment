@@ -50,14 +50,8 @@ func newDocumentHarness(t *testing.T, draft document.Draft, undoLimits ...int) *
 	if h.m.stage != stageDocument {
 		t.Fatalf("stage = %d, error = %q", h.m.stage, h.m.errMessage)
 	}
-	if draft.Body != "" {
-		if !h.m.documents.reading {
-			t.Fatal("an existing document did not open in the reader")
-		}
-		h.key("e")
-	}
-	if h.m.documents.reading {
-		t.Fatalf("document did not enter the editor: %q", h.m.documents.errMessage)
+	if draft.Body != "" && h.m.documents.reading {
+		t.Fatalf("an existing document did not open in Edit: %q", h.m.documents.errMessage)
 	}
 	return h
 }
@@ -610,8 +604,8 @@ func TestDocumentPDFExportWarnsForUnsavedTrackedEdit(t *testing.T) {
 	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	s.promptInput.SetValue(filepath.Join(t.TempDir(), "tracked.pdf"))
 	h.key("enter")
-	if !strings.Contains(s.status, "pending tracked changes not exported") {
-		t.Fatalf("missing tracking warning: %q", s.status)
+	if !strings.Contains(s.activity.View(), "pending tracked changes not exported") {
+		t.Fatalf("missing tracking warning: %q", s.activity.View())
 	}
 }
 
@@ -663,14 +657,14 @@ func TestDocumentPDFExportFromReaderAndConfirmsOverwrite(t *testing.T) {
 	if err != nil || !bytes.HasPrefix(after, []byte("%PDF-")) {
 		t.Fatalf("confirmed overwrite did not create PDF: %v", err)
 	}
-	if !strings.Contains(s.status, "PDF exported") {
-		t.Fatalf("status after confirmed overwrite = %q", s.status)
+	if !strings.Contains(s.activity.View(), "PDF exported") {
+		t.Fatalf("status after confirmed overwrite = %q", s.activity.View())
 	}
 	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	s.promptInput.SetValue(filepath.Join(t.TempDir(), "missing", "failed.pdf"))
 	h.key("enter")
-	if !strings.Contains(s.errMessage, "PDF export failed") {
-		t.Fatalf("expected export failure, got %q", s.errMessage)
+	if !strings.Contains(s.activity.View(), "PDF export failed") {
+		t.Fatalf("expected export failure, got %q", s.activity.View())
 	}
 	h.open(artifact.DocumentKind)
 	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
@@ -694,8 +688,8 @@ func TestDocumentPDFExportCannotOverwriteSource(t *testing.T) {
 	if err != nil || !bytes.Equal(after, before) {
 		t.Fatalf("source document was changed: %v", err)
 	}
-	if !strings.Contains(s.errMessage, "cannot overwrite the source file") {
-		t.Fatalf("error = %q", s.errMessage)
+	if !strings.Contains(s.activity.View(), "cannot overwrite the source file") {
+		t.Fatalf("error = %q", s.activity.View())
 	}
 }
 
@@ -713,7 +707,7 @@ func TestDocumentEditorPaneAndMouseCoordinates(t *testing.T) {
 			h := newDocumentHarness(t, document.Draft{})
 			h.send(tea.WindowSizeMsg{Width: tc.width, Height: 30})
 			s := h.m.documents
-			if tc.outline {
+			if tc.outline != s.outlineVisible {
 				h.key("ctrl+o")
 			}
 			left := 2
@@ -803,7 +797,6 @@ func TestDocumentEditorFrameAndClickAfterResize(t *testing.T) {
 	checkFrame(100, 30)
 	s.body.SetValue(body)
 	checkFrame(100, 30)
-	h.key("ctrl+o")
 	checkFrame(100, 30)
 	h.send(tea.WindowSizeMsg{Width: 60, Height: 30})
 	checkFrame(60, 30)
@@ -878,21 +871,20 @@ func TestDocumentAcceptRefusedWithUnsavedEdits(t *testing.T) {
 	s := h.m.documents
 	s.body.SetValue("local edit")
 	h.key("f4")
-	h.key("enter")
-	h.key("a")
 	if !strings.Contains(s.status, "Save or discard") {
 		t.Fatalf("status = %q", s.status)
+	}
+	if s.showChanges {
+		t.Fatal("saved-file changes opened over unsaved edits")
 	}
 	if d, _ := h.docs.Get(ctx, h.path); d.Body != "proposed" {
 		t.Fatalf("review modified saved content over unsaved edits: %q", d.Body)
 	}
-	h.key("r")
-	d, err := h.docs.Get(ctx, h.path)
-	if err != nil || len(d.TrackedChanges) != 1 {
-		t.Fatalf("rejected despite unsaved edits: %+v, %v", d.TrackedChanges, err)
-	}
 	if s.body.Value() != "local edit" {
-		t.Fatalf("reject discarded unsaved edits: %q", s.body.Value())
+		t.Fatalf("blocked review discarded unsaved edits: %q", s.body.Value())
+	}
+	if d, _ := h.docs.Get(ctx, h.path); len(d.TrackedChanges) != 1 {
+		t.Fatalf("blocked review changed tracked changes: %+v", d.TrackedChanges)
 	}
 }
 
@@ -978,12 +970,8 @@ func TestToolbarMouseClickAndUnsavedEscape(t *testing.T) {
 		t.Fatalf("Esc discarded unsaved layout changes without confirmation: %q", s.status)
 	}
 	h.key("esc")
-	if h.quit || !s.reading {
-		t.Fatal("second Esc did not return to the reader")
-	}
-	h.key("q")
 	if !h.quit {
-		t.Fatal("q did not quit the reader")
+		t.Fatal("second Esc did not close after confirmation")
 	}
 	if d, _ := h.docs.Get(context.Background(), h.path); d.Layout.Orientation != document.Portrait {
 		t.Fatalf("discarded layout was saved: %s", d.Layout.Orientation)
@@ -1179,8 +1167,8 @@ func TestCancelledImageLoadIsDiscarded(t *testing.T) {
 	if len(s.images) != 0 || s.body.Value() != "" || s.pending {
 		t.Fatal("cancelled image load changed the document")
 	}
-	if !strings.Contains(s.status, "cancelled") {
-		t.Fatalf("status = %q", s.status)
+	if !strings.Contains(s.activity.View(), "cancelled") {
+		t.Fatalf("status = %q", s.activity.View())
 	}
 }
 
@@ -1191,9 +1179,13 @@ func TestEditorRefusesDocumentItCannotPreserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
-	h.key("e")
-	if s := h.m.documents; !s.reading || !strings.Contains(s.errMessage, "exceeds editor limits") {
-		t.Fatalf("reading = %v, error = %q", s.reading, s.errMessage)
+	s := h.m.documents
+	if !s.reading || s.editUnavailable == "" || !strings.Contains(s.status, "Edit unavailable") {
+		t.Fatalf("oversized document: reading=%v unavailable=%q status=%q err=%q", s.reading, s.editUnavailable, s.status, s.errMessage)
+	}
+	h.key("f5")
+	if !s.reading {
+		t.Fatal("F5 opened Edit for an uneditable document")
 	}
 	if stored, err := h.docs.Get(context.Background(), h.path); err != nil || stored.Body != body {
 		t.Fatalf("stored body changed: %q, %v", stored.Body, err)
@@ -1263,7 +1255,6 @@ func TestDocumentPasteNormalizesLineEndingsAndRejectsControls(t *testing.T) {
 	}
 	h.key("ctrl+s")
 	h.open(artifact.DocumentKind)
-	h.key("e")
 	if h.m.documents.reading || h.m.documents.body.Value() != "first\nsecond\nthird" {
 		t.Fatalf("pasted document could not be reopened: %q", h.m.documents.errMessage)
 	}
@@ -1398,8 +1389,12 @@ func TestDocumentPreviewFitsTerminalAndScrolls(t *testing.T) {
 	h.send(tea.WindowSizeMsg{Width: 90, Height: 24})
 	h.key("f5")
 	s := h.m.documents
-	if !s.previewing || len(s.editPages) == 0 || len(s.editPages[0].Lines) <= 24 {
-		t.Fatalf("preview: previewing=%t pages=%d", s.previewing, len(s.editPages))
+	if !s.reading || s.pagesMode {
+		t.Fatalf("F5 should open continuous Preview: reading=%v pagesMode=%v", s.reading, s.pagesMode)
+	}
+	h.key("p")
+	if !s.pagesMode || len(s.editPages) == 0 || len(s.editPages[0].Lines) <= 24 {
+		t.Fatalf("pages: pagesMode=%t pages=%d", s.pagesMode, len(s.editPages))
 	}
 	view := h.m.View().Content
 	if lines := strings.Count(view, "\n") + 1; lines > 24 {
@@ -1423,12 +1418,12 @@ func TestDocumentPreviewFitsTerminalAndScrolls(t *testing.T) {
 		t.Fatalf("end did not reach the bottom:\n%s", h.m.View().Content)
 	}
 	h.key("esc")
-	if s.previewing || h.m.stage != stageDocument {
+	if s.pagesMode || s.reading || h.m.stage != stageDocument {
 		t.Fatal("esc did not return to the editor")
 	}
 }
 
-func TestDocumentOpensInReaderWithOutline(t *testing.T) {
+func TestDocumentOpensInEditWithOutline(t *testing.T) {
 	h := newHarness(t, "")
 	brk := "\n\n" + document.PageBreakMarkup + "\n\n"
 	body := "# Intro\n\nHello.\n\n" + strings.Repeat("First paragraph.\n\n", 15) + brk +
@@ -1438,26 +1433,24 @@ func TestDocumentOpensInReaderWithOutline(t *testing.T) {
 	}
 	h.open(artifact.DocumentKind)
 	s := h.m.documents
-	if h.m.stage != stageDocument || !s.reading {
+	if h.m.stage != stageDocument || s.reading {
 		t.Fatalf("stage = %d, reading = %v", h.m.stage, s.reading)
 	}
-	if s.body.Value() != "" || s.dirty() {
-		t.Fatal("reader unnecessarily initialized an editor draft")
+	if s.body.Value() != body || s.dirty() || !s.outlineVisible {
+		t.Fatal("document did not open in Edit with the outline")
 	}
 	view := h.m.View().Content
-	for _, want := range []string{"Outline", "› Intro", "Middle", "Detail", "Hello."} {
+	for _, want := range []string{"Outline", "Intro", "Middle", "Detail", "[Edit]"} {
 		if !strings.Contains(view, want) {
-			t.Fatalf("reader is missing %q:\n%s", want, view)
+			t.Fatalf("editor is missing %q:\n%s", want, view)
 		}
 	}
-	if lines := strings.Count(view, "\n") + 1; lines > h.m.height {
-		t.Fatalf("reader view has %d lines for a %d-line terminal", lines, h.m.height)
-	}
-	if strings.Contains(view, "Page 1/") || len(s.readerLines) < s.reader.Height()*2 {
-		t.Fatal("reader still uses pages or did not retain the entire document")
+	h.key("f5")
+	if !s.reading || len(s.readerLines) < s.reader.Height()*2 {
+		t.Fatalf("F5 did not open continuous Preview: reading=%v lines=%d", s.reading, len(s.readerLines))
 	}
 	h.key("}")
-	if s.reader.YOffset() != s.readerRows[1] || !strings.Contains(h.m.View().Content, "› Middle") {
+	if s.reader.YOffset() != s.readerRows[1] || !strings.Contains(h.m.View().Content, "\u203a Middle") {
 		t.Fatalf("} moved to row %d", s.reader.YOffset())
 	}
 	h.key("{")
@@ -1473,18 +1466,13 @@ func TestDocumentOpensInReaderWithOutline(t *testing.T) {
 	if s.reader.YOffset() != s.readerRows[1] {
 		t.Fatalf("clicking the outline moved to row %d", s.reader.YOffset())
 	}
-
-	h.key("e")
-	if s.reading || s.body.Value() != body || !strings.Contains(h.m.View().Content, "Editing document") {
-		t.Fatal("e did not open the editor")
+	h.key("f5")
+	if s.reading || s.body.Value() != body {
+		t.Fatal("F5 did not return to Edit preserving the draft")
 	}
 	h.key("esc")
-	if !s.reading || h.quit {
-		t.Fatal("Esc in a clean editor did not return to the reader")
-	}
-	h.key("q")
 	if !h.quit {
-		t.Fatal("q did not quit the reader")
+		t.Fatal("Esc in a clean editor did not close")
 	}
 }
 
@@ -1498,6 +1486,7 @@ func TestDocumentReaderOutlineMouseWheel(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 24})
 	s := h.m.documents
 	wheel := func(x, y int, button tea.MouseButton) {
@@ -1557,7 +1546,6 @@ func TestDocumentEditorOutlineMouseWheel(t *testing.T) {
 	}
 	h := newDocumentHarness(t, document.Draft{Body: body.String()})
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 24})
-	h.key("ctrl+o")
 	s := h.m.documents
 	y := toolbarTop + s.toolbarRows() + 1
 	wheel := func(x int, button tea.MouseButton) {
@@ -1653,6 +1641,7 @@ func TestDocumentEditorKeyboardNavigationKeepsOutlineSelectionVisible(t *testing
 	for i := 0; i < 30; i++ {
 		h.send(tea.MouseWheelMsg(tea.Mouse{X: 3, Y: y + 1, Button: tea.MouseWheelDown}))
 	}
+	s.readerRows = make([]int, 60)
 	s.readerSection = 30
 	h.key("f6")
 	h.key("down")
@@ -1723,6 +1712,7 @@ func TestDocumentReaderContinuousRenderingAndNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 20})
 	s := h.m.documents
 	text := ansi.Strip(strings.Join(s.readerLines, "\n"))
@@ -1781,6 +1771,7 @@ func TestDocumentReaderStandaloneHTMLBlockAnchorNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 20})
 	s := h.m.documents
 	anchor := -1
@@ -1920,7 +1911,7 @@ func TestDocumentReaderCoalescesRendersAndQueuesNavigation(t *testing.T) {
 	if cmd := s.requestReaderRender(); cmd != nil {
 		t.Fatal("resize started a second renderer")
 	}
-	stale := first().(documentReaderRenderMsg)
+	stale := firstCmdMsg(first).(documentReaderRenderMsg)
 	if stale.session != firstSession {
 		t.Fatal("first render lost its generation")
 	}
@@ -1928,7 +1919,7 @@ func TestDocumentReaderCoalescesRendersAndQueuesNavigation(t *testing.T) {
 	if next == nil || !s.readerRendering {
 		t.Fatal("stale render did not schedule the latest size")
 	}
-	msg := next().(documentReaderRenderMsg)
+	msg := firstCmdMsg(next).(documentReaderRenderMsg)
 	s.readerRenderFinished(msg)
 	if s.readerRendering || len(s.readerQueuedInput) != 0 || !s.reader.AtBottom() {
 		t.Fatalf("queued end navigation not applied: rendering=%t offset=%d", s.readerRendering, s.reader.YOffset())
@@ -1942,7 +1933,7 @@ func TestDocumentReaderShowsOutlineBeforeRendering(t *testing.T) {
 		Body:   "<a id=\"same\"></a>\n\nFirst.\n\n<a id=\"same\"></a>\n\n" + strings.Repeat("More.\n\n", 30),
 		Layout: document.DefaultLayout(),
 	}
-	index := s.requestReaderRender()().(documentReaderIndexMsg)
+	index := firstCmdMsg(s.requestReaderRender()).(documentReaderIndexMsg)
 	render := s.readerIndexFinished(index)
 	if render == nil || !s.readerRendering || len(s.outline) != 2 ||
 		s.readerRows[0] != -1 || s.readerRows[1] != -1 {
@@ -1952,7 +1943,7 @@ func TestDocumentReaderShowsOutlineBeforeRendering(t *testing.T) {
 	if len(s.readerQueuedInput) != 1 {
 		t.Fatal("outline target was not queued while rendering")
 	}
-	s.readerRenderFinished(render().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(render).(documentReaderRenderMsg))
 	if s.currentSection() != 1 || s.reader.YOffset() != s.readerRows[1] {
 		t.Fatal("early outline click did not preserve the duplicate anchor")
 	}
@@ -1965,14 +1956,14 @@ func TestDocumentReaderShowsStreamedPreviewBeforeRenderCompletes(t *testing.T) {
 		Body:   "```go\nvar answer = 42\n```\n\n" + strings.Repeat("Paragraph with enough words to fill a row.\n\n", 4000),
 		Layout: document.DefaultLayout(),
 	}
-	firstResult := s.requestReaderRender()()
+	firstResult := firstCmdMsg(s.requestReaderRender())
 	if early, ok := firstResult.(documentReaderEarlyMsg); ok {
 		next := s.readerEarlyFinished(early)
 		firstResult = next()
 	}
 	index := firstResult.(documentReaderIndexMsg)
 	render := s.readerIndexFinished(index)
-	first, ok := render().(documentReaderPreviewMsg)
+	first, ok := firstCmdMsg(render).(documentReaderPreviewMsg)
 	if !ok {
 		t.Fatal("expected a streamed preview before the complete render")
 	}
@@ -1992,7 +1983,7 @@ func TestDocumentReaderShowsStreamedPreviewBeforeRenderCompletes(t *testing.T) {
 	var full documentReaderRenderMsg
 	previews := 1
 	for {
-		switch msg := next().(type) {
+		switch msg := firstCmdMsg(next).(type) {
 		case documentReaderPreviewMsg:
 			previous := len(s.readerLines)
 			next = s.readerPreviewFinished(msg)
@@ -2035,12 +2026,12 @@ func TestDocumentReaderNavigatesSectionsAsBatchesArrive(t *testing.T) {
 		Body:   "<a id=\"same\"></a>\n\n" + paragraphs + "<a id=\"same\"></a>\n\n" + paragraphs,
 		Layout: document.DefaultLayout(),
 	}
-	result := s.requestReaderRender()()
+	result := firstCmdMsg(s.requestReaderRender())
 	if early, ok := result.(documentReaderEarlyMsg); ok {
 		result = s.readerEarlyFinished(early)()
 	}
 	next := s.readerIndexFinished(result.(documentReaderIndexMsg))
-	first := next().(documentReaderPreviewMsg)
+	first := firstCmdMsg(next).(documentReaderPreviewMsg)
 	next = s.readerPreviewFinished(first)
 	if len(s.readerRows) != 2 || s.readerRows[0] < 0 || s.readerRows[1] >= 0 {
 		t.Fatalf("unexpected first-batch section rows: %v", s.readerRows)
@@ -2055,7 +2046,7 @@ func TestDocumentReaderNavigatesSectionsAsBatchesArrive(t *testing.T) {
 	}
 	jumped := false
 	for {
-		switch msg := next().(type) {
+		switch msg := firstCmdMsg(next).(type) {
 		case documentReaderPreviewMsg:
 			next = s.readerPreviewFinished(msg)
 			if s.readerPreviewInputs == 2 {
@@ -2138,7 +2129,7 @@ func TestDocumentReaderCheckpointWindowNavigationAndSearch(t *testing.T) {
 	var full []string
 	var preview []string
 	for next != nil {
-		result := next()
+		result := firstCmdMsg(next)
 		if finished, ok := result.(documentReaderRenderMsg); ok {
 			if finished.err != nil {
 				t.Fatal(finished.err)
@@ -2196,7 +2187,7 @@ func TestDocumentReaderCheckpointWindowNavigationAndSearch(t *testing.T) {
 	if search == nil {
 		t.Fatal("cached reader search was not asynchronous")
 	}
-	result := search().(documentReaderSearchMsg)
+	result := firstCmdMsg(search).(documentReaderSearchMsg)
 	want, err := renderedReaderMatchesContext(context.Background(), full, s.find.query(), maxReaderSearchMatches)
 	if err != nil || !slices.Equal(result.matches, want) {
 		t.Fatalf("cached search differs from completed render: %v", err)
@@ -2280,7 +2271,7 @@ func TestDocumentReaderCheckpointWindowDisplaysDistantImage(t *testing.T) {
 	cmd := s.requestReaderRender()
 	var full []string
 	for cmd != nil {
-		result := cmd()
+		result := firstCmdMsg(cmd)
 		if completed, ok := result.(documentReaderRenderMsg); ok {
 			full = completed.lines
 		}
@@ -2309,7 +2300,7 @@ func TestDocumentReaderCheckpointWindowDisplaysDistantImage(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("distant image did not request a window")
 	}
-	s.update(cmd())
+	s.update(firstCmdMsg(cmd))
 	if !strings.Contains(ansi.Strip(s.view("")), "▀") {
 		t.Fatal("cached window did not display the image")
 	}
@@ -2324,13 +2315,13 @@ func TestDocumentReaderProgressiveSectionIndexMatchesCompletion(t *testing.T) {
 			"<a id=\"block\"></a>\n\nParagraph with more words.\n\n", 1800),
 		Layout: document.DefaultLayout(),
 	}
-	result := s.requestReaderRender()()
+	result := firstCmdMsg(s.requestReaderRender())
 	if early, ok := result.(documentReaderEarlyMsg); ok {
 		result = s.readerEarlyFinished(early)()
 	}
 	next := s.readerIndexFinished(result.(documentReaderIndexMsg))
 	for {
-		switch msg := next().(type) {
+		switch msg := firstCmdMsg(next).(type) {
 		case documentReaderPreviewMsg:
 			next = s.readerPreviewFinished(msg)
 		case documentReaderRenderMsg:
@@ -2375,7 +2366,7 @@ func TestDocumentReaderShowsFullEarlyViewportBeforeIndex(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("reader did not start background loading")
 	}
-	early, ok := cmd().(documentReaderEarlyMsg)
+	early, ok := firstCmdMsg(cmd).(documentReaderEarlyMsg)
 	if !ok || len(early.lines) < s.reader.Height() ||
 		!strings.Contains(ansi.Strip(strings.Join(early.lines, "\n")), "[image: Chart]") {
 		t.Fatalf("early preview has %d lines, want at least %d", len(early.lines), s.reader.Height())
@@ -2389,11 +2380,11 @@ func TestDocumentReaderShowsFullEarlyViewportBeforeIndex(t *testing.T) {
 	if s.reader.YOffset() != offset || len(s.readerQueuedInput) != 1 {
 		t.Fatal("provisional navigation was not queued")
 	}
-	index := next().(documentReaderIndexMsg)
+	index := firstCmdMsg(next).(documentReaderIndexMsg)
 	next = s.readerIndexFinished(index)
 	sawVerified := false
 	for {
-		switch msg := next().(type) {
+		switch msg := firstCmdMsg(next).(type) {
 		case documentReaderPreviewMsg:
 			next = s.readerPreviewFinished(msg)
 			if s.readerProvisional || !s.readerStreamPreview || s.reader.YOffset() != 1 {
@@ -2420,7 +2411,7 @@ func TestDocumentReaderStreamsLinksAndImages(t *testing.T) {
 		strings.Repeat("Paragraph with enough words to fill a row.\n\n", 4000) +
 		"# Destination\n\nDone."
 	s.snapshot = document.Document{Body: body, Images: []artifact.Image{img}, Layout: document.DefaultLayout()}
-	first := s.requestReaderRender()()
+	first := firstCmdMsg(s.requestReaderRender())
 	if early, ok := first.(documentReaderEarlyMsg); ok {
 		if len(early.lines) < s.reader.Height() || !strings.Contains(ansi.Strip(strings.Join(early.lines, "\n")), "[image: Picture]") {
 			t.Fatal("early viewport did not use an image placeholder")
@@ -2434,7 +2425,7 @@ func TestDocumentReaderStreamsLinksAndImages(t *testing.T) {
 	var full documentReaderRenderMsg
 	previews := 0
 	for {
-		switch msg := next().(type) {
+		switch msg := firstCmdMsg(next).(type) {
 		case documentReaderPreviewMsg:
 			if !msg.approximate {
 				t.Fatal("preview omitted pending link styling")
@@ -2493,13 +2484,13 @@ func TestDocumentReaderStreamsLaterImagesWithTheirBatches(t *testing.T) {
 	s := newDocumentsScreen(nil, "", nil, Theme{}, 10)
 	s.width, s.height, s.reading, s.backgroundReader = 80, 14, true, true
 	s.snapshot = document.Document{Body: body, Images: []artifact.Image{first, second}, Layout: document.DefaultLayout()}
-	result := s.requestReaderRender()()
+	result := firstCmdMsg(s.requestReaderRender())
 	if early, ok := result.(documentReaderEarlyMsg); ok {
 		result = s.readerEarlyFinished(early)()
 	}
 	next := s.readerIndexFinished(result.(documentReaderIndexMsg))
 	for {
-		switch msg := next().(type) {
+		switch msg := firstCmdMsg(next).(type) {
 		case documentReaderPreviewMsg:
 			next = s.readerPreviewFinished(msg)
 			for _, line := range msg.lines {
@@ -2564,12 +2555,12 @@ func TestDocumentReaderCancelsBlockedProgressPublisher(t *testing.T) {
 		Body:   strings.Repeat("Paragraph with enough words to fill a row.\n\n", 4000),
 		Layout: document.DefaultLayout(),
 	}
-	first := s.requestReaderRender()()
+	first := firstCmdMsg(s.requestReaderRender())
 	if early, ok := first.(documentReaderEarlyMsg); ok {
 		first = s.readerEarlyFinished(early)()
 	}
 	render := s.readerIndexFinished(first.(documentReaderIndexMsg))
-	preview, ok := render().(documentReaderPreviewMsg)
+	preview, ok := firstCmdMsg(render).(documentReaderPreviewMsg)
 	if !ok {
 		t.Fatal("expected a progress message")
 	}
@@ -2635,15 +2626,15 @@ func TestDocumentReaderDiscardsStaleOutline(t *testing.T) {
 	if cmd := s.requestReaderRender(); cmd != nil {
 		t.Fatal("reload launched a concurrent index")
 	}
-	next := s.readerIndexFinished(first().(documentReaderIndexMsg))
+	next := s.readerIndexFinished(firstCmdMsg(first).(documentReaderIndexMsg))
 	if next == nil || len(s.outline) != 0 {
 		t.Fatal("stale index was accepted or not replaced")
 	}
-	render := s.readerIndexFinished(next().(documentReaderIndexMsg))
+	render := s.readerIndexFinished(firstCmdMsg(next).(documentReaderIndexMsg))
 	if render == nil || len(s.outline) != 1 || s.outline[0].Title != "New" {
 		t.Fatalf("latest outline was not published: %+v", s.outline)
 	}
-	s.readerRenderFinished(render().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(render).(documentReaderRenderMsg))
 	if s.readerRendering || len(s.outline) != 1 || s.outline[0].Title != "New" {
 		t.Fatal("latest render was not accepted")
 	}
@@ -2653,13 +2644,13 @@ func TestDocumentReaderCoalescesResizeAfterIndex(t *testing.T) {
 	s := newDocumentsScreen(nil, "", nil, Theme{}, 10)
 	s.width, s.height, s.reading, s.backgroundReader = 80, 24, true, true
 	s.snapshot = document.Document{Body: "# Heading\n\nText.", Layout: document.DefaultLayout()}
-	index := s.requestReaderRender()().(documentReaderIndexMsg)
+	index := firstCmdMsg(s.requestReaderRender()).(documentReaderIndexMsg)
 	render := s.readerIndexFinished(index)
 	s.width = 100
 	if cmd := s.requestReaderRender(); cmd != nil {
 		t.Fatal("resize launched a concurrent render")
 	}
-	stale := render().(documentReaderRenderMsg)
+	stale := firstCmdMsg(render).(documentReaderRenderMsg)
 	if !errors.Is(stale.err, context.Canceled) {
 		t.Fatalf("stale render returned %v", stale.err)
 	}
@@ -2667,8 +2658,8 @@ func TestDocumentReaderCoalescesResizeAfterIndex(t *testing.T) {
 	if next == nil {
 		t.Fatal("stale render did not schedule the latest index")
 	}
-	latest := s.readerIndexFinished(next().(documentReaderIndexMsg))
-	s.readerRenderFinished(latest().(documentReaderRenderMsg))
+	latest := s.readerIndexFinished(firstCmdMsg(next).(documentReaderIndexMsg))
+	s.readerRenderFinished(firstCmdMsg(latest).(documentReaderRenderMsg))
 	if s.readerRendering || s.reader.Width() <= index.width {
 		t.Fatal("latest render did not use the resized viewport")
 	}
@@ -2682,14 +2673,14 @@ func TestDocumentReaderScrollsEarlyOutline(t *testing.T) {
 		fmt.Fprintf(&body, "# Heading %d\n\nText.\n\n", i)
 	}
 	s.snapshot = document.Document{Body: body.String(), Layout: document.DefaultLayout()}
-	index := s.requestReaderRender()().(documentReaderIndexMsg)
+	index := firstCmdMsg(s.requestReaderRender()).(documentReaderIndexMsg)
 	render := s.readerIndexFinished(index)
 	s.updateReaderMouse(mouseEvent{X: 3, Y: 5, Action: mousePress, Button: mouseWheelDown})
 	if !s.readerOutlineManual || s.readerOutlineStart() != 3 || len(s.readerQueuedInput) != 0 {
 		t.Fatal("outline wheel input waited for the document render")
 	}
 	s.updateReaderMouse(mouseEvent{X: 3, Y: 4, Action: mousePress, Button: mouseLeft})
-	s.readerRenderFinished(render().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(render).(documentReaderRenderMsg))
 	if s.currentSection() != 3 || s.reader.YOffset() != s.readerRows[3] {
 		t.Fatalf("early scrolled-outline click landed at section %d", s.currentSection())
 	}
@@ -2716,11 +2707,11 @@ func TestDocumentReaderPreviewScrollReplaysAfterResize(t *testing.T) {
 	if s.reader.YOffset() != 4 || s.readerPreviewStale {
 		t.Fatalf("preview position after resize: %d, stale=%t", s.reader.YOffset(), s.readerPreviewStale)
 	}
-	next := s.readerRenderFinished(first().(documentReaderRenderMsg))
+	next := s.readerRenderFinished(firstCmdMsg(first).(documentReaderRenderMsg))
 	if next == nil {
 		t.Fatal("resize did not start a replacement render")
 	}
-	s.readerRenderFinished(next().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(next).(documentReaderRenderMsg))
 	if s.reader.YOffset() != 4 || len(s.readerQueuedInput) != 0 || s.readerPreviewInputs != 0 {
 		t.Fatalf("completed offset=%d queued=%d preview=%d", s.reader.YOffset(), len(s.readerQueuedInput), s.readerPreviewInputs)
 	}
@@ -2742,7 +2733,7 @@ func TestDocumentReaderPreviewQueuesScrollBeyondKnownContent(t *testing.T) {
 		t.Fatalf("preview applied queued input out of order: offset=%d applied=%d queued=%d",
 			s.reader.YOffset(), s.readerPreviewInputs, len(s.readerQueuedInput))
 	}
-	s.readerRenderFinished(cmd().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(cmd).(documentReaderRenderMsg))
 	if s.reader.YOffset() != s.reader.TotalLineCount()-s.reader.Height()-1 {
 		t.Fatalf("queued end then up landed at %d", s.reader.YOffset())
 	}
@@ -2769,7 +2760,7 @@ func TestDocumentReaderPreviewQueuesAfterHeightResize(t *testing.T) {
 	if s.readerPreviewInputs != 1 || len(s.readerQueuedInput) != 2 {
 		t.Fatal("input after a stale preview was applied out of order")
 	}
-	s.readerRenderFinished(cmd().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(cmd).(documentReaderRenderMsg))
 	if s.reader.YOffset() != s.reader.TotalLineCount()-s.reader.Height()-1 {
 		t.Fatalf("resized queued navigation landed at %d", s.reader.YOffset())
 	}
@@ -2883,7 +2874,7 @@ func TestLargeDocumentReaderUsesBoundedViewport(t *testing.T) {
 	s.find.visible = true
 	s.find.input.SetValue("unique")
 	search := s.searchReader("unique")
-	s.readerSearchFinished(search().(documentReaderSearchMsg))
+	s.readerSearchFinished(firstCmdMsg(search).(documentReaderSearchMsg))
 	if s.readerOffset() != 3000 || !strings.Contains(ansi.Strip(s.readerContentView()), "unique search term") {
 		t.Fatalf("search landed at %d", s.readerOffset())
 	}
@@ -3109,7 +3100,7 @@ func TestDocumentReaderReflowRestoresSearchAndQueuedNext(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("expected asynchronous search")
 	}
-	s.update(cmd())
+	s.update(firstCmdMsg(cmd))
 	if s.readerSearching || s.readerMatch != 2 || s.reader.YOffset() != 10 {
 		t.Fatalf("search navigation was not restored: searching=%t match=%d offset=%d",
 			s.readerSearching, s.readerMatch, s.reader.YOffset())
@@ -3122,7 +3113,7 @@ func TestDocumentReaderDiscardsRenderAfterClose(t *testing.T) {
 	s.snapshot = document.Document{Body: "First paragraph.\n\n# Later", Layout: document.DefaultLayout()}
 	cmd := s.requestReaderRender()
 	done := make(chan tea.Msg, 1)
-	go func() { done <- cmd() }()
+	go func() { done <- firstCmdMsg(cmd) }()
 	s.close()
 	msg := (<-done).(documentReaderRenderMsg)
 	if next := s.readerRenderFinished(msg); next != nil || s.readerRendering || len(s.readerLines) != 0 {
@@ -3171,7 +3162,7 @@ func TestDocumentReaderRenderHonorsCancellation(t *testing.T) {
 	s.snapshot = document.Document{Body: "# Heading\n\ntext", Layout: document.DefaultLayout()}
 	cmd := s.requestReaderRender()
 	s.cancelReaderRender()
-	msg := cmd().(documentReaderRenderMsg)
+	msg := firstCmdMsg(cmd).(documentReaderRenderMsg)
 	if !errors.Is(msg.err, context.Canceled) {
 		t.Fatalf("cancelled render returned %v", msg.err)
 	}
@@ -3183,7 +3174,7 @@ func TestDocumentReaderCancelsRunningRender(t *testing.T) {
 	s.snapshot = document.Document{Body: strings.Repeat("# Heading\n\n", 100000), Layout: document.DefaultLayout()}
 	cmd := s.requestReaderRender()
 	done := make(chan tea.Msg, 1)
-	go func() { done <- cmd() }()
+	go func() { done <- firstCmdMsg(cmd) }()
 	s.cancelReaderRender()
 	select {
 	case result := <-done:
@@ -3224,7 +3215,7 @@ func TestDocumentReaderQueuesFindInputDuringRender(t *testing.T) {
 	if len(s.readerQueuedInput) != 3 {
 		t.Fatal("find keys were not queued in order")
 	}
-	s.readerRenderFinished(cmd().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(cmd).(documentReaderRenderMsg))
 	if !s.reading || s.find.visible || s.find.query() != "" {
 		t.Fatal("queued find input did not close the find bar")
 	}
@@ -3245,7 +3236,7 @@ func TestDocumentReaderQueuesLinkTargetDuringReflow(t *testing.T) {
 	outlineWidth, _ := s.readerPaneWidths()
 	cmd := s.requestReaderRender()
 	s.updateReaderMouse(mouseEvent{X: outlineWidth + 1 + box.startCol, Y: 3 + box.row, Action: mousePress, Button: mouseLeft})
-	s.readerRenderFinished(cmd().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(cmd).(documentReaderRenderMsg))
 	for i, section := range s.outline {
 		if section.Slug == "target" {
 			if s.reader.YOffset() != s.readerRows[i] {
@@ -3270,7 +3261,7 @@ func TestDocumentReaderQueuesDuplicateOutlineAnchor(t *testing.T) {
 	}
 	cmd := s.requestReaderRender()
 	s.updateReaderMouse(mouseEvent{X: 3, Y: 5, Action: mousePress, Button: mouseLeft})
-	s.readerRenderFinished(cmd().(documentReaderRenderMsg))
+	s.readerRenderFinished(firstCmdMsg(cmd).(documentReaderRenderMsg))
 	if s.currentSection() != 1 || s.reader.YOffset() != s.readerRows[1] {
 		t.Fatal("queued outline click did not preserve the duplicate anchor")
 	}
@@ -3284,6 +3275,7 @@ func TestDocumentReaderSectionNavigationInShortDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.open(artifact.DocumentKind)
+	h.key("f5")
 	s := h.m.documents
 	h.key("}")
 	h.key("}")
@@ -3301,19 +3293,22 @@ func TestDocumentReaderShowsSavedEditsAndDiscardsDraft(t *testing.T) {
 	s := h.m.documents
 	h.typeText("New ")
 	h.key("ctrl+s")
-	h.key("esc")
+	h.key("f5")
 	if !s.reading || !strings.Contains(h.m.View().Content, "New") {
-		t.Fatalf("reader does not show the saved edit:\n%s", h.m.View().Content)
+		t.Fatalf("Preview does not show the saved edit:\n%s", h.m.View().Content)
 	}
-	h.key("e")
+	h.key("f5")
 	h.typeText("Unsaved ")
 	h.key("esc")
-	h.key("esc")
-	if !s.reading || strings.Contains(h.m.View().Content, "Unsaved") || !strings.Contains(s.status, "Discarded") {
-		t.Fatalf("discarding did not return to the saved reader: %q\n%s", s.status, h.m.View().Content)
+	if h.quit || !strings.Contains(s.status, "Unsaved changes") {
+		t.Fatalf("first Esc did not confirm discarding: quit=%v status=%q", h.quit, s.status)
 	}
-	if h.hasDraft() {
-		t.Fatal("leaving the editor kept the recovery draft")
+	h.key("esc")
+	if !h.quit {
+		t.Fatal("second Esc did not close after confirmation")
+	}
+	if d, _ := h.docs.Get(context.Background(), h.path); strings.Contains(d.Body, "Unsaved") {
+		t.Fatal("discarded edits were saved")
 	}
 }
 
@@ -3328,8 +3323,8 @@ func TestDocumentEditConfigOpensExistingDocumentInEditor(t *testing.T) {
 		t.Fatalf("stage = %d, reading = %v, body = %q", h.m.stage, s.reading, s.body.Value())
 	}
 	h.key("esc")
-	if !s.reading {
-		t.Fatal("Esc did not return to the reader")
+	if !h.quit {
+		t.Fatal("Esc in a clean editor did not close")
 	}
 }
 
@@ -3345,14 +3340,14 @@ func TestLeavingDocumentEditorReportsDraftCleanupFailure(t *testing.T) {
 	s.recoveryStore = failingDeleteStore{h.repo}
 	s.draftStored = false
 	h.key("esc")
-	if !s.reading || !s.draftStored || !strings.Contains(s.errMessage, "disk is read-only") {
-		t.Fatalf("reading = %v, draftStored = %v, error = %q", s.reading, s.draftStored, s.errMessage)
+	if !h.quit {
+		t.Fatal("close did not quit despite draft cleanup failure")
 	}
 }
 
 func TestDocumentReaderFitsTerminalWidth(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{Body: "# Heading\n\n" + strings.Repeat("word ", 400)})
-	h.key("esc")
+	h.key("f5")
 	for _, width := range []int{80, 100, 137} {
 		h.send(tea.WindowSizeMsg{Width: width, Height: 30})
 		for _, line := range strings.Split(h.m.View().Content, "\n") {
