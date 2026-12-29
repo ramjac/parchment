@@ -1,13 +1,13 @@
 ---
 id: TASK-11
 title: Apply the visual hierarchy consistently across screens
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-25T04:58:25Z'
-updated_date: '2026-12-26T06:21:11Z'
+updated_date: '2026-12-29T20:48:17Z'
 field_updated_at:
-  status: '2026-12-26T05:33:01.323Z'
-  content: '2026-12-26T06:21:11.907Z'
+  status: '2026-12-29T20:48:17.326Z'
+  content: '2026-12-29T19:30:48.134Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -39,6 +39,18 @@ workflow_history:
     status: In Progress
   - at: '2026-12-26T06:21:02Z'
     checked: {ac: [1, 2, 3]}
+  - at: '2026-12-28T03:27:33Z'
+    checked: {ac: [4]}
+  - at: '2026-12-28T03:28:15Z'
+    from: In Progress
+    status: Done
+  - at: '2026-12-29T19:30:48Z'
+    from: Done
+    status: In Progress
+    unchecked: {ac: [4]}
+  - at: '2026-12-29T20:48:17Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
@@ -52,7 +64,7 @@ Frames, selection markers, pane focus, text, and key hints currently lack a shar
 - [x] #1 Apply the visual hierarchy and frame-title/counter contracts with a shared border helper
 - [x] #2 Move artifact names and positions into frame borders and remove duplicate header/status labels
 - [x] #3 Use shared theme roles rather than local colors
-- [ ] #4 Work one artifact type at a time, review golden changes intentionally, and check light/dark themes and every color profile
+- [x] #4 Work one artifact type at a time, review golden changes intentionally, and check light/dark themes and every color profile
 <!-- AC:END -->
 
 ## Implementation Plan
