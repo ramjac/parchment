@@ -12,7 +12,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/config"
@@ -353,6 +352,9 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
 	case tea.PasteMsg:
+		if m.stage == stageNote && m.helpState.open {
+			return m, nil
+		}
 		if m.stage == stageNote && !m.pending && m.pdfPrompt == promptPDF {
 			var cmd tea.Cmd
 			m.pdfInput, cmd = m.pdfInput.Update(msg)
@@ -548,6 +550,13 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 }
 
 func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
+	if m.stage == stageNote && m.helpState.open {
+		if m.helpState.handleWheel(msg) {
+			_, defs := m.noteBindings()
+			m.helpState.clampScroll(len(defs), m.height)
+		}
+		return m, nil
+	}
 	if m.stage == stageNote && !m.pending && m.pdfPrompt == promptNone && !m.find.active && msg.Y == 0 && msg.Action == mousePress && msg.Button == mouseLeft {
 		if wantEdit, ok := editPreviewTabHit(msg.X, m.width, "parchment  ·  "+sanitizeTerminalLine(m.path), !m.previewing); ok && wantEdit != !m.previewing {
 			if wantEdit {
@@ -728,6 +737,11 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.helpState.handleKey(msg, m.previewing && !m.find.active && !m.find.visible && m.pdfPrompt == promptNone) {
+		_, defs := m.noteBindings()
+		m.helpState.clampScroll(len(defs), m.height)
+		return nil
+	}
 	if m.pdfPrompt != promptNone {
 		return m.updateNotePDFPrompt(msg)
 	}
@@ -739,72 +753,80 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.previewing {
 		if m.find.visible {
-			switch key {
-			case "n":
-				m.movePreviewMatch(1)
+			if id, ok := matchHelpID(msg, filterHelp(notePreviewBindings(), "nextMatch", "prevMatch")); ok {
+				if id == "nextMatch" {
+					m.movePreviewMatch(1)
+				} else {
+					m.movePreviewMatch(-1)
+				}
 				return nil
-			case "N":
-				m.movePreviewMatch(-1)
-				return nil
-			case "esc":
+			}
+			if key == "esc" {
 				m.find.close()
 				m.searchPreview("")
 				return nil
 			}
 		}
-		if key == "/" || key == "ctrl+f" {
-			return m.openFind(m.width)
+		if id, ok := matchHelpID(msg, filterHelp(notePreviewBindings(), "find", "pdf", "edit", "quit", "save")); ok {
+			switch id {
+			case "find":
+				return m.openFind(m.width)
+			case "pdf":
+				return m.openNotePDFPrompt()
+			case "save":
+				m.stopAutosave()
+				m.pending = true
+				return m.saveNote()
+			case "edit":
+				return m.enterEdit()
+			case "quit":
+				if key == "q" {
+					return m.requestClose("q")
+				}
+				return m.requestClose("Ctrl+C")
+			}
 		}
-		switch key {
-		case "ctrl+s":
+		m.preview, _ = m.preview.Update(msg)
+		return nil
+	}
+	if id, ok := matchHelpID(msg, noteEditBindings()); ok {
+		switch id {
+		case "find":
+			return m.openFind(m.width)
+		case "pdf":
+			return m.openNotePDFPrompt()
+		case "quit":
+			if key == "ctrl+c" && m.bodyInput.Selection.Active {
+				var cmd tea.Cmd
+				m.bodyInput, cmd = m.bodyInput.Update(msg)
+				return cmd
+			}
+			if key == "esc" {
+				return m.requestClose("Esc")
+			}
+			return m.requestClose("Ctrl+C")
+		case "save":
 			m.stopAutosave()
 			m.pending = true
 			return m.saveNote()
-		case "ctrl+p":
-			return m.openNotePDFPrompt()
-		case "esc", "f5":
-			return m.enterEdit()
-		case "q":
-			return m.requestClose("q")
-		case "ctrl+c":
-			return m.requestClose("Ctrl+C")
-		default:
-			m.preview, _ = m.preview.Update(msg)
+		case "preview":
+			m.enterPreview(m.width, m.height)
+			m.searchPreview(m.find.query())
+			return nil
+		case "undo":
+			if m.bodyInput.CanUndo() {
+				m.bodyInput.Undo()
+				return nil
+			}
+			return m.history(true)
+		case "redo":
+			if m.bodyInput.CanRedo() {
+				m.bodyInput.Redo()
+				return nil
+			}
+			return m.history(false)
 		}
 		return nil
-	}
-	switch key {
-	case "ctrl+f":
-		return m.openFind(m.width)
-	case "ctrl+p":
-		return m.openNotePDFPrompt()
-	case "ctrl+c":
-		if m.bodyInput.Selection.Active {
-			var cmd tea.Cmd
-			m.bodyInput, cmd = m.bodyInput.Update(msg)
-			return cmd
-		}
-		return m.requestClose("Ctrl+C")
-	case "esc":
-		return m.requestClose("Esc")
-	case "ctrl+s":
-		m.stopAutosave()
-		m.pending = true
-		return m.saveNote()
-	case "f5":
-		m.enterPreview(m.width, m.height)
-		m.searchPreview(m.find.query())
-		return nil
-	case "ctrl+z", "ctrl+r", "ctrl+y", "ctrl+shift+z":
-		if key == "ctrl+z" && m.bodyInput.CanUndo() {
-			m.bodyInput.Undo()
-			return nil
-		}
-		if (key == "ctrl+r" || key == "ctrl+y" || key == "ctrl+shift+z") && m.bodyInput.CanRedo() {
-			m.bodyInput.Redo()
-			return nil
-		}
-		return m.history(key == "ctrl+z")
 	}
 	return m.updateNoteInput(msg)
 }
@@ -1034,12 +1056,12 @@ func (m Model) viewContent() string {
 		return m.deck.View().Content
 	}
 	header = withEditPreviewTabs(header, m.width, !m.previewing)
-	state := "Editing note"
-	if m.dirty() {
-		state += " • unsaved"
+	if m.helpState.open {
+		title, defs := m.noteBindings()
+		status := m.statusLine()
+		return chromeLayout(m.width, m.height, header, m.noteStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.theme.BorderColor)
 	}
 	if m.previewing {
-		shortcuts := ansi.Truncate("Preview  ·  F5 Edit  ·  Ctrl+P PDF  ·  ↑/↓ scroll  ·  Esc Edit  ·  q quit", m.width, "…")
 		content := m.preview.View()
 		if m.pdfPrompt != promptNone {
 			content = m.pdfInput.View() + "\n" + content
@@ -1048,9 +1070,8 @@ func (m Model) viewContent() string {
 		if m.find.visible {
 			status = m.find.view(len(m.previewMatches), m.previewMatch, m.width)
 		}
-		return chromeLayout(m.width, m.height, header, shortcuts, content, status, m.theme.BorderColor)
+		return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, m.theme.BorderColor)
 	}
-	shortcuts := ansi.Truncate(state+"  ·  Ctrl+F find  ·  Ctrl+S saves  ·  Ctrl+P PDF  ·  F5 Preview  ·  Ctrl+Z/Ctrl+R undo/redo  ·  Esc quits", m.width, "…")
 	content := m.bodyInput.View()
 	if m.pdfPrompt != promptNone {
 		content = m.pdfInput.View() + "\n" + content
@@ -1059,7 +1080,7 @@ func (m Model) viewContent() string {
 	if m.find.active {
 		status = m.findStatus(m.width)
 	}
-	return chromeLayout(m.width, m.height, header, shortcuts, content, status, m.theme.BorderColor)
+	return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, m.theme.BorderColor)
 }
 
 func (m Model) tooSmall() bool { return m.width < 40 || m.height < 10 }

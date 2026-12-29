@@ -44,6 +44,7 @@ type noteEditor struct {
 	pdfOverwritePath   string
 	theme              tuitheme.Theme
 	find               findBar
+	helpState          helpOverlay
 }
 
 func newNoteEditor(undoLimit int, theme tuitheme.Theme) noteEditor {
