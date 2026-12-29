@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"time"
 
 	"github.com/go-pdf/fpdf"
 )
@@ -137,6 +138,8 @@ func WriteContext(ctx context.Context, w io.Writer, file File) error {
 		UnitStr:        "mm",
 		Size:           fpdf.SizeType{Wd: first.WidthMM, Ht: first.HeightMM},
 	})
+	pdf.SetCreationDate(time.Unix(0, 0).UTC())
+	pdf.SetModificationDate(time.Unix(0, 0).UTC())
 	pdf.SetMargins(0, 0, 0)
 	pdf.SetAutoPageBreak(false, 0)
 	pdf.SetFont(font, "", printerFontSize)
