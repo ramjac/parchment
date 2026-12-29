@@ -531,6 +531,7 @@ func TestSpreadsheetSearchInvalidatedByWorkbookChanges(t *testing.T) {
 	search()
 	driveSheet(t, m, sheetKey("d"))
 	driveSheet(t, m, sheetKey("s"))
+	driveSheet(t, m, sheetKey("y"))
 	cleared()
 	driveSheet(t, m, sheetKey("u"))
 	search()

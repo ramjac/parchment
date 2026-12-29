@@ -209,6 +209,7 @@ func TestSpreadsheetDeleteSheetLeavesCorrectTabActive(t *testing.T) {
 	clickSheetTabHit(t, m, 1)
 	driveSheet(t, m, sheetKey("d"))
 	driveSheet(t, m, sheetKey("s"))
+	driveSheet(t, m, sheetKey("y"))
 	if len(m.book.Sheets) != 2 || m.sheet != 1 || m.book.Sheets[m.sheet].Name != "Third" {
 		t.Fatalf("deleting the middle sheet should leave Third active: sheets=%#v active=%d",
 			m.book.Sheets, m.sheet)
@@ -226,6 +227,7 @@ func TestSpreadsheetDeleteSheetLeavesCorrectTabActive(t *testing.T) {
 
 	driveSheet(t, m, sheetKey("d"))
 	driveSheet(t, m, sheetKey("s"))
+	driveSheet(t, m, sheetKey("y"))
 	if len(m.book.Sheets) != 1 || m.sheet != 0 || m.book.Sheets[0].Name != "Sheet1" {
 		t.Fatalf("deleting the last sheet should leave Sheet1 active: sheets=%#v active=%d", m.book.Sheets, m.sheet)
 	}

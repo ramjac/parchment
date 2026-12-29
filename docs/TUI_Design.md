@@ -270,15 +270,14 @@ and page layout:
 **Notes** use their rendered Markdown preview as Preview. **Presentations**
 use the slide view as Preview and the source editor as Edit.
 
-### Hidden and modal interactions (TASK-12 proposal — pending agreement)
+### Hidden and modal interactions (TASK-12)
 
-This section is a spike result, not yet a contract. No behaviour has been
-changed and **no shortcut has been removed**: the alternatives below are
-proposals to agree before any implementation, and the first implementation
-pass must keep every key listed here working as an accelerator. The
-[Modeless](#design-direction) rule already requires a pending multi-key
-shortcut to show its state and continuations and to be available from a
-visible control; this section records where that is not yet true.
+Agreed and implemented: the visible alternatives below are the contract,
+and **no inventoried shortcut was removed** — every key listed here still
+works as an accelerator. The [Modeless](#design-direction) rule requires a
+pending multi-key shortcut to show its state and continuations and to be
+available from a visible control; the inventory below records where that
+was not true before this work.
 
 #### Inventory
 
@@ -369,19 +368,24 @@ and the rendering queue, and Presentation Notes/Font state. Operations
 already covered by the activity indicator (save, load, PDF) are not
 proposed for change.
 
-#### Decisions needed before implementation
+#### Decisions (agreed)
 
-1. Approve the `d`/`i` picker and whether sheet deletion needs confirmation.
-2. Approve the range-action row and `Shift+Arrow`/drag entry for `v`.
-3. Approve the two-step break picker (or the pending-`c` display) and
-   removal of the dead `promptBreak` path.
-4. Approve the Preview Pages/section controls and queued-input wording.
-5. Choose the Presentation transport option (a, b, or c) and the font
-   picker's save timing.
-6. Confirm retention: no key in the inventory above is removed in the
-   first implementation pass; any removal needs its own explicit agreement.
-7. State the small-terminal behaviour for each new row or control
-   (hide, truncate, or scroll) before building it.
+1. `d`/`i` use a labelled picker; sheet deletion additionally asks for
+   confirmation. Row and column deletes stay undoable.
+2. `v` shows a range-action row, marks the anchor distinctly, and accepts
+   `Shift+Arrow` and mouse-drag entry in addition to `v`.
+3. The Document break picker stays single-step: pressing `c` shows a
+   `c…` continuation line and arrows/`Enter` keep working while pending.
+   The dead `promptBreak` path was removed.
+4. Preview shows a labelled `Pages` control (state and unavailability
+   reason) and clickable prev/next-section controls when the outline pane
+   is hidden; rendering status reports the queued-input count.
+5. Presentations use the slim transport row (option a), toggled with `H`
+   (`h` stays previous-slide) plus a Hide button; the font picker saves on
+   selection.
+6. Retention: no inventoried key was removed in the first pass.
+7. Small-terminal behaviour is deprioritised; new rows truncate rather
+   than block.
 
 ## Controls and forms
 

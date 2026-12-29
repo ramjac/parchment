@@ -154,9 +154,10 @@ type pickerOption struct {
 // picker is a small visible-choice list: arrows/Tab move, Enter selects,
 // Esc cancels, and the accelerator (for example p or 1c) selects directly.
 type picker struct {
-	title    string
-	options  []pickerOption
-	selected int
+	title       string
+	options     []pickerOption
+	selected    int
+	pendingNote string
 }
 
 func (p *picker) move(delta int) {
@@ -196,6 +197,9 @@ func (p *picker) handleKey(key string) (string, bool, bool) {
 // with a left bar and a non-color cue; accelerators are shown in parentheses.
 func (p *picker) view(theme Theme, width int) string {
 	lines := []string{theme.Heading.Render(p.title)}
+	if p.pendingNote != "" {
+		lines = append(lines, theme.Muted.Render(ansi.Truncate(p.pendingNote, max(width, 1), "…")))
+	}
 	for i, opt := range p.options {
 		marker := "  "
 		label := opt.label

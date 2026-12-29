@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -1506,6 +1507,19 @@ func (s *documentsScreen) updateReaderMouse(msg mouseEvent) tea.Cmd {
 	if s.prompt != promptNone || msg.Action != mousePress {
 		return nil
 	}
+	if !s.wideReader() && msg.Y == 1 && msg.Button == mouseLeft {
+		if action, ok := hitAt(s.readerControlHits, msg.X, 0); ok {
+			switch action {
+			case "pages":
+				return s.togglePages()
+			case "prevSection":
+				s.stepSection(-1)
+			case "nextSection":
+				s.stepSection(1)
+			}
+			return nil
+		}
+	}
 	if s.readerRendering {
 		var queued tea.Msg
 		switch msg.Button {
@@ -1778,6 +1792,35 @@ func (s *documentsScreen) clickOutline(x, y int) {
 	}
 }
 
+// readerControlLine draws the visible Pages and section controls used when
+// the outline pane is hidden (narrow terminals). Hit areas are stored so
+// mouse handling matches what is drawn.
+func (s *documentsScreen) readerControlLine() string {
+	pages := "Pages: Off"
+	switch {
+	case s.pagesPending:
+		pages = "Pages: Laying out…"
+	case s.pagesMode:
+		pages = "Pages: On"
+	default:
+		if ok, _ := s.pagesAvailable(); !ok {
+			pages = "Pages: unavailable"
+		}
+	}
+	labels := []string{pages}
+	actions := []string{"pages"}
+	if len(s.outline) > 0 {
+		labels = append(labels, "‹ Prev section", "Next section ›")
+		actions = append(actions, "prevSection", "nextSection")
+	}
+	line, areas := renderButtons(labels, actions, -1, s.theme)
+	s.readerControlHits = areas
+	if ok, reason := s.pagesAvailable(); !ok && !s.pagesMode && !s.pagesPending {
+		line += "  — " + sanitizeTerminalLine(reason)
+	}
+	return ansi.Truncate(line, max(s.width, 1), "…")
+}
+
 func (s *documentsScreen) readerView(header string) string {
 	shortcuts := s.documentStrip()
 	if s.prompt == promptPDFOverwrite {
@@ -1788,6 +1831,7 @@ func (s *documentsScreen) readerView(header string) string {
 		readerContent = s.promptView() + "\n" + readerContent
 	}
 	if !s.wideReader() {
+		shortcuts = s.readerControlLine() + "  " + shortcuts
 		shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
 		return chromeLayout(s.width, s.height, header, shortcuts, readerContent, s.readerStatus(), s.documentFrameSpec(), s.theme)
 	}
@@ -1865,6 +1909,12 @@ func (s *documentsScreen) readerStatus() string {
 		}
 		if s.readerApproximate {
 			return "Loading… link styling pending"
+		}
+		if n := len(s.readerQueuedInput); n > 0 {
+			if n == 1 {
+				return "Rendering… 1 input queued, will replay"
+			}
+			return fmt.Sprintf("Rendering… %d inputs queued, will replay", n)
 		}
 		return "Rendering document… some navigation pending"
 	}

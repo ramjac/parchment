@@ -11,7 +11,8 @@ func presentationBrowseBindings() []helpBinding {
 		hb("last", []string{"end", "G"}, "G", "last slide", false),
 		hb("edit", []string{"enter", "e", "f5"}, "F5", "Edit", true),
 		hb("notes", []string{"s"}, "s", "toggle notes", false),
-		hb("font", []string{"f"}, "f", "cycle font", false),
+		hb("font", []string{"f"}, "f", "font picker", false),
+		hb("transport", []string{"H"}, "H", "toggle transport row", false),
 		hb("find", []string{"/", "ctrl+f"}, "Ctrl+F", "find", true),
 		hb("pdf", []string{"ctrl+p"}, "Ctrl+P", "PDF", true),
 		hb("undo", []string{"u", "ctrl+z"}, "u", "undo", false),
@@ -47,6 +48,13 @@ func (m *presentationModel) presentationBindings() (string, []helpBinding) {
 
 func (m *presentationModel) presentationStrip() string {
 	_, defs := m.presentationBindings()
+	if !m.editing && !m.find.visible {
+		for i := range defs {
+			if defs[i].id == "next" {
+				defs[i].binding.SetHelp("→", "next slide (n: next match in Find)")
+			}
+		}
+	}
 	if !m.editing && !m.loaded {
 		defs = filterHelp(defs, "help", "reload", "quit")
 		for i := range defs {

@@ -256,7 +256,6 @@ const (
 	promptImage
 	promptHeader
 	promptFooter
-	promptBreak
 	promptPDF
 	promptPDFOverwrite
 )
@@ -413,6 +412,7 @@ type documentsScreen struct {
 	choice            *picker
 	choiceAction      string
 	choicePending     string
+	readerControlHits []hitRect
 
 	documentChangesState
 	documentEditorState

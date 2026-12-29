@@ -76,13 +76,16 @@ type presentationOpState struct {
 }
 
 type presentationViewState struct {
-	page          int
-	scroll        int
-	showNotes     bool
-	width, height int
-	searchMatches []renderedMatch
-	searchMatch   int
-	browseClicks  mouseClickTracker
+	page            int
+	scroll          int
+	showNotes       bool
+	transportHidden bool
+	fontPicker      *picker
+	transportHits   []hitRect
+	width, height   int
+	searchMatches   []renderedMatch
+	searchMatch     int
+	browseClicks    mouseClickTracker
 }
 
 type presentationEditorState struct {
@@ -470,6 +473,30 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			return m, cmd
 		}
 		if !m.editing && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
+			m.transportRowShown() && msg.Y == 3 && msg.Action == mousePress && msg.Button == mouseLeft {
+			if action, ok := hitAt(m.transportHits, msg.X-2, 0); ok {
+				switch action {
+				case "prev":
+					return m, m.navigateToPage(m.page - 1)
+				case "next":
+					return m, m.navigateToPage(m.page + 1)
+				case "first":
+					return m, m.navigateToPage(0)
+				case "last":
+					return m, m.navigateToPage(m.pageCount() - 1)
+				case "notes":
+					m.showNotes = !m.showNotes
+					m.clampScroll()
+				case "font":
+					// Reuse the keyboard path: open the picker.
+					_, _ = m.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+				case "hideTransport":
+					m.transportHidden = true
+				}
+				return m, nil
+			}
+		}
+		if !m.editing && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
 			!m.active && msg.Action == mousePress && msg.Button == mouseLeft {
 			if msg.Y < 2 || msg.Y >= m.height-3 || msg.X < 2 || msg.X >= m.width-2 {
 				m.browseClicks.reset()
@@ -619,6 +646,26 @@ func (m *presentationModel) updateFindKey(msg tea.Msg) tea.Cmd {
 
 func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	if m.fontPicker != nil {
+		switch key {
+		case "esc":
+			m.fontPicker = nil
+			return nil
+		case "f":
+			m.fontPicker.move(1)
+			return nil
+		case "enter", "space", " ":
+			font := m.fontPicker.options[m.fontPicker.selected].value
+			m.fontPicker = nil
+			return m.saveFont(font)
+		}
+		if _, selected, handled := m.fontPicker.handleKey(key); handled && selected {
+			font := m.fontPicker.options[m.fontPicker.selected].value
+			m.fontPicker = nil
+			return m.saveFont(font)
+		}
+		return nil
+	}
 	if m.active && !isPresentationPageNavigationKey(key, m.find.visible) {
 		m.cancelPageTransition()
 	}
@@ -719,19 +766,16 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 			if current == "" {
 				current = "courier"
 			}
-			next := fonts[0]
+			p := &picker{title: "Font", options: make([]pickerOption, len(fonts))}
 			for i, f := range fonts {
+				p.options[i] = pickerOption{label: f, value: f}
 				if f == current {
-					next = fonts[(i+1)%len(fonts)]
+					p.selected = i
 				}
 			}
-			ctx, seq := m.startOperation()
-			m.status, m.errMessage = "Saving…", ""
-			service, path := m.service, m.path
-			return func() tea.Msg {
-				item, err := service.SetFont(ctx, path, next)
-				return presentationSavedMsg{seq: seq, item: item, err: err}
-			}
+			m.fontPicker = p
+		case "transport":
+			m.transportHidden = !m.transportHidden
 		case "undo":
 			return m.history("Undid", m.service.Undo)
 		case "redo":
@@ -1540,10 +1584,46 @@ func (m *presentationModel) renderPresentationImage(
 	return rendered
 }
 
+func (m *presentationModel) transportRowShown() bool {
+	return !m.editing && m.loaded && !m.transportHidden
+}
+
+func (m *presentationModel) transportRow() string {
+	font := m.item.Font
+	if font == "" {
+		font = "courier"
+	}
+	notes := "Notes ○"
+	if m.showNotes {
+		notes = "Notes ●"
+	}
+	line, areas := renderButtons(
+		[]string{"Prev", "Next", "First", "Last", notes, "Font: " + font, "Hide (H)"},
+		[]string{"prev", "next", "first", "last", "notes", "font", "hideTransport"}, -1, m.theme)
+	m.transportHits = areas
+	return ansi.Truncate(line, max(m.width, 1), "…")
+}
+
+func (m *presentationModel) saveFont(font string) tea.Cmd {
+	ctx, seq := m.startOperation()
+	m.status, m.errMessage = "Saving…", ""
+	service, path := m.service, m.path
+	return func() tea.Msg {
+		item, err := service.SetFont(ctx, path, font)
+		return presentationSavedMsg{seq: seq, item: item, err: err}
+	}
+}
+
 func (m *presentationModel) visibleLines() int {
 	promptRows := 0
 	if m.pdfPrompt != promptNone {
 		promptRows = 1
+	}
+	if m.transportRowShown() {
+		promptRows++
+	}
+	if m.fontPicker != nil {
+		promptRows += len(m.fontPicker.options) + 1
 	}
 	return max(1, m.height-5-promptRows)
 }
@@ -1662,6 +1742,12 @@ func (m *presentationModel) presentationView() string {
 	}
 	if m.pdfPrompt != promptNone {
 		content = m.pdfPromptView() + "\n" + content
+	}
+	if m.fontPicker != nil {
+		content = m.fontPicker.view(m.theme, m.width) + "\n" + content
+	}
+	if m.transportRowShown() {
+		content = m.transportRow() + "\n" + content
 	}
 	status := m.renderStatus()
 	if m.editing && m.find.active {

@@ -896,7 +896,11 @@ func TestExamplePresentationImagePaintOrder(t *testing.T) {
 				if rows < 2 {
 					t.Fatal("test image must cover multiple terminal rows")
 				}
-				firstRow = 3 + firstRow - m.scroll
+				top := 3
+				if m.transportRowShown() {
+					top++
+				}
+				firstRow = top + firstRow - m.scroll
 				view := m.View().Content
 				paintAt := strings.Index(view, prefix)
 				if paintAt < 0 {
@@ -1984,5 +1988,33 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 	_, hasDraft, err = repo.LoadRecovery(context.Background(), path)
 	if err != nil || hasDraft {
 		t.Fatalf("draft still in store after clear: err=%v, hasDraft=%t", err, hasDraft)
+	}
+}
+
+func TestPresentationTransportRowToggleAndFontPicker(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	if !m.transportRowShown() {
+		t.Fatal("transport row should be visible by default")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 'H', Text: "H"})
+	if m.transportRowShown() || !m.transportHidden {
+		t.Fatal("H did not hide the transport row")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 'H', Text: "H"})
+	if !m.transportRowShown() {
+		t.Fatal("H did not show the transport row again")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 'f', Text: "f"})
+	if m.fontPicker == nil {
+		t.Fatal("f did not open the font picker")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.fontPicker != nil {
+		t.Fatal("Enter did not close the font picker")
+	}
+	// The picker saves on selection; the saved message applies the font.
+	if m.item.Font != "helvetica" {
+		t.Fatalf("font after picker Enter = %q, want helvetica", m.item.Font)
 	}
 }

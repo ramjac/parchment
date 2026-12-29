@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/filerepo"
 	"github.com/ramjac/parchment/internal/presentation"
@@ -161,5 +162,39 @@ func TestDocumentRecoveryDraftFromPreview(t *testing.T) {
 	h.key("q")
 	if !h.quit {
 		t.Fatal("second q did not close from Preview")
+	}
+}
+
+func TestBreakPendingCShowsContinuationAndArrowsChoose(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.act("break")
+	h.key("c")
+	if s.choicePending != "c" || s.choice == nil || s.choice.pendingNote == "" {
+		t.Fatalf("pending c not shown: pending=%q note=%q", s.choicePending, s.choice.pendingNote)
+	}
+	for range 3 {
+		h.send(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	if s.choicePending != "c" || s.choice.selected != 3 {
+		t.Fatalf("arrows while pending c lost state: pending=%q selected=%d", s.choicePending, s.choice.selected)
+	}
+	h.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if s.choice != nil || s.choicePending != "" || !strings.Contains(s.body.Value(), document.SectionBreakMarkup(2, true)) {
+		t.Fatalf("Enter while pending c did not apply selection: body=%q", s.body.Value())
+	}
+}
+
+func TestReaderControlLineShownWhenOutlineHidden(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# One\n\nfirst\n\n# Two\n\nsecond"})
+	h.key("f5")
+	h.send(tea.WindowSizeMsg{Width: 60, Height: 20})
+	s := h.m.documents
+	view := ansi.Strip(h.m.View().Content)
+	if !strings.Contains(view, "Pages:") || !strings.Contains(view, "Prev section") {
+		t.Fatalf("narrow Preview missing control line:\n%s", view)
+	}
+	if len(s.readerControlHits) == 0 {
+		t.Fatal("control line recorded no hit areas")
 	}
 }

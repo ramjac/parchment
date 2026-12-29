@@ -447,9 +447,6 @@ func (s *documentsScreen) layoutEditor() {
 		width -= outlineWidth
 	}
 	s.body.SetWidth(max(width, 1))
-	if s.prompt == promptBreak {
-		s.promptInput.Prompt = breakPromptLabel(s.body.Width)
-	}
 	height := s.height - s.toolbarRows() - 5
 	if s.prompt != promptNone {
 		height--
@@ -660,7 +657,6 @@ func (s *documentsScreen) closeChoice() {
 func (s *documentsScreen) updateChoiceKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	if s.choiceAction == "break" && s.choicePending == "c" {
-		s.choicePending = ""
 		switch key {
 		case "b", "B":
 			s.closeChoice()
@@ -671,11 +667,22 @@ func (s *documentsScreen) updateChoiceKey(msg tea.KeyPressMsg) tea.Cmd {
 		case "esc":
 			s.closeChoice()
 			return nil
+		case "up", "shift+tab", "left":
+			s.choice.move(-1)
+			return nil
+		case "down", "tab", "right":
+			s.choice.move(1)
+			return nil
+		case "enter", "space", " ":
+			value := s.choice.options[s.choice.selected].value
+			s.closeChoice()
+			return s.applyBreak(value)
 		}
 		return nil
 	}
 	if s.choiceAction == "break" && (key == "c" || key == "C") {
 		s.choicePending = "c"
+		s.choice.pendingNote = "c…: b Next column · 1–4 Continuous · arrows/Enter choose · Esc cancel"
 		return nil
 	}
 	value, selected, handled := s.choice.handleKey(key)
@@ -1150,17 +1157,6 @@ func textAction(action string) bool {
 	return false
 }
 
-func breakPromptLabel(width int) string {
-	switch {
-	case width >= 84:
-		return "Break: p=page break, cb=next column, 1c-4c=continuous break with 1-4 columns: "
-	case width >= 64:
-		return "p=page cb=next col 1c-4c=continuous (1-4 columns): "
-	default:
-		return "p=page cb=col 1c-4c=cont cols"
-	}
-}
-
 func (s *documentsScreen) openPrompt(kind promptKind, label, value string) tea.Cmd {
 	s.prompt = kind
 	s.pdfFocus = -1
@@ -1294,8 +1290,6 @@ func (s *documentsScreen) finishPrompt(kind promptKind, value string) tea.Cmd {
 		return tea.Batch(readImageCommand(s.startOperation(), value), tick)
 	case promptPDF:
 		return s.exportPDF(value, false)
-	case promptBreak:
-		return s.applyBreak(value)
 	}
 	return nil
 }
