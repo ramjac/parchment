@@ -49,6 +49,7 @@ type activity struct {
 	text          string
 	expiresAt     time.Time
 	generation    uint64
+	owner         string
 	hasProgress   bool
 	progressValue float64
 	now           func() time.Time
@@ -82,9 +83,14 @@ func (a *activity) tickCmd() tea.Cmd {
 }
 
 func (a *activity) start(label, cancelHint string) tea.Cmd {
+	return a.startOwned("", label, cancelHint)
+}
+
+func (a *activity) startOwned(owner, label, cancelHint string) tea.Cmd {
 	a.ensure()
 	a.generation++
 	a.busy = true
+	a.owner = owner
 	a.label = label
 	a.cancelHint = cancelHint
 	a.kind = activityIdle
@@ -108,16 +114,30 @@ func (a *activity) setProgress(frac float64) {
 }
 
 func (a *activity) finish() {
+	if !a.busy {
+		return
+	}
 	a.generation++
 	a.busy = false
+	a.owner = ""
 	a.label = ""
 	a.cancelHint = ""
 	a.hasProgress = false
 }
 
+// finishOwned clears busy state only when the current operation belongs to
+// owner, so a late result cannot stop newer foreground work.
+func (a *activity) finishOwned(owner string) {
+	if a.busy && a.owner == owner {
+		a.finish()
+	}
+}
+
 func (a *activity) notify(kind activityKind, text string, ttl time.Duration) tea.Cmd {
 	a.ensure()
 	a.finish()
+	a.generation++
+	a.owner = ""
 	a.kind = kind
 	a.text = text
 	if ttl > 0 {

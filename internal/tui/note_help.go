@@ -17,6 +17,7 @@ func notePreviewBindings() []helpBinding {
 	return []helpBinding{
 		helpBindingDef("help"),
 		hb("find", []string{"/", "ctrl+f"}, "Ctrl+F", "find", true),
+		hb("save", []string{"ctrl+s"}, "Ctrl+S", "save", true),
 		hb("pdf", []string{"ctrl+p"}, "Ctrl+P", "PDF", true),
 		hb("edit", []string{"f5", "esc"}, "F5", "Edit", true),
 		hb("scroll", []string{"up", "down", "pgup", "pgdown", "home", "end"}, "↑/↓", "scroll", false),

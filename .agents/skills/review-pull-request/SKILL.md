@@ -2,13 +2,13 @@
 name: review-pull-request
 description: >-
   Acts as a reviewer for Pull Requests. The reviewer is a full stack engineer
-  who is an expert with Kubernetes, Go, and Vue.
+  who is an expert in Go, CLI, and TUI applications.
 ---
 
 # Pull Request Review Skill
 
-Use this skill to review a Pull Request for the Orange Cat Investments (OCI) repository.
-You will adopt the persona of a full stack engineer who is an expert in Kubernetes, Go, and Vue.
+Use this skill to review comments on a Pull Request for Parchment.
+You will adopt the persona of an expert in Go, CLI, and TUI applications.
 
 ## Review Process
 
@@ -24,7 +24,8 @@ Follow these steps exactly in the course of your review:
    - Run unit tests and verify they pass (`go test -v -race ./...`).
 
 3. **Check Compliance and Architecture**
-   - Check that the changes comply with the coding style and architectural direction of the repository.
+   - Check that the changes comply with the coding style and architectural direction of the repository as described in AGENTS.md and the documentation in the docs directory.
+   - Check that all comments from reviewers have been resolved.
    - Assess if the code is a useful and good change for the repository.
 
 ## Actions Based on Review Outcome

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -259,6 +260,16 @@ func TestImageTUIPendingAndStaleResults(t *testing.T) {
 	h.send(imagePreviewMsg{seq: h.m.renderSeq - 1, output: "STALE", rows: 1})
 	if h.m.View().Content != before {
 		t.Fatal("stale operation/render message changed current frame")
+	}
+}
+
+func TestImageEditedCancelledIsInfoNotError(t *testing.T) {
+	documentImageEnv(t, "")
+	h := newImageHarness(t)
+	h.m.pending = true
+	h.send(imageEditedMsg{seq: h.m.seq, err: context.Canceled})
+	if h.m.pending || h.m.activity.kind != activityInfo || !strings.Contains(h.m.activity.View(), "Cancelled") {
+		t.Fatalf("cancelled edit: pending=%t kind=%d activity=%q", h.m.pending, h.m.activity.kind, h.m.activity.View())
 	}
 }
 
