@@ -1358,6 +1358,23 @@ func TestSpreadsheetDoubleClickEditsSelectedCell(t *testing.T) {
 	}
 }
 
+func TestSpreadsheetGridClickWhileEditingDoesNotRetargetDraft(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "A1"}, {Value: "B1"}}})
+	driveSheet(t, m, sheetKey("enter"))
+	if !m.editing {
+		t.Fatal("expected editing mode")
+	}
+	m.input.SetValue("draft")
+	m.Update(mouseEvent{X: 20, Y: 5, Action: mousePress, Button: mouseLeft})
+	if m.row != 0 || m.column != 0 || !m.editing || m.input.Value() != "draft" {
+		t.Fatalf("grid click retargeted draft: row=%d col=%d editing=%t input=%q", m.row, m.column, m.editing, m.input.Value())
+	}
+	driveSheet(t, m, sheetKey("enter"))
+	if m.cell(0, 0).Value != "draft" || m.cell(0, 1).Value != "B1" {
+		t.Fatalf("draft committed to wrong cell: A1=%q B1=%q", m.cell(0, 0).Value, m.cell(0, 1).Value)
+	}
+}
+
 func TestSpreadsheetView_TerminalTooSmall(t *testing.T) {
 	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "data"}}})
 

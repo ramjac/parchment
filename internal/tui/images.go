@@ -482,7 +482,10 @@ func (m *imageModel) formLines() []string {
 			compact := []string{"X: " + m.fields[0].View() + "  Y: " + m.fields[1].View(),
 				"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View(), buttons}
 			if m.errField >= 0 && m.err != "" {
-				at := m.errField/2 + 1
+				at := 1
+				if m.errField >= 2 {
+					at = m.errField
+				}
 				compact = append(compact[:at], append([]string{fieldErrorLine(m.err, m.theme)}, compact[at:]...)...)
 			}
 			return compact
@@ -608,9 +611,14 @@ func (m *imageModel) viewContent() string {
 		return clear + view
 	}
 	help := m.imageStrip()
-	metadata := fmt.Sprintf("%s  saved file: %d bytes", strings.ToUpper(img.Format()), img.FileSize())
-	content := []string{m.theme.Image.Render(ansi.Truncate(metadata, m.width-4, "..."))}
-	for _, line := range m.formLines() {
+	forms := m.formLines()
+	showMetadata := len(forms)+1 <= max(m.height-5, 1)
+	content := []string{}
+	if showMetadata {
+		metadata := fmt.Sprintf("%s  saved file: %d bytes", strings.ToUpper(img.Format()), img.FileSize())
+		content = append(content, m.theme.Image.Render(ansi.Truncate(metadata, m.width-4, "...")))
+	}
+	for _, line := range forms {
 		content = append(content, ansi.Truncate(line, m.width-4, "..."))
 	}
 	if m.quitting {
@@ -648,7 +656,10 @@ func (m *imageModel) viewContent() string {
 	view := chromeLayout(m.width, m.height, header, help, strings.Join(content, "\n"), status, "", spec, m.theme)
 	if m.previewGraphics && m.preview != "" && !m.quitting {
 		lines := strings.Split(view, "\n")
-		top := 4 + len(m.formLines())
+		top := 3 + len(forms)
+		if showMetadata {
+			top++
+		}
 		last := top + m.previewRows - 1
 		if last < len(lines)-2 && m.previewRows > 0 {
 			payload := strings.TrimSuffix(strings.TrimPrefix(m.preview, "\x1b[s"), "\x1b[u")

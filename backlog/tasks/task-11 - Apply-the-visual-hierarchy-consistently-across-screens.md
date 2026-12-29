@@ -1,13 +1,13 @@
 ---
 id: TASK-11
 title: Apply the visual hierarchy consistently across screens
-status: Done
+status: In Progress
 assignee: []
 created_date: '2026-12-25T04:58:25Z'
-updated_date: '2026-12-28T03:28:15Z'
+updated_date: '2026-12-29T19:30:48Z'
 field_updated_at:
-  status: '2026-12-28T03:28:15.901Z'
-  content: '2026-12-28T03:27:33.754Z'
+  status: '2026-12-29T19:30:48.134Z'
+  content: '2026-12-29T19:30:48.134Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -44,6 +44,10 @@ workflow_history:
   - at: '2026-12-28T03:28:15Z'
     from: In Progress
     status: Done
+  - at: '2026-12-29T19:30:48Z'
+    from: Done
+    status: In Progress
+    unchecked: {ac: [4]}
 ---
 
 ## Description
@@ -57,7 +61,7 @@ Frames, selection markers, pane focus, text, and key hints currently lack a shar
 - [x] #1 Apply the visual hierarchy and frame-title/counter contracts with a shared border helper
 - [x] #2 Move artifact names and positions into frame borders and remove duplicate header/status labels
 - [x] #3 Use shared theme roles rather than local colors
-- [x] #4 Work one artifact type at a time, review golden changes intentionally, and check light/dark themes and every color profile
+- [ ] #4 Work one artifact type at a time, review golden changes intentionally, and check light/dark themes and every color profile
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -79,4 +83,6 @@ Shared frame helper in internal/tui/frame.go (frameSpec title/state/counter, dis
 Runner: checks pass, but Backlog refused Done. Review the open acceptance criteria.
 
 Follow-up fixes from visual review: renderFrame now truncates overflow to exactly height rows (was emitting extra rows, pushing status off-screen); outline panes built with exact display-width padding instead of lipgloss word-wrapping (long headings wrapped into stray rows); Preview double-click/e now relayouts and refocuses the editor after an Edit-Preview round trip; spreadsheet formula bar is a full-width styled field, click opens the cell for edit (Y=2, was Y=1) and grid clicks use the correct first data row (Y=5); sheet tabs moved below the frame as a chrome footer with ▶ active marker (no longer bracketed inside the wrapper) and the frame title no longer duplicates the sheet name; header Edit/Preview tabs are styled as buttons (Selection/Muted) with unchanged hit-testing; presentation mouse rows corrected (content starts at Y=3). Goldens regenerated and inspected.
+
+Reopened by PR #344 review: AC #4 (human light/dark and color-profile visual review) was checked and task marked Done before that review was recorded; returned to In Progress until human review is recorded.
 <!-- SECTION:NOTES:END -->

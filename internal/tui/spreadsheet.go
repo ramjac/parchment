@@ -528,7 +528,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 					m.gridClicks.reset()
 					return m, m.beginEdit(cellDraft(m.cell(m.row, m.column)))
 				}
-			} else if m.loaded && msg.Y >= 5 && msg.Y < 5+m.visibleRows() {
+			} else if !m.editing && m.loaded && msg.Y >= 5 && msg.Y < 5+m.visibleRows() {
 				gridX := msg.X - 2
 				column := (gridX - m.rowHeaderWidth() - 1) / (spreadsheetColumnWidth + 1)
 				if gridX > m.rowHeaderWidth() && column >= 0 && column < m.visibleColumns() {
