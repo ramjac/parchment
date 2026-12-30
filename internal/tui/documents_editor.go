@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -736,6 +737,70 @@ func (s *documentsScreen) updateChoiceKey(msg tea.KeyPressMsg) tea.Cmd {
 	return s.focusBody()
 }
 
+func (s *documentsScreen) updateChoiceMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress {
+		return nil
+	}
+	top := toolbarTop + s.toolbarRows() + 1
+	switch msg.Button {
+	case mouseWheelDown:
+		s.choice.move(1)
+		return nil
+	case mouseWheelUp:
+		s.choice.move(-1)
+		return nil
+	case mouseLeft:
+		idx := msg.Y - top - 1
+		if idx >= 0 && idx < len(s.choice.options) {
+			s.choice.selected = idx
+			return s.updateChoiceKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+		}
+	}
+	return nil
+}
+
+func (s *documentsScreen) updatePromptMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress || msg.Button != mouseLeft {
+		return nil
+	}
+	row := toolbarTop + s.toolbarRows() + 2
+	if s.prompt == promptPDFOverwrite {
+		action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, s.pdfConfirm.focus, s.theme)
+		if !ok {
+			return nil
+		}
+		if action == "confirm" {
+			path := s.pdfOverwritePath
+			s.pdfOverwritePath = ""
+			s.prompt = promptNone
+			s.promptInput.Blur()
+			return s.exportPDF(path, true)
+		}
+		s.pdfOverwritePath = ""
+		s.prompt = promptNone
+		s.promptInput.Blur()
+		s.status = "PDF export cancelled"
+		return nil
+	}
+	if s.prompt == promptPDF {
+		action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Export", "Cancel"}, []string{"export", "cancel"}, s.pdfFocus, s.theme)
+		if !ok {
+			return nil
+		}
+		if action == "cancel" {
+			s.prompt = promptNone
+			s.promptInput.Blur()
+			s.status = "PDF export cancelled"
+			return nil
+		}
+		value := strings.TrimSpace(s.promptInput.Value())
+		s.prompt = promptNone
+		s.promptInput.Blur()
+		return s.finishPrompt(promptPDF, value)
+	}
+	return nil
+}
+
 func (s *documentsScreen) openBreakChoice() {
 	s.openChoice("break", "Insert break", []pickerOption{
 		{label: "Page break", value: "p", accelerator: "p"},
@@ -751,8 +816,13 @@ func (s *documentsScreen) openPageChoice(action string) {
 	switch action {
 	case "margins":
 		var options []pickerOption
+		accelerators := map[string]string{"Narrow": "n", "Normal": "o", "Wide": "w"}
 		for _, preset := range marginPresets {
-			options = append(options, pickerOption{label: preset.name, value: preset.name, accelerator: string(preset.name[0])})
+			acc, ok := accelerators[preset.name]
+			if !ok {
+				acc = strings.ToLower(preset.name[:1])
+			}
+			options = append(options, pickerOption{label: preset.name, value: preset.name, accelerator: acc})
 		}
 		s.openChoice(action, "Margins", options, s.marginName())
 	case "size":
@@ -876,6 +946,9 @@ func (s *documentsScreen) updateToolbarKey(key string) tea.Cmd {
 func (s *documentsScreen) updateMouse(msg mouseEvent) tea.Cmd {
 	if s.pending || s.showChanges || s.prompt != promptNone || s.pagesMode {
 		return nil
+	}
+	if handled, cmd := s.clickTab(msg); handled {
+		return cmd
 	}
 	placed, _ := s.buttonLayout(max(s.width, 20))
 	buttons := s.toolbarButtons()
@@ -1192,10 +1265,12 @@ func (s *documentsScreen) openPrompt(kind promptKind, label, value string) tea.C
 
 func (s *documentsScreen) promptView() string {
 	if s.prompt == promptPDFOverwrite {
-		return "PDF exists. Overwrite?\n" + renderOverwriteButtons(s.pdfConfirm.focus, s.theme)
+		line, _ := renderOverwriteButtons(s.pdfConfirm.focus, s.theme)
+		return "PDF exists. Overwrite?\n" + line
 	}
 	if s.prompt == promptPDF {
-		return s.promptInput.View() + "\n" + renderPDFButtons(s.pdfFocus, s.theme)
+		line, _ := renderPDFButtons(s.pdfFocus, s.theme)
+		return s.promptInput.View() + "\n" + line
 	}
 	return s.promptInput.View()
 }
@@ -1234,15 +1309,19 @@ func (s *documentsScreen) updatePrompt(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return nil
 		case "left":
-			if s.pdfFocus == 1 {
-				s.pdfFocus = 0
+			if s.pdfFocus >= 0 {
+				if s.pdfFocus == 1 {
+					s.pdfFocus = 0
+				}
+				return nil
 			}
-			return nil
 		case "right":
-			if s.pdfFocus == 0 {
-				s.pdfFocus = 1
+			if s.pdfFocus >= 0 {
+				if s.pdfFocus == 0 {
+					s.pdfFocus = 1
+				}
+				return nil
 			}
-			return nil
 		case "enter":
 			if s.pdfFocus == 1 {
 				s.prompt = promptNone
@@ -1251,7 +1330,7 @@ func (s *documentsScreen) updatePrompt(msg tea.KeyPressMsg) tea.Cmd {
 				return nil
 			}
 		}
-		if s.pdfFocus >= 0 && msg.String() != "enter" {
+		if s.pdfFocus >= 0 && msg.String() != "enter" && msg.String() != "esc" {
 			return nil
 		}
 	}
@@ -1415,21 +1494,7 @@ func (s *documentsScreen) editorView(header string) string {
 		if len(lines) > s.body.Height {
 			lines = lines[:s.body.Height]
 		}
-		for i, line := range lines {
-			lines[i] = runewidth.Truncate(line, max(outlineWidth-2, 1), "…")
-		}
-		outlineHeight := s.body.Height
-		if s.prompt != promptNone {
-			outlineHeight++
-		}
-		outlinePane := lipgloss.NewStyle().
-			Width(outlineWidth-1).
-			Height(outlineHeight).
-			Border(lipgloss.NormalBorder(), false, true, false, false).
-			BorderForeground(s.theme.UnfocusedBorder).
-			PaddingRight(1).
-			Render(strings.Join(lines, "\n"))
-		renderedPane = lipgloss.JoinHorizontal(lipgloss.Top, outlinePane, content.String())
+		renderedPane = lipgloss.JoinHorizontal(lipgloss.Top, outlinePane(lines, outlineWidth, s.theme), content.String())
 	} else {
 		renderedPane = content.String()
 	}
@@ -1437,7 +1502,7 @@ func (s *documentsScreen) editorView(header string) string {
 	if s.find.active {
 		status = s.find.view(s.body.MatchCount(), s.body.ActiveMatch(), s.width)
 	}
-	return chromeLayout(s.width, s.height, header, shortcuts, renderedPane, status, s.documentFrameSpec(), s.theme)
+	return chromeLayout(s.width, s.height, header, shortcuts, renderedPane, status, "", s.documentFrameSpec(), s.theme)
 }
 
 func (s *documentsScreen) editorOutline() []document.Section {
@@ -1447,14 +1512,71 @@ func (s *documentsScreen) editorOutline() []document.Section {
 		s.editorOutlineLayout == s.layout {
 		return s.editorOutlineCache
 	}
+	if s.editorOutlineCached && s.editorOutlineLayout == s.layout &&
+		s.editorOutlineLinesUnchangedOutline() {
+		s.editorOutlineRev = revision
+		return s.editorOutlineCache
+	}
 	outline, _ := document.ReaderOutline(document.Document{
 		Body: s.body.Value(), Layout: s.layout,
 	})
 	s.editorOutlineCache = outline
+	s.editorOutlineSnapshot = cloneEditorLines(s.body.Lines)
 	s.editorOutlineRev = revision
 	s.editorOutlineLayout = s.layout
 	s.editorOutlineCached = true
 	return s.editorOutlineCache
+}
+
+func cloneEditorLines(lines [][]rune) [][]rune {
+	cloned := make([][]rune, len(lines))
+	for i, line := range lines {
+		cloned[i] = append([]rune(nil), line...)
+	}
+	return cloned
+}
+
+// editorOutlineLinesUnchangedOutline reports whether the buffer differs from
+// the last parsed snapshot by a single non-structural line, so the cached
+// outline stays valid without rebuilding the whole document.
+func (s *documentsScreen) editorOutlineLinesUnchangedOutline() bool {
+	prev, cur := s.editorOutlineSnapshot, s.body.Lines
+	if len(prev) == 0 || len(prev) != len(cur) {
+		return false
+	}
+	diff := -1
+	for i := range cur {
+		if !slices.Equal(prev[i], cur[i]) {
+			if diff >= 0 {
+				return false
+			}
+			diff = i
+		}
+	}
+	if diff < 0 {
+		return false
+	}
+	if outlineRelevantLine(prev[diff]) || outlineRelevantLine(cur[diff]) {
+		return false
+	}
+	s.editorOutlineSnapshot = cloneEditorLines(cur)
+	return true
+}
+
+func outlineRelevantLine(line []rune) bool {
+	text := string(line)
+	if strings.Contains(text, "parchment-") {
+		return true
+	}
+	trimmed := strings.TrimLeft(text, " \t")
+	if trimmed == "" {
+		return false
+	}
+	switch trimmed[0] {
+	case '#', '`', '~', '>', '-', '*', '+', '=', '_':
+		return true
+	}
+	return trimmed[0] >= '0' && trimmed[0] <= '9'
 }
 
 func (s *documentsScreen) changeEditorOutlineSelection(step int) {

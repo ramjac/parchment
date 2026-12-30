@@ -44,9 +44,11 @@ func (m *Model) resizeNotePDFPrompt() {
 
 func (m *Model) pdfPromptView() string {
 	if m.pdfPrompt == promptPDFOverwrite {
-		return "PDF exists. Overwrite?\n" + renderOverwriteButtons(m.pdfConfirm.focus, m.theme)
+		line, _ := renderOverwriteButtons(m.pdfConfirm.focus, m.theme)
+		return "PDF exists. Overwrite?\n" + line
 	}
-	return m.pdfInput.View() + "\n" + renderPDFButtons(m.pdfFocus, m.theme)
+	line, _ := renderPDFButtons(m.pdfFocus, m.theme)
+	return m.pdfInput.View() + "\n" + line
 }
 
 func (m *Model) updateNotePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
@@ -83,15 +85,19 @@ func (m *Model) updateNotePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case "left":
-		if m.pdfFocus == 1 {
-			m.pdfFocus = 0
+		if m.pdfFocus >= 0 {
+			if m.pdfFocus == 1 {
+				m.pdfFocus = 0
+			}
+			return nil
 		}
-		return nil
 	case "right":
-		if m.pdfFocus == 0 {
-			m.pdfFocus = 1
+		if m.pdfFocus >= 0 {
+			if m.pdfFocus == 0 {
+				m.pdfFocus = 1
+			}
+			return nil
 		}
-		return nil
 	case "enter":
 		if m.pdfFocus == 1 {
 			m.closeNotePDFPrompt()
@@ -141,10 +147,11 @@ func (m *Model) exportNotePDF(path string, overwrite bool) tea.Cmd {
 func (m *Model) notePDFExported(msg notePDFExportedMsg) tea.Cmd {
 	m.finishOperation()
 	m.pending = false
+	var cmd tea.Cmd
 	switch {
 	case errors.Is(msg.err, context.Canceled):
 		m.errMessage, m.status = "", ""
-		_ = m.activity.info("PDF export cancelled")
+		cmd = m.activity.info("PDF export cancelled")
 	case errors.Is(msg.err, fs.ErrExist):
 		m.errMessage, m.status = "", ""
 		m.activity.finish()
@@ -165,7 +172,7 @@ func (m *Model) notePDFExported(msg notePDFExportedMsg) tea.Cmd {
 		if msg.warning != nil {
 			exported += " (could not remember PDF path: " + msg.warning.Error() + ")"
 		}
-		_ = m.activity.succeed(exported)
+		cmd = m.activity.succeed(exported)
 	}
-	return nil
+	return cmd
 }

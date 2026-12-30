@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -262,6 +263,16 @@ func TestImageTUIPendingAndStaleResults(t *testing.T) {
 	}
 }
 
+func TestImageEditedCancelledIsInfoNotError(t *testing.T) {
+	documentImageEnv(t, "")
+	h := newImageHarness(t)
+	h.m.pending = true
+	h.send(imageEditedMsg{seq: h.m.seq, err: context.Canceled})
+	if h.m.pending || h.m.activity.kind != activityInfo || !strings.Contains(h.m.activity.View(), "Cancelled") {
+		t.Fatalf("cancelled edit: pending=%t kind=%d activity=%q", h.m.pending, h.m.activity.kind, h.m.activity.View())
+	}
+}
+
 func TestImageTUISmallTerminalPreservesForm(t *testing.T) {
 	documentImageEnv(t, "")
 	h := newImageHarness(t)
@@ -306,6 +317,39 @@ func TestImageTUIGoldens(t *testing.T) {
 		t.Fatal("crop form must show exactly one focused cursor")
 	}
 	assertTUIViewGolden(t, "image-crop-small", normalized(), 40, 10)
+}
+
+func TestImageCropCompactErrorPlacement(t *testing.T) {
+	h := newImageHarness(t)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.key("c")
+	if h.m.prompt != imageCrop {
+		t.Fatalf("crop form not opened: %v", h.m.prompt)
+	}
+	for _, tc := range []struct {
+		errField int
+		at       int
+	}{{0, 1}, {1, 1}, {2, 2}, {3, 3}} {
+		h.m.err, h.m.errField = "invalid", tc.errField
+		lines := h.m.formLines()
+		if len(lines) != 5 || !strings.HasPrefix(ansi.Strip(lines[tc.at]), "! invalid") {
+			t.Fatalf("errField %d: error at %d, want %d: %q", tc.errField, tc.at, tc.at, lines)
+		}
+	}
+}
+
+func TestImageCropSmallErrorKeepsButtonsVisible(t *testing.T) {
+	h := newImageHarness(t)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.key("c")
+	h.m.err, h.m.errField = "Height must be a whole number", 3
+	view := ansi.Strip(h.m.View().Content)
+	heightIdx := strings.Index(view, "Height:")
+	errIdx := strings.Index(view, "! Height must be a whole number")
+	applyIdx := strings.Index(view, "[ Apply ]")
+	if heightIdx < 0 || errIdx < heightIdx || applyIdx < errIdx || !strings.Contains(view, "[ Cancel ]") {
+		t.Fatalf("40x10 crop error hides buttons or misplaces error:\n%s", view)
+	}
 }
 
 func TestImageTUIMonochromeFallback(t *testing.T) {

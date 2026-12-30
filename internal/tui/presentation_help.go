@@ -10,6 +10,7 @@ func presentationBrowseBindings() []helpBinding {
 		hb("first", []string{"home", "g"}, "g", "first slide", false),
 		hb("last", []string{"end", "G"}, "G", "last slide", false),
 		hb("edit", []string{"enter", "e", "f5"}, "F5", "Edit", true),
+		hb("save", []string{"ctrl+s"}, "Ctrl+S", "save", true),
 		hb("notes", []string{"s"}, "s", "toggle notes", false),
 		hb("font", []string{"f"}, "f", "font picker", false),
 		hb("transport", []string{"H"}, "H", "toggle transport row", false),

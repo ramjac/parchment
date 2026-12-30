@@ -773,7 +773,7 @@ func TestSpreadsheetHighlightedFormulaUsesDisplayWidth(t *testing.T) {
 	m.find.visible = true
 	m.find.input.SetValue("123")
 	highlighted := m.renderFormulaBar()
-	if ansi.Strip(highlighted) != plain || ansi.StringWidth(highlighted) != m.width {
+	if ansi.Strip(highlighted) != ansi.Strip(plain) || ansi.StringWidth(highlighted) != m.width {
 		t.Fatalf("highlighting changed truncation: plain=%q highlighted=%q", plain, highlighted)
 	}
 }
