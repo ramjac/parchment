@@ -473,7 +473,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			return m, cmd
 		}
 		if !m.editing && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
-			m.transportRowShown() && msg.Y == 3 && msg.Action == mousePress && msg.Button == mouseLeft {
+			m.transportRowShown() && msg.Y == m.transportRowY() && msg.Action == mousePress && msg.Button == mouseLeft {
 			if action, ok := hitAt(m.transportHits, msg.X-2, 0); ok {
 				switch action {
 				case "prev":
@@ -497,7 +497,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			}
 		}
 		if !m.editing && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
-			!m.active && msg.Action == mousePress && msg.Button == mouseLeft {
+			m.fontPicker == nil && !m.active && msg.Action == mousePress && msg.Button == mouseLeft {
 			if msg.Y < 2 || msg.Y >= m.height-3 || msg.X < 2 || msg.X >= m.width-2 {
 				m.browseClicks.reset()
 				return m, nil
@@ -1586,6 +1586,20 @@ func (m *presentationModel) renderPresentationImage(
 
 func (m *presentationModel) transportRowShown() bool {
 	return !m.editing && m.loaded && !m.transportHidden
+}
+
+// transportRowY is the screen row of the transport row: below the header,
+// shortcut strip, and pane border, shifted down by any font picker drawn
+// above it.
+func (m *presentationModel) transportRowY() int {
+	y := 3
+	if m.fontPicker != nil {
+		y += 1 + len(m.fontPicker.options)
+		if m.fontPicker.pendingNote != "" {
+			y++
+		}
+	}
+	return y
 }
 
 func (m *presentationModel) transportRow() string {

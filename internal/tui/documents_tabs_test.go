@@ -185,6 +185,47 @@ func TestBreakPendingCShowsContinuationAndArrowsChoose(t *testing.T) {
 	}
 }
 
+func TestBreakPendingCEscRefocusesBody(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.act("break")
+	h.key("c")
+	h.key("esc")
+	if s.choice != nil || s.choicePending != "" || !s.body.Focused {
+		t.Fatalf("pending-c Esc did not refocus body: choice=%v pending=%q focused=%t", s.choice, s.choicePending, s.body.Focused)
+	}
+}
+
+func TestBreakDigitThenCAppliesContinuousBreak(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.act("break")
+	h.key("2")
+	if s.choicePending != "2" || s.choice == nil || s.choice.pendingNote == "" {
+		t.Fatalf("pending digit not shown: pending=%q note=%q", s.choicePending, s.choice.pendingNote)
+	}
+	h.key("c")
+	if s.choice != nil || s.choicePending != "" || !strings.Contains(s.body.Value(), document.SectionBreakMarkup(2, true)) {
+		t.Fatalf("2c did not apply continuous break: body=%q", s.body.Value())
+	}
+}
+
+func TestPagesAvailableCacheInvalidatesOnSourceChange(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "plain"})
+	s := h.m.documents
+	if ok, _ := s.pagesAvailable(); !ok {
+		t.Fatal("plain body should be page-available")
+	}
+	s.snapshot = document.Document{Body: "bad\x01body"}
+	if ok, _ := s.pagesAvailable(); ok {
+		t.Fatal("control character should invalidate cached availability")
+	}
+	s.snapshot = document.Document{Body: "plain again"}
+	if ok, _ := s.pagesAvailable(); !ok {
+		t.Fatal("valid body should become page-available again")
+	}
+}
+
 func TestReaderControlLineShownWhenOutlineHidden(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{Body: "# One\n\nfirst\n\n# Two\n\nsecond"})
 	h.key("f5")

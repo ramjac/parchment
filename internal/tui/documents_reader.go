@@ -1797,15 +1797,16 @@ func (s *documentsScreen) clickOutline(x, y int) {
 // mouse handling matches what is drawn.
 func (s *documentsScreen) readerControlLine() string {
 	pages := "Pages: Off"
-	switch {
-	case s.pagesPending:
-		pages = "Pages: Laying out…"
-	case s.pagesMode:
-		pages = "Pages: On"
-	default:
-		if ok, _ := s.pagesAvailable(); !ok {
+	availOK, availReason := true, ""
+	if !s.pagesMode && !s.pagesPending {
+		availOK, availReason = s.pagesAvailable()
+		if !availOK {
 			pages = "Pages: unavailable"
 		}
+	} else if s.pagesPending {
+		pages = "Pages: Laying out…"
+	} else {
+		pages = "Pages: On"
 	}
 	labels := []string{pages}
 	actions := []string{"pages"}
@@ -1815,8 +1816,8 @@ func (s *documentsScreen) readerControlLine() string {
 	}
 	line, areas := renderButtons(labels, actions, -1, s.theme)
 	s.readerControlHits = areas
-	if ok, reason := s.pagesAvailable(); !ok && !s.pagesMode && !s.pagesPending {
-		line += "  — " + sanitizeTerminalLine(reason)
+	if !availOK && !s.pagesMode && !s.pagesPending {
+		line += "  — " + sanitizeTerminalLine(availReason)
 	}
 	return ansi.Truncate(line, max(s.width, 1), "…")
 }

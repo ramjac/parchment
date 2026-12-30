@@ -656,17 +656,11 @@ func (s *documentsScreen) closeChoice() {
 
 func (s *documentsScreen) updateChoiceKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
-	if s.choiceAction == "break" && s.choicePending == "c" {
+	if s.choiceAction == "break" && s.choicePending != "" {
 		switch key {
-		case "b", "B":
-			s.closeChoice()
-			return s.applyBreak("cb")
-		case "1", "2", "3", "4":
-			s.closeChoice()
-			return s.applyBreak(key + "c")
 		case "esc":
 			s.closeChoice()
-			return nil
+			return s.focusBody()
 		case "up", "shift+tab", "left":
 			s.choice.move(-1)
 			return nil
@@ -678,11 +672,34 @@ func (s *documentsScreen) updateChoiceKey(msg tea.KeyPressMsg) tea.Cmd {
 			s.closeChoice()
 			return s.applyBreak(value)
 		}
+		if s.choicePending == "c" {
+			switch key {
+			case "b", "B":
+				s.closeChoice()
+				return s.applyBreak("cb")
+			case "1", "2", "3", "4":
+				s.closeChoice()
+				return s.applyBreak(key + "c")
+			}
+		} else if key == "c" || key == "C" {
+			pending := s.choicePending
+			s.closeChoice()
+			return s.applyBreak(pending + "c")
+		}
 		return nil
 	}
 	if s.choiceAction == "break" && (key == "c" || key == "C") {
 		s.choicePending = "c"
 		s.choice.pendingNote = "c…: b Next column · 1–4 Continuous · arrows/Enter choose · Esc cancel"
+		return nil
+	}
+	if s.choiceAction == "break" && (key == "1" || key == "2" || key == "3" || key == "4") {
+		s.choicePending = key
+		columns := "columns"
+		if key == "1" {
+			columns = "column"
+		}
+		s.choice.pendingNote = key + "…: c Continuous break, " + key + " " + columns + " · arrows/Enter choose · Esc cancel"
 		return nil
 	}
 	value, selected, handled := s.choice.handleKey(key)

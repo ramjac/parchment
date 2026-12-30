@@ -108,17 +108,25 @@ func (s *documentsScreen) enterPreview() tea.Cmd {
 }
 
 func (s *documentsScreen) pagesAvailable() (bool, string) {
-	if s.editUnavailable != "" {
-		return false, s.editUnavailable
-	}
 	body := s.previewDocument().Body
-	if len(body) > notetext.MaxText {
-		return false, "document exceeds editor limits"
+	if s.pagesAvailCached && s.pagesAvailBody == body && s.pagesAvailUnavail == s.editUnavailable {
+		return s.pagesAvailOK, s.pagesAvailReason
 	}
-	if err := notetext.ValidateText(body); err != nil {
-		return false, "document contains text the editor cannot preserve"
+	var ok bool
+	var reason string
+	switch {
+	case s.editUnavailable != "":
+		reason = s.editUnavailable
+	case len(body) > notetext.MaxText:
+		reason = "document exceeds editor limits"
+	case notetext.ValidateText(body) != nil:
+		reason = "document contains text the editor cannot preserve"
+	default:
+		ok = true
 	}
-	return true, ""
+	s.pagesAvailCached, s.pagesAvailBody, s.pagesAvailUnavail = true, body, s.editUnavailable
+	s.pagesAvailOK, s.pagesAvailReason = ok, reason
+	return ok, reason
 }
 
 func (s *documentsScreen) togglePages() tea.Cmd {

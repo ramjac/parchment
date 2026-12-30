@@ -1991,6 +1991,29 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 	}
 }
 
+func TestPresentationTransportClickBelowFontPicker(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 'f', Text: "f"})
+	if m.fontPicker == nil {
+		t.Fatal("f did not open the font picker")
+	}
+	_ = m.View()
+	if len(m.transportHits) < 2 {
+		t.Fatal("transport row recorded no hit areas")
+	}
+	next := m.transportHits[1]
+	// The picker occupies the old transport row; a click there must not navigate.
+	drivePresentation(t, m, mouseEvent{X: next.x + 2, Y: 3, Action: mousePress, Button: mouseLeft})
+	if m.page != 0 {
+		t.Fatalf("click on picker row navigated to page %d", m.page)
+	}
+	// The transport row moved below the picker; a click there must navigate.
+	drivePresentation(t, m, mouseEvent{X: next.x + 2, Y: m.transportRowY(), Action: mousePress, Button: mouseLeft})
+	if m.page != 1 {
+		t.Fatalf("click on shifted transport row did not navigate: page %d", m.page)
+	}
+}
+
 func TestPresentationTransportRowToggleAndFontPicker(t *testing.T) {
 	m, _, _ := newPresentationTestModel(t)
 	if !m.transportRowShown() {
