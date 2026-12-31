@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image/color"
 	"os"
 	"strings"
 	"time"
@@ -1133,11 +1132,11 @@ func (m Model) viewContent() string {
 	case stagePresentation:
 		return m.deck.View().Content
 	}
-	header = withEditPreviewTabs(header, m.width, !m.previewing)
+	header = withEditPreviewTabs(header, m.width, !m.previewing, m.theme)
 	if m.helpState.open {
 		title, defs := m.noteBindings()
 		status := m.statusLine()
-		return chromeLayout(m.width, m.height, header, m.noteStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.theme.BorderColor)
+		return chromeLayout(m.width, m.height, header, m.noteStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, "", m.noteFrameSpec(), m.theme)
 	}
 	if m.previewing {
 		content := m.preview.View()
@@ -1148,7 +1147,7 @@ func (m Model) viewContent() string {
 		if m.find.visible {
 			status = m.find.view(len(m.previewMatches), m.previewMatch, m.width)
 		}
-		return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, m.theme.BorderColor)
+		return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, "", m.noteFrameSpec(), m.theme)
 	}
 	content := m.bodyInput.View()
 	if m.pdfPrompt != promptNone {
@@ -1158,33 +1157,44 @@ func (m Model) viewContent() string {
 	if m.find.active {
 		status = m.findStatus(m.width)
 	}
-	return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, m.theme.BorderColor)
+	return chromeLayout(m.width, m.height, header, m.noteStrip(), content, status, "", m.noteFrameSpec(), m.theme)
 }
 
 func (m Model) tooSmall() bool { return m.width < 40 || m.height < 10 }
 
-func chromeLayout(width, height int, header, shortcuts, content, status string, border color.Color) string {
+func chromeLayout(width, height int, header, shortcuts, content, status, footer string, spec frameSpec, th tuitheme.Theme) string {
 	chromeRows := lipgloss.Height(header) + lipgloss.Height(status)
+	if footer != "" {
+		chromeRows += lipgloss.Height(footer)
+	}
 	if shortcuts != "" {
 		chromeRows += lipgloss.Height(shortcuts)
 	}
-
-	paneHeight := height - chromeRows - 2
-	if paneHeight < 1 {
-		paneHeight = 1
+	paneHeight := max(height-chromeRows-2, 1)
+	pane := renderFrame(content, width, paneHeight+2, spec, th)
+	var b strings.Builder
+	b.WriteString(header)
+	if shortcuts != "" {
+		b.WriteString("\n" + shortcuts)
 	}
-	pane := lipgloss.NewStyle().
-		Width(width).
-		Height(paneHeight+2).
-		Border(lipgloss.NormalBorder()).
-		BorderForeground(border).
-		Padding(0, 1).
-		Render(content)
-
-	if shortcuts == "" {
-		return header + "\n" + pane + "\n" + status
+	b.WriteString("\n" + pane)
+	if footer != "" {
+		b.WriteString("\n" + footer)
 	}
-	return header + "\n" + shortcuts + "\n" + pane + "\n" + status
+	b.WriteString("\n" + status)
+	return b.String()
+}
+
+func (m Model) noteFrameSpec() frameSpec {
+	counter := ""
+	if m.previewing {
+		total := max(m.preview.TotalLineCount(), 1)
+		counter = fmt.Sprintf("Line %s/%s", formatCount(m.preview.YOffset()+1), formatCount(total))
+	} else if m.stage == stageNote {
+		total := max(m.bodyInput.LineCount(), 1)
+		counter = fmt.Sprintf("Line %s/%s", formatCount(m.bodyInput.Cursor.Line+1), formatCount(total))
+	}
+	return focusedFrame(frameTitle(m.path), unsavedState(m.dirty()), counter)
 }
 
 func (m Model) statusLine() string {

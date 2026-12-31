@@ -21,9 +21,10 @@ import (
 
 const (
 	spreadsheetColumnWidth = 12
-	// spreadsheetChromeLines counts the title, formula bar, top/bottom border, column header,
-	// status, and help lines surrounding the grid.
-	spreadsheetChromeLines = 7
+	// spreadsheetChromeLines counts the header, shortcut strip, formula bar,
+	// frame borders, column header, sheet-tab footer, and status lines
+	// surrounding the grid.
+	spreadsheetChromeLines = 8
 )
 
 type spreadsheetLoadedMsg struct {
@@ -559,15 +560,22 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.gridClicks.reset()
 				m.handleSheetTabClick(msg.X)
 				return m, nil
-			} else if m.editing {
-				if msg.Y == 1 {
-					m.input.SetCursor(max(msg.X-len(spreadsheet.CellName(m.row+1, m.column+1))-3, 0))
+			} else if msg.Y == 2 && !m.find.active {
+				// The formula bar is an input: clicking it opens the
+				// selected cell for editing, or moves the cursor when
+				// already editing.
+				if m.editing {
+					prefix := runewidth.StringWidth(formulaBarPrefix(spreadsheet.CellName(m.row+1, m.column+1)))
+					m.input.SetCursor(max(min(msg.X-prefix, len([]rune(m.input.Value()))), 0))
+				} else if m.loaded {
+					m.gridClicks.reset()
+					return m, m.beginEdit(cellDraft(m.cell(m.row, m.column)))
 				}
-			} else if m.loaded && msg.Y >= 4 && msg.Y < 4+m.visibleRows() {
+			} else if !m.editing && m.loaded && msg.Y >= 5 && msg.Y < 5+m.visibleRows() {
 				gridX := msg.X - 2
 				column := (gridX - m.rowHeaderWidth() - 1) / (spreadsheetColumnWidth + 1)
 				if gridX > m.rowHeaderWidth() && column >= 0 && column < m.visibleColumns() {
-					m.row = min(m.rowOffset+msg.Y-4, spreadsheet.MaxRows-1)
+					m.row = min(m.rowOffset+msg.Y-5, spreadsheet.MaxRows-1)
 					m.column = min(m.columnOffset+column, spreadsheet.MaxColumns-1)
 					m.normalizeSpanCursor()
 					m.scrollToSelection()
@@ -1529,11 +1537,11 @@ func (m *spreadsheetModel) visibleRows() int {
 	if m.pdfPrompt != promptNone {
 		promptRows = 1
 	}
-	tabRows := 0
+	footerRows := 0
 	if m.showSheetTabs() {
-		tabRows = 1
+		footerRows = 1
 	}
-	return max(1, m.height-spreadsheetChromeLines-promptRows-tabRows)
+	return max(1, m.height-spreadsheetChromeLines+1-footerRows-promptRows)
 }
 
 func (m *spreadsheetModel) visibleColumns() int {
@@ -1565,33 +1573,48 @@ func fitCell(value string, width int) string {
 }
 
 func (m *spreadsheetModel) renderHeader() string {
+	if m.path != "" && !m.embedded {
+		return m.theme.Chrome.Render(runewidth.Truncate("parchment  ·  "+sanitizeTerminalLine(m.path), m.width, "…"))
+	}
+	return m.theme.Chrome.Render("Spreadsheet")
+}
+
+func (m *spreadsheetModel) spreadsheetFrameSpec() frameSpec {
 	title := "Spreadsheet"
 	if m.loaded {
 		title = m.book.Title
-		if len(m.book.Sheets) > 1 || m.book.Sheets[m.sheet].Name != "Sheet1" {
-			title += " — " + m.book.Sheets[m.sheet].Name
-		}
 		if m.charts.mode == chartForm {
-			title += " — Chart " + spreadsheet.CellName(m.row+1, m.column+1)
+			title = "Chart " + spreadsheet.CellName(m.row+1, m.column+1)
 		}
 	}
-	header := sanitizeTerminalLine(title)
-	if m.path != "" && !m.embedded {
-		header += "  " + sanitizeTerminalLine(m.path)
-	}
-	return m.theme.Chrome.Render(runewidth.Truncate(header, m.width, "…"))
+	return focusedFrame(title, unsavedState(m.dirty()), spreadsheet.CellName(m.row+1, m.column+1))
 }
+
+// formulaBarPrefix is the fixed text before the editable field: a cell
+// reference chip, a divider, and a space. Mouse clicks on the bar map
+// through this prefix.
+func formulaBarPrefix(reference string) string { return " " + reference + " │ " }
 
 func (m *spreadsheetModel) renderFormulaBar() string {
 	reference := spreadsheet.CellName(m.row+1, m.column+1)
+	fieldWidth := max(m.width-runewidth.StringWidth(formulaBarPrefix(reference)), 1)
+	prefix := m.theme.Chrome.Render(formulaBarPrefix(reference))
 	if m.editing {
-		return reference + " > " + m.input.View()
+		field := ansi.Truncate(m.input.View(), fieldWidth, "…")
+		if pad := fieldWidth - ansi.StringWidth(field); pad > 0 {
+			field += strings.Repeat(" ", pad)
+		}
+		return prefix + m.theme.Selection.Render(field)
 	}
-	line := reference + " │ " + sanitizeTerminalLine(cellDraft(m.cell(m.row, m.column)))
+	value := sanitizeTerminalLine(cellDraft(m.cell(m.row, m.column)))
+	field := ansi.Truncate(value, fieldWidth, "…")
 	if m.find.visible && m.find.query() != "" {
-		line = highlightLine(line, m.find.query(), m.theme)
+		field = highlightLine(field, m.find.query(), m.theme)
 	}
-	return ansi.Truncate(line, m.width, "…")
+	if pad := fieldWidth - ansi.StringWidth(field); pad > 0 {
+		field += strings.Repeat(" ", pad)
+	}
+	return prefix + m.theme.Muted.Render(field)
 }
 
 func (m *spreadsheetModel) renderColumnHeader(rowWidth, columns int) string {
@@ -1712,8 +1735,11 @@ func (m *spreadsheetModel) switchSheet(index int) {
 	m.computeValues()
 }
 
+// sheetTabRow is the screen row of the tab footer: header, shortcut strip,
+// formula bar, frame top, column header, the visible data rows, and the
+// frame bottom border.
 func (m *spreadsheetModel) sheetTabRow() int {
-	return 4 + 1 + m.visibleRows()
+	return 6 + m.visibleRows()
 }
 
 func (m *spreadsheetModel) syncSheetTabStart() {
@@ -1830,7 +1856,7 @@ func (m *spreadsheetModel) renderSheetTabs() string {
 	}
 	for i, hit := range layout.hits {
 		if i > 0 {
-			line.WriteString("│")
+			line.WriteString(" ")
 		}
 		name := sanitizeTerminalLine(m.book.Sheets[hit.index].Name)
 		width := hit.end - hit.start
@@ -1843,9 +1869,10 @@ func (m *spreadsheetModel) renderSheetTabs() string {
 			}
 			continue
 		}
-		label := runewidth.Truncate(name, width-4, "…")
+		inner := width - 2
+		label := runewidth.FillRight(runewidth.Truncate(name, inner-2, "…"), inner-2)
 		if hit.index == m.sheet {
-			line.WriteString(m.theme.Selection.Render("[ " + label + " ]"))
+			line.WriteString(m.theme.Selection.Render("▶ " + label + "  "))
 		} else {
 			line.WriteString(m.theme.Muted.Render("  " + label + "  "))
 		}
@@ -1862,7 +1889,7 @@ func (m *spreadsheetModel) renderSheetTabs() string {
 
 func (m *spreadsheetModel) handleSheetTabClick(x int) bool {
 	layout := m.computeSheetTabLayout(m.sheetTabStart)
-	contentX := x - 2
+	contentX := x
 	if layout.prevStart >= 0 && contentX >= layout.prevStart && contentX < layout.prevEnd {
 		m.switchSheet(m.sheet - 1)
 		return true
@@ -1895,31 +1922,12 @@ func (m *spreadsheetModel) renderStatus() string {
 		status = "Error: " + m.errMessage
 	} else if status == "" && m.loaded {
 		dimensions := fmt.Sprintf("%d×%d", len(m.book.Sheets[m.sheet].Rows), len(m.book.Sheets[m.sheet].Rows[0]))
-		if m.dirty() {
-			status = "Unsaved changes • " + dimensions
-		} else {
-			status = dimensions
-		}
+		status = dimensions
 		if info := m.gridChartInfo[[2]int{m.row, m.column}]; info != "" {
 			status += " • " + sanitizeTerminalLine(info)
 		}
 	}
 	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, "…")
-}
-
-func (m *spreadsheetModel) centerSheetIndicator(status string) string {
-	if !m.loaded || len(m.book.Sheets) < 2 {
-		return status
-	}
-	indicator := fmt.Sprintf("Sheet %d/%d", m.sheet+1, len(m.book.Sheets))
-	indicatorWidth := runewidth.StringWidth(indicator)
-	indicatorStart := (m.width - indicatorWidth) / 2
-	if indicatorStart < 0 {
-		return ansi.Truncate(indicator, m.width, "…")
-	}
-	left := ansi.Truncate(status, max(indicatorStart-1, 0), "…")
-	padding := max(indicatorStart-ansi.StringWidth(left), 0)
-	return left + strings.Repeat(" ", padding) + indicator
 }
 
 func (m *spreadsheetModel) chartTargetError(row, column int) error {
@@ -2012,11 +2020,7 @@ func (m *spreadsheetModel) viewContent() string {
 	if m.charts.mode != chartClosed {
 		return m.viewCharts()
 	}
-	minHeight := spreadsheetChromeLines + 1
-	if m.showSheetTabs() {
-		minHeight++
-	}
-	if m.width < 20 || m.height < minHeight {
+	if m.width < 20 || m.height < spreadsheetChromeLines+1 {
 		return "Terminal too small. Press q to quit."
 	}
 	if m.helpState.open {
@@ -2025,14 +2029,10 @@ func (m *spreadsheetModel) viewContent() string {
 		if m.find.visible {
 			status = m.find.view(len(m.searchMatches), m.searchMatch, m.width)
 		}
-		status = m.centerSheetIndicator(status)
-		return chromeLayout(m.width, m.height, m.renderHeader(), m.spreadsheetStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.theme.BorderColor)
+		return chromeLayout(m.width, m.height, m.renderHeader(), m.spreadsheetStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, "", m.spreadsheetFrameSpec(), m.theme)
 	}
 	shortcuts := m.spreadsheetStrip() + "\n" + m.renderFormulaBar()
 	content := m.renderGrid()
-	if m.showSheetTabs() {
-		content += "\n" + m.renderSheetTabs()
-	}
 	if m.pdfPrompt != promptNone {
 		content = m.pdfPromptView() + "\n" + content
 	}
@@ -2040,7 +2040,9 @@ func (m *spreadsheetModel) viewContent() string {
 	if m.find.visible {
 		status = m.find.view(len(m.searchMatches), m.searchMatch, m.width)
 	}
-	status = m.centerSheetIndicator(status)
-	output := chromeLayout(m.width, m.height, m.renderHeader(), shortcuts, content, status, m.theme.BorderColor)
-	return output
+	footer := ""
+	if m.showSheetTabs() {
+		footer = m.renderSheetTabs()
+	}
+	return chromeLayout(m.width, m.height, m.renderHeader(), shortcuts, content, status, footer, m.spreadsheetFrameSpec(), m.theme)
 }

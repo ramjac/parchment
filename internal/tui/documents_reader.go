@@ -1457,13 +1457,10 @@ func (s *documentsScreen) updateReaderKey(msg tea.KeyPressMsg) tea.Cmd {
 					line = preferredLine
 				}
 			}
+			s.layoutEditor()
 			s.body.SetCursorAtRow(editor.Point{Line: line, Col: col}, row)
 			s.reading = false
-			if cmd == nil {
-				s.layoutEditor()
-				return s.focusBody()
-			}
-			return cmd
+			return tea.Batch(cmd, s.focusBody())
 		case "pages":
 			return s.togglePages()
 		case "pdf":
@@ -1536,7 +1533,7 @@ func (s *documentsScreen) updateReaderMouse(msg mouseEvent) tea.Cmd {
 		case mouseLeft:
 			if s.wideReader() {
 				outlineWidth, _ := s.readerPaneWidths()
-				if msg.X >= 1 && msg.X < outlineWidth+1 {
+				if msg.X >= 1 && msg.X < outlineWidth+2 {
 					_, targets := s.outlineLines()
 					if row := msg.Y - 3; row >= 0 && row < len(targets) && targets[row] >= 0 {
 						index := targets[row]
@@ -1556,7 +1553,7 @@ func (s *documentsScreen) updateReaderMouse(msg mouseEvent) tea.Cmd {
 				col := msg.X - 2
 				if s.wideReader() {
 					outlineWidth, _ := s.readerPaneWidths()
-					col = msg.X - (outlineWidth + 1)
+					col = msg.X - (outlineWidth + 3)
 				}
 				if msg.Y >= 3 && msg.Y < 3+s.reader.Height() && col >= 0 && col < s.reader.Width() {
 					for _, box := range s.readerLinks {
@@ -1580,7 +1577,7 @@ func (s *documentsScreen) updateReaderMouse(msg mouseEvent) tea.Cmd {
 	case mouseLeft:
 		if s.wideReader() {
 			outlineWidth, _ := s.readerPaneWidths()
-			if msg.X >= 1 && msg.X < outlineWidth+1 {
+			if msg.X >= 1 && msg.X < outlineWidth+2 {
 				s.clickOutline(msg.X, msg.Y)
 				s.readerClicks.reset()
 				return nil
@@ -1598,7 +1595,7 @@ func (s *documentsScreen) updateReaderMouse(msg mouseEvent) tea.Cmd {
 		pageCol := msg.X - 2
 		if s.wideReader() {
 			outlineWidth, _ := s.readerPaneWidths()
-			pageCol = msg.X - (outlineWidth + 1)
+			pageCol = msg.X - (outlineWidth + 3)
 		}
 		if pageRow < 0 || pageRow >= len(s.readerLines) || pageCol < 0 || pageCol >= s.reader.Width() {
 			s.readerClicks.reset()
@@ -1632,7 +1629,7 @@ func (s *documentsScreen) mouseInReaderOutline(msg mouseEvent) bool {
 		return false
 	}
 	width, _ := s.readerPaneWidths()
-	return msg.X >= 1 && msg.X < width+1 && msg.Y >= 3 && msg.Y < 3+s.reader.Height()
+	return msg.X >= 1 && msg.X < width+2 && msg.Y >= 3 && msg.Y < 3+s.reader.Height()
 }
 
 func (s *documentsScreen) readerOutlineStart() int {
@@ -1657,7 +1654,7 @@ func (s *documentsScreen) clickReaderLink(x, y int) bool {
 	pageCol := x - 2
 	if s.wideReader() {
 		outlineWidth, _ := s.readerPaneWidths()
-		pageCol = x - (outlineWidth + 1)
+		pageCol = x - (outlineWidth + 3)
 	}
 	if pageCol < 0 || pageCol >= s.reader.Width() {
 		return false
@@ -1685,6 +1682,7 @@ func (s *documentsScreen) editAtReaderLocation(row, column int) tea.Cmd {
 			return nil
 		}
 	}
+	s.layoutEditor()
 	body := s.previewDocument().Body
 	preferredLine := sourceLineForSection(body, s.outline, s.sectionAtReaderRow(row))
 	line, col, found := sourcePositionForRenderedWord(s.readerLines[row], column, body, preferredLine)
@@ -1693,11 +1691,7 @@ func (s *documentsScreen) editAtReaderLocation(row, column int) tea.Cmd {
 	}
 	s.body.SetCursorAtRow(editor.Point{Line: line, Col: col}, viewportRow)
 	s.reading = false
-	if cmd == nil {
-		s.layoutEditor()
-		return s.focusBody()
-	}
-	return cmd
+	return tea.Batch(cmd, s.focusBody())
 }
 
 func (s *documentsScreen) sectionAtReaderRow(row int) int {
@@ -1779,6 +1773,20 @@ func (s *documentsScreen) outlineLines() (lines []string, targets []int) {
 	return lines, targets
 }
 
+// outlinePane renders outline lines as a fixed-width column ending in an
+// unfocused divider. Lines are truncated and padded by display width here
+// rather than through a lipgloss style, whose word wrapping would split a
+// long heading across rows and shift every row below it.
+func outlinePane(lines []string, width int, th Theme) string {
+	textWidth := max(width-2, 1)
+	divider := lipgloss.NewStyle().Foreground(th.UnfocusedBorder).Render("│")
+	rendered := make([]string, len(lines))
+	for i, line := range lines {
+		rendered[i] = runewidth.FillRight(runewidth.Truncate(line, textWidth, "…"), textWidth) + " " + divider
+	}
+	return strings.Join(rendered, "\n")
+}
+
 // clickOutline jumps to the section under a click in the outline pane. Rows
 // start below the header line and the pane's top border.
 func (s *documentsScreen) clickOutline(x, y int) {
@@ -1786,7 +1794,7 @@ func (s *documentsScreen) clickOutline(x, y int) {
 		return
 	}
 	outlineWidth, _ := s.readerPaneWidths()
-	if x < 1 || x >= outlineWidth+1 {
+	if x < 1 || x >= outlineWidth+2 {
 		return
 	}
 	_, targets := s.outlineLines()
@@ -1806,32 +1814,24 @@ func (s *documentsScreen) readerView(header string) string {
 	}
 	if !s.wideReader() {
 		shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
-		return chromeLayout(s.width, s.height, header, shortcuts, readerContent, s.readerStatus(), s.theme.BorderColor)
+		return chromeLayout(s.width, s.height, header, shortcuts, readerContent, s.readerStatus(), "", s.documentFrameSpec(), s.theme)
 	}
 	outlineWidth, previewWidth := s.readerPaneWidths()
 	lines, _ := s.outlineLines()
-	for i, line := range lines {
-		lines[i] = runewidth.Truncate(line, max(outlineWidth-2, 1), "…")
+	left := outlinePane(lines, outlineWidth, s.theme)
+
+	rightLines := strings.Split(readerContent, "\n")
+	for i, line := range rightLines {
+		rightLines[i] = " " + ansi.Truncate(line, max(previewWidth-2, 1), "…")
 	}
-
-	left := lipgloss.NewStyle().
-		Width(outlineWidth-2).
-		Border(lipgloss.NormalBorder(), false, true, false, false).
-		BorderForeground(s.theme.BorderColor).
-		PaddingRight(1).
-		Render(strings.Join(lines, "\n"))
-
-	right := lipgloss.NewStyle().
-		Width(previewWidth - 2).
-		PaddingLeft(1).
-		Render(readerContent)
+	right := strings.Join(rightLines, "\n")
 
 	content := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 	if s.prompt == promptNone {
 		shortcuts = "click outline to jump  " + shortcuts
 	}
 	shortcuts = ansi.Truncate(shortcuts, max(s.width, 1), "…")
-	return chromeLayout(s.width, s.height, header, shortcuts, content, s.readerStatus(), s.theme.BorderColor)
+	return chromeLayout(s.width, s.height, header, shortcuts, content, s.readerStatus(), "", s.documentFrameSpec(), s.theme)
 }
 
 // readerActiveOrdinal returns the active match's ordinal within the visible

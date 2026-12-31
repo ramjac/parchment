@@ -505,7 +505,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		if m.editing && !m.pending && m.pdfPrompt == promptNone {
 			mouseMsg := msg
-			mouseMsg.Y = msg.Y - 2
+			mouseMsg.Y = msg.Y - 3
 			mouseMsg.X = msg.X - 2
 			var cmd tea.Cmd
 			m.editor, cmd = m.editor.Update(toTeaMouseMessage(mouseMsg))
@@ -513,11 +513,11 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		if !m.editing && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
 			!m.active && msg.Action == mousePress && msg.Button == mouseLeft {
-			if msg.Y < 2 || msg.Y >= m.height-3 || msg.X < 2 || msg.X >= m.width-2 {
+			if msg.Y < 3 || msg.Y >= m.height-2 || msg.X < 2 || msg.X >= m.width-2 {
 				m.browseClicks.reset()
 				return m, nil
 			}
-			row := msg.Y - 2 + m.scroll
+			row := msg.Y - 3 + m.scroll
 			lines := m.pageLines()
 			if row >= 0 && row < len(lines) {
 				clickColumn := msg.X - 2
@@ -1729,9 +1729,9 @@ func (m *presentationModel) presentationView() string {
 	}
 	if m.helpState.open {
 		title, defs := m.presentationBindings()
-		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.theme.BorderColor)
+		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, "", m.presentationFrameSpec(), m.theme)
 	}
-	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, m.theme.BorderColor)
+	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, "", m.presentationFrameSpec(), m.theme)
 }
 
 func (m *presentationModel) pageHasImageDirective() bool {
@@ -1763,24 +1763,28 @@ func (m *presentationModel) imageViewState() presentationImageViewState {
 }
 
 func (m *presentationModel) plainHeader() string {
-	header := "Presentation"
+	if m.path != "" {
+		return "parchment  ·  " + sanitizeTerminalLine(m.path)
+	}
+	return "Presentation"
+}
+
+func (m *presentationModel) presentationFrameSpec() frameSpec {
+	title := "Presentation"
+	counter := ""
 	if m.loaded {
-		header = sanitizeTerminalLine(m.deck.Title)
+		title = sanitizeTerminalLine(m.deck.Title)
 		if m.editing {
-			header += " — editing source"
+			counter = fmt.Sprintf("Line %s/%s", formatCount(m.editor.Cursor.Line+1), formatCount(max(m.editor.LineCount(), 1)))
 		} else {
-			header += fmt.Sprintf(" — %d/%d", m.page, len(m.deck.Slides))
+			counter = fmt.Sprintf("Slide %s/%s", formatCount(m.page), formatCount(len(m.deck.Slides)))
 		}
 	}
-	if m.path != "" {
-		header += "  " + sanitizeTerminalLine(m.path)
-	}
-	return header
+	return focusedFrame(title, unsavedState(m.dirty()), counter)
 }
 
 func (m *presentationModel) renderHeader(chrome lipgloss.Style) string {
-	header := withEditPreviewTabs(m.plainHeader(), m.width, m.editing)
-	return chrome.Render(runewidth.Truncate(header, max(m.width, 1), "…"))
+	return withEditPreviewTabs(chrome.Render(m.plainHeader()), m.width, m.editing, m.theme)
 }
 
 func (m *presentationModel) renderSlideContent() string {
@@ -1851,15 +1855,8 @@ func (m *presentationModel) renderStatus() string {
 	status := m.status
 	if m.errMessage != "" {
 		status = "Error: " + m.errMessage
-	} else if status == "" && m.loaded && !m.editing {
-		if m.page == 0 {
-			status = fmt.Sprintf("Title page • %d slides", len(m.deck.Slides))
-		} else {
-			status = fmt.Sprintf("Slide %d of %d", m.page, len(m.deck.Slides))
-		}
-		if m.dirty() {
-			status = "Unsaved changes • " + status
-		}
+	} else if status == "" && m.loaded {
+		status = "Ready"
 	}
 	return runewidth.Truncate(sanitizeTerminalLine(status), m.width, "…")
 }
