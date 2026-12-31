@@ -213,7 +213,7 @@ type result struct {
 	peak             int
 }
 
-func measure(binary, document, home, mode string) (result, error) {
+func measure(binary, document, home, mode string, envOverrides map[string]string, marker string) (result, error) {
 	var result result
 	master, slave, err := openPTY()
 	if err != nil {
@@ -225,12 +225,15 @@ func measure(binary, document, home, mode string) (result, error) {
 	for _, env := range os.Environ() {
 		key, _, _ := strings.Cut(env, "=")
 		switch key {
-		case "HOME", "TERM", "GOMEMLIMIT", "KITTY_WINDOW_ID", "TERM_PROGRAM", "LC_TERMINAL":
+		case "HOME", "TERM", "GOMEMLIMIT", "KITTY_WINDOW_ID", "TERM_PROGRAM", "LC_TERMINAL", "TMUX", "STY", "SSH_TTY", "SSH_CLIENT", "SSH_CONNECTION", "COLORTERM", "CI", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "TTY_FORCE", "WT_SESSION", "GOOGLE_CLOUD_SHELL":
 		default:
 			command.Env = append(command.Env, env)
 		}
 	}
 	command.Env = append(command.Env, "HOME="+home, "TERM=xterm-256color", "GOMEMLIMIT=512MiB")
+	for key, value := range envOverrides {
+		command.Env = append(command.Env, key+"="+value)
+	}
 	started := time.Now()
 	err = command.Start()
 	slave.Close()
@@ -292,18 +295,20 @@ func measure(binary, document, home, mode string) (result, error) {
 			if display != nil {
 				display.feed(data)
 			}
-			marker := []byte("Gutenberg")
-			if mode == "--full" {
-				marker = []byte("Title:")
+			readyMarker := []byte("Gutenberg")
+			if marker != "" {
+				readyMarker = []byte(marker)
+			} else if mode == "--full" {
+				readyMarker = []byte("Title:")
 			}
-			ready := bytes.Contains(tail, marker)
+			ready := bytes.Contains(tail, readyMarker)
 			if display != nil {
 				ready = display.ready()
 			}
 			if !firstSeen && ready {
 				firstSeen = true
 				result.first = time.Since(started)
-				key := "q"
+				key := "\x03"
 				if navigate {
 					key = "G"
 				} else {
@@ -317,7 +322,7 @@ func measure(binary, document, home, mode string) (result, error) {
 			if navigate && firstSeen && !endSeen && bytes.Contains(tail, []byte("subscribe")) {
 				endSeen = true
 				result.end = time.Since(started)
-				key := "q"
+				key := "\x03"
 				if mode == "--roundtrip" {
 					key = "g"
 					tail = nil
@@ -333,7 +338,7 @@ func measure(binary, document, home, mode string) (result, error) {
 				result.home = time.Since(started)
 				quitting = true
 				timeout.Reset(3 * time.Second)
-				if err := quit("q"); err != nil {
+				if err := quit("\x03"); err != nil {
 					return result, err
 				}
 			}
@@ -358,14 +363,35 @@ func measure(binary, document, home, mode string) (result, error) {
 }
 
 func run(args []string) error {
-	if len(args) < 2 || len(args) > 3 {
-		return errors.New("usage: go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/war-and-peace.md [--end|--full|--roundtrip|--screen]")
+	if len(args) < 2 {
+		return errors.New("usage: go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/artifact.md [--end|--full|--roundtrip|--screen] [--marker=text] [--term=value] [--tmux=value] [--sty=value] [--ssh-tty=value] [--term-program=value] [--kitty-window-id=value] [--color-term=value] [--ci=value]")
 	}
-	mode := ""
-	if len(args) == 3 {
-		mode = args[2]
-		if mode != "--end" && mode != "--full" && mode != "--roundtrip" && mode != "--screen" {
-			return errors.New("unknown mode: " + mode)
+	mode, marker := "", ""
+	envOverrides := map[string]string{}
+	for _, arg := range args[2:] {
+		switch {
+		case arg == "--end" || arg == "--full" || arg == "--roundtrip" || arg == "--screen":
+			mode = arg
+		case strings.HasPrefix(arg, "--marker="):
+			marker = strings.TrimPrefix(arg, "--marker=")
+		case strings.HasPrefix(arg, "--term="):
+			envOverrides["TERM"] = strings.TrimPrefix(arg, "--term=")
+		case strings.HasPrefix(arg, "--tmux="):
+			envOverrides["TMUX"] = strings.TrimPrefix(arg, "--tmux=")
+		case strings.HasPrefix(arg, "--sty="):
+			envOverrides["STY"] = strings.TrimPrefix(arg, "--sty=")
+		case strings.HasPrefix(arg, "--ssh-tty="):
+			envOverrides["SSH_TTY"] = strings.TrimPrefix(arg, "--ssh-tty=")
+		case strings.HasPrefix(arg, "--term-program="):
+			envOverrides["TERM_PROGRAM"] = strings.TrimPrefix(arg, "--term-program=")
+		case strings.HasPrefix(arg, "--kitty-window-id="):
+			envOverrides["KITTY_WINDOW_ID"] = strings.TrimPrefix(arg, "--kitty-window-id=")
+		case strings.HasPrefix(arg, "--color-term="):
+			envOverrides["COLORTERM"] = strings.TrimPrefix(arg, "--color-term=")
+		case strings.HasPrefix(arg, "--ci="):
+			envOverrides["CI"] = strings.TrimPrefix(arg, "--ci=")
+		default:
+			return errors.New("unknown argument: " + arg)
 		}
 	}
 	binary, err := filepath.Abs(args[0])
@@ -386,7 +412,7 @@ func run(args []string) error {
 		count = 1
 	}
 	for i := 1; i <= count; i++ {
-		res, err := measure(binary, document, home, mode)
+		res, err := measure(binary, document, home, mode, envOverrides, marker)
 		if err != nil {
 			return err
 		}

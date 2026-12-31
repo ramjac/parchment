@@ -1033,3 +1033,83 @@ semantics, and canonical round-trips.
 go test ./internal/spreadsheet -run '^$' -bench '^BenchmarkSpreadsheetStages$' -benchmem -benchtime=100ms -count=3
 go test ./internal/tui -run '^$' -bench '^BenchmarkLargeSpreadsheet$' -benchmem -benchtime=1x -count=3
 ```
+
+## Terminal environments and first view (TASK-32)
+
+Inventory, from code inspection and PTY experiments on this machine
+(Linux amd64, Go 1.27.1, shared machine, warm file cache, uncontrolled
+activity). The PTY harness never replies to any terminal query, so every
+sample below is an unresponsive-terminal sample.
+
+| Environment | Capability detection | First-view behavior |
+| --- | --- | --- |
+| Capable terminal (Kitty/WezTerm/Ghostty/iTerm2, `TERM`/`TERM_PROGRAM`/`KITTY_WINDOW_ID`) | `termimg.DetectProtocol` is environment-only: Kitty, iTerm2, or Sixel, else ANSI half-blocks. Color from environment only (see below). | First content in 0.37–0.38 s for the novel; no query wait. |
+| Basic terminal (`TERM=xterm-256color`, `TERM=dumb`) | `DetectProtocol` returns `ProtocolNone`; color profile is `NoTTY` for `TERM=dumb`. | First content 0.37–0.39 s; no hang. |
+| tmux (`TMUX` set) | `DetectProtocol` falls back to half-blocks. Color profile is environment-only. | First content 0.42 s with a real `tmux` binary failing fast on a bogus socket. A *hanging* `tmux info` blocks startup before any output (below). |
+| GNU screen (`STY` set) | Was missing: leaked `TERM_PROGRAM`/`KITTY_WINDOW_ID` could select a graphics protocol that does not reach the pane. Now guarded like tmux (`STY` → `ProtocolNone`). | First content 0.36–0.40 s. |
+| Remote SSH (`SSH_TTY` set, e.g. `TERM=xterm-kitty`) | No SSH guard: `TERM` is set by sshd from the client, so the client's protocol is trusted. Bubble Tea's synchronized-output query already skips SSH sessions. | First content 0.37–0.38 s; no hang. |
+| CI / no TTY (`TERM=dumb`, pipes) | `DetectProtocol` returns `ProtocolNone`; color profile `NoTTY`. | `parchment tui` fails fast (~0.25 s) with a Bubble Tea "could not open TTY" error; no partial screen and no hang. `finishCreate` already avoids opening the TUI when not interactive. |
+| Terminal that never answers queries | `tea.RequestBackgroundColor` (auto theme only) and Bubble Tea's synchronized-output query are write-only commands; the initial view renders without waiting for a reply. Keyboard enhancement is pushed with the alt screen, not queried. | All PTY samples above are unresponsive-terminal samples and all show a first view. |
+
+First usable view, 80x24, three runs each (marker = first artifact
+content in the output stream; the harness now quits with Ctrl+C, which
+all stages accept, since the raised editor limits open the novel in
+Edit rather than Preview):
+
+| Artifact | First content |
+| --- | ---: |
+| Note (3-line fixture) | 0.30–0.36 s |
+| Spreadsheet (`mortgage-budget.md`, `Principal`) | 0.30–0.33 s |
+| Presentation (`us-history.md`, title) | 0.34–0.36 s |
+| Document (`war-and-peace.md`, `Gutenberg`) | 0.36–0.40 s |
+
+The floor is dominated by process startup, not artifact size: a 3-line
+note and the 3.3 MB novel differ by only ~0.05 s. After the env-only
+color-profile change, re-runs were 0.28–0.34 s (note) and 0.41–0.51 s
+(novel); the shift is within shared-machine noise and is not claimed
+as a regression or improvement.
+
+### Findings
+
+- **Hanging `tmux` blocks startup before any output.** Reproduced with
+  a fake `tmux` that sleeps: `parchment --help` on a TTY with `TMUX`
+  set and no `COLORTERM` produced no output for 5+ seconds. A stack
+  dump shows the call chain `charm.land/lipgloss/v2` package `init` →
+  `colorprofile.NewWriter` → `colorprofile.Detect` → `tmux info`
+  (no timeout in `colorprofile`). Parchment also called
+  `colorprofile.Detect` itself at package init
+  (`internal/tui/render.go`) and again inside `tea.Run`; both are now
+  replaced by an environment-only profile (`colorprofile.Env`, passed
+  to the program with `tea.WithColorProfile`), so only the upstream
+  lipgloss `init` call remains. Removing it requires an upstream fix
+  or dropping lipgloss; it is recorded here rather than worked around
+  by setting environment variables, which package `init` cannot do.
+  Trade-off of the env-only profile: TrueColor visible only in
+  terminfo (no `COLORTERM`, `TERM` suffix, or known `TERM` name) is
+  reported at its environment level.
+- **GNU screen graphics guard added.** `STY` now forces
+  `ProtocolNone` in `termimg.DetectProtocol`, matching the existing
+  `TMUX` guard, with tests.
+- **No other user-visible first-view problem was found**, so the
+  capability-query strategy is otherwise unchanged: no DA1/XTGETTCAP
+  queries, background-color and synchronized-output queries stay
+  write-only, and graphics detection stays environment-only.
+
+Physical terminals, multiplexers with a live server, and SSH clients
+were not available in this environment; the PTY samples emulate the
+environment variables and the absence of query replies only. A human
+should still check a live tmux/screen session and a Kitty-over-SSH
+session for graphics fallbacks (see TASK-14/TASK-18).
+
+```sh
+go build -o /absolute/path/parchment ./cmd/parchment
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/war-and-peace.md
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/war-and-peace.md '--term=dumb'
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/war-and-peace.md '--term=tmux-256color' '--tmux=/tmp/tmux-1000/default,1,0'
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/war-and-peace.md '--term=screen-256color' '--sty=1234.pts-0.host'
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/war-and-peace.md '--term=xterm-kitty' '--ssh-tty=/dev/pts/3'
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/mortgage-budget.md '--marker=Principal'
+go run internal/tui/testdata/reader-open-pty.go /absolute/path/parchment /absolute/path/us-history.md '--marker=United States history'
+go test ./internal/tui/ -run '^(TestTerminalColorProfileForIsEnvOnly|TestDetectTerminalColorProfileNonTTY)$'
+go test ./internal/tui/termimg/ -run '^TestDetectProtocol$'
+```

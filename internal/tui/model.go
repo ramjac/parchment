@@ -1286,6 +1286,9 @@ func Run(ctx context.Context, config Config, opts ...tea.ProgramOption) error {
 	options := append([]tea.ProgramOption{
 		tea.WithContext(ctx),
 		tea.WithOutput(keyboardTerminalOutput{os.Stdout}),
+		// Reuse the env-only profile so the program does not re-run
+		// colorprofile.Detect (tmux subprocess, terminfo) before the first view.
+		tea.WithColorProfile(terminalColorProfile),
 	}, opts...)
 	program := tea.NewProgram(terminalModel{Model: &model}, options...)
 	_, err := program.Run()

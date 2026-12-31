@@ -136,7 +136,8 @@ func DetectProtocol() GraphicsProtocol {
 	// Inside a multiplexer the outer terminal's graphics protocol does not
 	// reach the pane, and capability queries are forbidden, so fall back to
 	// half-blocks rather than trusting leaked outer-terminal variables.
-	if os.Getenv("TMUX") != "" {
+	// TMUX marks tmux and STY marks GNU screen.
+	if os.Getenv("TMUX") != "" || os.Getenv("STY") != "" {
 		return ProtocolNone
 	}
 
