@@ -53,6 +53,20 @@ type presentationAutosaveFinishedMsg struct {
 	session uint64
 	err     error
 	cleared bool
+	state   *presentationAutosaveState
+}
+
+type presentationBaselineEncodingMsg struct {
+	session    uint64
+	generation uint64
+	encoding   json.RawMessage
+	blocks     map[string]json.RawMessage
+	err        error
+}
+
+type presentationAutosaveState struct {
+	source   string
+	workbook spreadsheet.Workbook
 }
 
 type presentationLoadedMsg struct {
@@ -155,31 +169,37 @@ type presentationModel struct {
 	loaded        bool
 	reducedMotion bool
 
-	recoveryStore         recovery.Store
-	autosaveScheduler     func(session uint64) tea.Cmd
-	transitionScheduler   func(generation uint64) tea.Cmd
-	autosaveSession       uint64
-	autosaveCancel        context.CancelFunc
-	draftStored           bool
-	pdfStore              PDFExportStore
-	lastPDFPath           string
-	pdfPrompt             promptKind
-	pdfInput              textinput.Model
-	pdfOverwritePath      string
-	pdfPending            bool
-	pdfTwoUp              bool
-	pdfFocus              int
-	pdfConfirm            confirmFocus
-	find                  findBar
-	imageRenderCache      map[string]renderedPresentationImage
-	imageRenderCacheOrder []string
-	imageRenderCacheBytes int
-	chartImages           map[string]artifact.Image
-	imageRowMarkers       map[rune]presentationImageRow
-	nextImageMarker       rune
-	imageGraphicsUsed     bool
-	imageFrame            uint64
-	imageRevision         uint64
+	recoveryStore           recovery.Store
+	autosaveScheduler       func(session uint64) tea.Cmd
+	transitionScheduler     func(generation uint64) tea.Cmd
+	autosaveSession         uint64
+	autosaveCancel          context.CancelFunc
+	draftStored             bool
+	lastAutosave            *presentationAutosaveState
+	baselineEncoding        json.RawMessage
+	baselineBlocks          map[string]json.RawMessage
+	baselineEncodingValid   bool
+	baselineGeneration      uint64
+	baselineEncodingPending bool
+	pdfStore                PDFExportStore
+	lastPDFPath             string
+	pdfPrompt               promptKind
+	pdfInput                textinput.Model
+	pdfOverwritePath        string
+	pdfPending              bool
+	pdfTwoUp                bool
+	pdfFocus                int
+	pdfConfirm              confirmFocus
+	find                    findBar
+	imageRenderCache        map[string]renderedPresentationImage
+	imageRenderCacheOrder   []string
+	imageRenderCacheBytes   int
+	chartImages             map[string]artifact.Image
+	imageRowMarkers         map[rune]presentationImageRow
+	nextImageMarker         rune
+	imageGraphicsUsed       bool
+	imageFrame              uint64
+	imageRevision           uint64
 
 	presentationOpState
 	presentationViewState
@@ -239,6 +259,9 @@ func (m *presentationModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.Cmd) {
+	if msg, ok := message.(presentationBaselineEncodingMsg); ok {
+		return m, m.presentationBaselineEncoded(msg)
+	}
 	if m.embeddedEditor != nil {
 		if msg, ok := message.(spreadsheetEmbeddedFinishedMsg); ok {
 			if msg.committed {
@@ -286,6 +309,9 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 				}
 				if msg.cleared && msg.err == nil {
 					m.draftStored = false
+					m.lastAutosave = nil
+				} else if msg.err == nil && msg.state != nil {
+					m.lastAutosave = msg.state
 				}
 				if msg.err != nil && !errors.Is(msg.err, context.Canceled) {
 					m.errMessage = "Autosave failed: " + msg.err.Error()
@@ -382,6 +408,9 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			}
 			if msg.cleared && msg.err == nil {
 				m.draftStored = false
+				m.lastAutosave = nil
+			} else if msg.err == nil && msg.state != nil {
+				m.lastAutosave = msg.state
 			}
 			if msg.err != nil && !errors.Is(msg.err, context.Canceled) {
 				m.errMessage = "Autosave failed: " + msg.err.Error()
@@ -940,6 +969,7 @@ func (m *presentationModel) beginEdit() tea.Cmd {
 	}
 	m.editing, m.discardWarning, m.editLoaded = true, false, true
 	m.status, m.errMessage = "", ""
+	m.lastAutosave = nil
 	m.editor.SetValue(m.item.Source)
 	m.editor.MarkContentSaved()
 	m.workbook = m.item.Workbook.Clone()
@@ -952,6 +982,7 @@ func (m *presentationModel) beginEdit() tea.Cmd {
 func (m *presentationModel) restoreDraft(source string, workbook spreadsheet.Workbook) tea.Cmd {
 	m.editing, m.discardWarning, m.editLoaded = true, false, true
 	m.errMessage = ""
+	m.lastAutosave = nil
 	m.draftStored = true
 	m.editor.SetValue(source)
 	m.editor.SetSavedBaseline(notetext.Document{Text: m.item.Source})
@@ -1104,12 +1135,21 @@ func (m *presentationModel) saveRecovery(session uint64) tea.Cmd {
 			}
 		}
 	}
-	m.draftStored = true
-	data := presentationRecoveryData{
-		Baseline: m.item,
-		Source:   m.recoverySource(),
-		Workbook: m.pendingWorkbook(),
+	source := m.recoverySource()
+	workbook := m.pendingWorkbook()
+	if m.draftStored && m.lastAutosave != nil && m.lastAutosave.source == source && m.lastAutosave.workbook.Equal(workbook) {
+		return m.scheduleAutosave(session)
 	}
+	if !m.baselineEncodingValid {
+		return m.encodeBaselineEncoding(session)
+	}
+	data, err := m.presentationRecoveryData(source, workbook)
+	if err != nil {
+		m.errMessage = "Autosave presentation: " + err.Error()
+		return m.scheduleAutosave(session)
+	}
+	state := &presentationAutosaveState{source: source, workbook: workbook}
+	m.draftStored = true
 	ctx, cancel := context.WithCancel(context.Background())
 	m.autosaveCancel = cancel
 	store := m.recoveryStore
@@ -1124,8 +1164,67 @@ func (m *presentationModel) saveRecovery(session uint64) tea.Cmd {
 			draft.Data = encoded
 			err = store.SaveRecovery(ctx, draft)
 		}
-		return presentationAutosaveFinishedMsg{session: session, err: err}
+		return presentationAutosaveFinishedMsg{session: session, err: err, state: state}
 	}
+}
+
+func (m *presentationModel) presentationRecoveryData(source string, workbook spreadsheet.Workbook) (presentationRecoveryData, error) {
+	if !m.baselineEncodingValid {
+		return presentationRecoveryData{}, fmt.Errorf("encode presentation baseline: baseline encoding not ready")
+	}
+	data := presentationRecoveryData{
+		Baseline: m.baselineEncoding, BaselineBlocks: m.baselineBlocks, Source: source,
+	}
+	if !workbook.Equal(m.item.Workbook) {
+		data.Workbook = &workbook
+	}
+	return data, nil
+}
+
+func (m *presentationModel) encodeBaselineEncoding(session uint64) tea.Cmd {
+	if m.baselineEncodingValid || m.baselineEncodingPending {
+		return m.scheduleAutosave(session)
+	}
+	m.baselineEncodingPending = true
+	item, generation := m.item, m.baselineGeneration
+	return func() tea.Msg {
+		encoded, err := json.Marshal(item)
+		if err != nil {
+			return presentationBaselineEncodingMsg{session: session, generation: generation, err: fmt.Errorf("encode presentation baseline: %w", err)}
+		}
+		return presentationBaselineEncodingMsg{
+			session: session, generation: generation, encoding: encoded,
+			blocks: cloneRawMessages(item.Blocks),
+		}
+	}
+}
+
+func (m *presentationModel) presentationBaselineEncoded(msg presentationBaselineEncodingMsg) tea.Cmd {
+	if msg.generation != m.baselineGeneration {
+		return nil
+	}
+	m.baselineEncodingPending = false
+	if msg.err != nil {
+		m.errMessage = "Autosave presentation: " + msg.err.Error()
+		if msg.session == m.autosaveSession && m.editing {
+			return m.scheduleAutosave(msg.session)
+		}
+		return nil
+	}
+	if !m.baselineEncodingValid {
+		m.baselineEncoding, m.baselineBlocks, m.baselineEncodingValid = msg.encoding, msg.blocks, true
+	}
+	if msg.session == m.autosaveSession && m.editing {
+		return m.saveRecovery(msg.session)
+	}
+	return nil
+}
+
+func (m *presentationModel) invalidateBaselineEncoding() {
+	m.baselineEncoding, m.baselineBlocks = nil, nil
+	m.baselineEncodingValid, m.lastAutosave = false, nil
+	m.baselineEncodingPending = false
+	m.baselineGeneration++
 }
 
 func (m *presentationModel) close() tea.Cmd {
@@ -1244,6 +1343,7 @@ func (m *presentationModel) leaveEditor() {
 	// Discard any workbook state that was not saved to the file.
 	m.workbook = m.item.Workbook.Clone()
 	m.workbookDirty = false
+	m.lastAutosave = nil
 	if m.draftStored && m.recoveryStore != nil {
 		store, path := m.recoveryStore, m.path
 		m.draftStored = false
@@ -1349,6 +1449,7 @@ func (m *presentationModel) setItem(item presentation.Presentation) {
 		return
 	}
 	m.item, m.deck, m.loaded = item, deck, true
+	m.invalidateBaselineEncoding()
 	m.workbook = item.Workbook.Clone()
 	if m.editing {
 		// History replaced the baseline out from under the open editor:

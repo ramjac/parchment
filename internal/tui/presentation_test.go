@@ -2174,17 +2174,8 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 		t.Fatal("expected dirty = true after change")
 	}
 
-	// Trigger autosave
-	cmd := m.saveRecovery(m.autosaveSession)
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd from saveRecovery")
-	}
-	msg := cmd()
-	finMsg, ok := msg.(presentationAutosaveFinishedMsg)
-	if !ok || finMsg.err != nil {
-		t.Fatalf("unexpected autosave msg: %+v", msg)
-	}
-	m.Update(finMsg)
+	// Trigger autosave (baseline encoding runs first, in the background).
+	runPresentationAutosave(t, m)
 	if !m.draftStored {
 		t.Fatal("expected draftStored = true")
 	}
