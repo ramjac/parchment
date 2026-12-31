@@ -128,9 +128,8 @@ median of 3.711 seconds and allocated about 619.5 MB per operation. A single
 600-cell spreadsheet paste and recalculation took 25.24 ms and allocated
 17.8 MB. Allocation totals include cumulative allocations, not live memory.
 
-The full novel exceeds the editor's 1,000,000-byte and 10,000-line limits;
-the benchmark checks clean refusal without changing the source. Its editable
-excerpt uses the first 4,500 lines of the document body. The in-memory reader
+The full novel is within the raised editor limits (4 MiB / 100,000 lines);
+its editable excerpt uses the first 4,500 lines of the document body. The in-memory reader
 case excludes file loading; the scrolling
 case starts with the reader already constructed. Spreadsheet edit/save above
 uses the service, not a simulated grid edit. None of the model benchmarks
@@ -811,4 +810,55 @@ document takes ~0.1 ms and preserves the source.
 ```sh
 GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkLargeArtifactLimits' -benchmem -benchtime=1x -count=1
 PARCHMENT_BENCH_MEDIA=1 GOMEMLIMIT=512MiB go test ./internal/tui -run '^$' -bench '^BenchmarkLargeArtifactLimits/Media20MiB' -benchmem -benchtime=1x -count=1
+```
+
+## Native text editor limits (TASK-29)
+
+The editor now uses change-based undo/redo: each entry stores only the
+affected line range, its line endings, and the cursor/selection before and
+after, bounded by the configured entry count (default 200) and an 8 MiB
+stored-bytes budget. Insertion checks use an incrementally maintained UTF-8
+byte count plus the selection size, and dirty detection uses the existing
+incremental content fingerprint, so neither rebuilds the buffer. The
+line-of-runes buffer was kept: single-line undo/redo now replaces the line
+in place, and line-splitting edits still copy the line-header array, which
+is proportional to line count rather than text size. Switching to a rope or
+piece table would risk the visual-selection behaviour for a remaining cost
+that is already small (see below).
+
+Limits are defined once in `internal/notetext` (`MaxText`, `MaxLines`) and
+shared by notes, documents, and presentations: 4 MiB / 100,000 lines.
+Single-iteration runs, shared machine, warm cache:
+
+| Workload | Operation | Median time | Allocations |
+| --- | --- | ---: | ---: |
+| Near-limit synthetic (3.6 MB, 90,000 lines) | Load | 20.8 ms | 30.0 MB |
+| Near-limit | View middle 80x24 | 0.67 ms | 10.8 KB |
+| Near-limit | Find "quick" (90,000 matches) | 19.4 ms | 13.0 MB |
+| Near-limit | Insert and undo, middle | 0.014 ms | 1.5 KB |
+| Near-limit | Insert and undo, start | 0.19 ms | 254 KB |
+| Near-limit | Undo/redo cycle | 0.028 ms | 2.2 KB |
+| Near-limit | `Value()` (save/autosave shape) | 22.1 ms | 25.7 MB |
+| Novel (3.3 MB, 66,068 lines) | Load | 20.1 ms | 24.2 MB |
+| Novel | Insert and undo, middle | 0.018 ms | 0.8 KB |
+| Novel | Find "war" | 15.0 ms | 159 KB |
+| Novel as plain-text note | Open 80x24 | 66.0 ms | 94.4 MB |
+| Novel as plain-text note | Preview 80x24 | 1.39 s | 404 MB |
+| Novel as plain-text note | Edit and save | 111 ms | 132 MB |
+| Novel as plain-text note | Undo/redo cycle | 0.96 ms | 2.0 MB |
+| Novel as plain-text note | Autosave (whole-text draft) | 80.5 ms | 79.9 MB |
+
+Peak RSS for a fresh editor test process loading the near-limit workload:
+50,576 KiB. Before this change, guide-note InsertAndUndo (42 KB) took
+0.58 ms / 896 KB; the same operation on the novel is now 0.018 ms / 0.8 KB.
+Whole-text `Value()` on load, save, autosave, and note preview remains
+O(buffer) and is now bounded by the 4 MiB limit; note preview still renders
+the whole document with Glamour on toggle. Oversized input (above
+`MaxText`/`MaxLines`, or raw input above `MaxText*4`) is refused without
+changing the source, and encoding/line-ending round trips are covered by
+`TestEncodingRoundTrips` and the editor ending-preservation tests.
+
+```sh
+go test ./internal/tui/editor -run '^$' -bench '^(BenchmarkNearLimitEditor|BenchmarkNovelEditor)$' -benchmem -benchtime=10x -count=1
+go test ./internal/tui -run '^$' -bench '^BenchmarkLargeNoteWorkflow$' -benchmem -benchtime=1x -count=3
 ```

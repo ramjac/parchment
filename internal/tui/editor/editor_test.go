@@ -240,6 +240,10 @@ func TestMarkdownColorsRespectFencesSelectionAndEdits(t *testing.T) {
 		t.Fatalf("editing colored source failed: %q", ed.View())
 	}
 	ed.Undo()
+	if !ed.Selection.Active || ed.Selection.Anchor != (Point{Line: 3, Col: 2}) || ed.Cursor != (Point{Line: 3, Col: 8}) {
+		t.Fatalf("undo did not restore the pre-edit selection: %+v cursor=%+v", ed.Selection, ed.Cursor)
+	}
+	ed.Selection = Selection{Anchor: ed.Cursor}
 	if !strings.Contains(ed.View(), heading.Render("# actual heading")) {
 		t.Fatalf("undo did not restore Markdown color: %q", ed.View())
 	}
@@ -1663,8 +1667,8 @@ func TestUndo(t *testing.T) {
 
 		// Verify redo stack stored the state prior to undo
 		redoSnap := ed.redoStack[0]
-		if string(redoSnap.Lines[0]) != "Alpha Beta" {
-			t.Errorf("redoStack snapshot lines = %q, want %q", string(redoSnap.Lines[0]), "Alpha Beta")
+		if string(redoSnap.inserted[0]) != "Alpha Beta" {
+			t.Errorf("redoStack snapshot lines = %q, want %q", string(redoSnap.inserted[0]), "Alpha Beta")
 		}
 	})
 
@@ -1737,8 +1741,8 @@ func TestUndo(t *testing.T) {
 		ed.Lines[0][0] = 'X'
 
 		// Verify that remaining snapshot in undoStack ("Original") is unaffected
-		if string(ed.undoStack[0].Lines[0]) != "Original" {
-			t.Errorf("undoStack snapshot line = %q, want %q", string(ed.undoStack[0].Lines[0]), "Original")
+		if string(ed.undoStack[0].removed[0]) != "Original" {
+			t.Errorf("undoStack snapshot line = %q, want %q", string(ed.undoStack[0].removed[0]), "Original")
 		}
 	})
 
@@ -1840,8 +1844,8 @@ func TestRedo(t *testing.T) {
 
 		// Verify undo stack stored the state prior to redo ("Alpha")
 		undoSnap := ed.undoStack[0]
-		if string(undoSnap.Lines[0]) != "Alpha" {
-			t.Errorf("undoStack snapshot lines = %q, want %q", string(undoSnap.Lines[0]), "Alpha")
+		if string(undoSnap.removed[0]) != "Alpha" {
+			t.Errorf("undoStack snapshot lines = %q, want %q", string(undoSnap.removed[0]), "Alpha")
 		}
 	})
 
@@ -1961,8 +1965,8 @@ func TestRedo(t *testing.T) {
 		ed.Lines[0][0] = 'X'
 
 		// Verify snapshot in undoStack ("Original") is unaffected by active buffer mutation
-		if string(ed.undoStack[0].Lines[0]) != "Original" {
-			t.Errorf("undoStack snapshot line = %q, want %q", string(ed.undoStack[0].Lines[0]), "Original")
+		if string(ed.undoStack[0].removed[0]) != "Original" {
+			t.Errorf("undoStack snapshot line = %q, want %q", string(ed.undoStack[0].removed[0]), "Original")
 		}
 	})
 

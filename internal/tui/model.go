@@ -1180,11 +1180,7 @@ func (m *Model) startTextEdit(snapshot note.TextSnapshot) bool {
 }
 
 func isUnpreservableText(text string) bool {
-	if len(text) > 1_000_000 {
-		return true
-	}
-	lines := strings.Split(text, "\n")
-	if len(lines) > 10_000 {
+	if len(text) > notetext.MaxText || strings.Count(text, "\n")+1 > notetext.MaxLines {
 		return true
 	}
 	for _, r := range text {

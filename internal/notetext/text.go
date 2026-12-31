@@ -24,8 +24,8 @@ const (
 	Windows1252 = "windows-1252"
 	Latin1      = "iso-8859-1"
 	ShiftJIS    = "shift-jis"
-	MaxText     = 1_000_000
-	MaxLines    = 10_000
+	MaxText     = 4 << 20
+	MaxLines    = 100_000
 )
 
 type Ending string
@@ -94,7 +94,7 @@ func ValidateText(text string) error {
 		return errors.New("note text is not valid UTF-8")
 	}
 	if len(text) > MaxText || strings.Count(text, "\n")+1 > MaxLines {
-		return errors.New("note exceeds editor limits (1,000,000 UTF-8 bytes or 10,000 lines)")
+		return fmt.Errorf("note exceeds editor limits (%d UTF-8 bytes or %d lines)", MaxText, MaxLines)
 	}
 	for _, r := range text {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {

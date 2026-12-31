@@ -115,7 +115,7 @@ duplicate metadata, malformed JSON, and invalid metadata are errors. Unknown
 reserved blocks can be preserved by artifact readers that do not own them.
 The implementation caps complete Markdown artifacts at 32 MiB, including
 metadata and structured blocks. The same file-read cap applies to plain notes.
-The editor's separate 1,000,000-byte / 10,000-line limits still apply: larger
+The editor's separate 4 MiB / 100,000-line limits (defined once in `internal/notetext`) apply: larger
 bodies open in Preview only and are refused by the editor without changing
 the source.
 
