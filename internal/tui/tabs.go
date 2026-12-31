@@ -15,14 +15,32 @@ func editPreviewTabLabel(editing bool) string {
 	return "Edit [Preview]"
 }
 
-// withEditPreviewTabs appends the tabs to a header line, truncating the
-// header so the tabs stay visible in narrow terminals.
-func withEditPreviewTabs(header string, width int, editing bool) string {
-	tabs := "  ·  " + editPreviewTabLabel(editing)
+// styledTabLabel renders two tab labels with the active one as a button
+// (Selection background) and the inactive one muted. The visible text is
+// identical to the plain label, so hit-testing by display width is
+// unaffected.
+func styledTabLabel(first, second string, firstActive bool, th Theme) string {
+	if firstActive {
+		return th.Selection.Render(first) + " " + th.Muted.Render(second)
+	}
+	return th.Muted.Render(first) + " " + th.Selection.Render(second)
+}
+
+func appendTabs(header string, width int, plain, styled string) string {
+	tabs := "  ·  " + plain
 	if width > 0 && ansi.StringWidth(header)+ansi.StringWidth(tabs) > width {
 		header = ansi.Truncate(header, max(width-ansi.StringWidth(tabs), 1), "…")
 	}
-	return header + tabs
+	return header + "  ·  " + styled
+}
+
+// withEditPreviewTabs appends the tabs to a header line, truncating the
+// header so the tabs stay visible in narrow terminals.
+func withEditPreviewTabs(header string, width int, editing bool, th Theme) string {
+	if editing {
+		return appendTabs(header, width, "[Edit] Preview", styledTabLabel("[Edit]", "Preview", true, th))
+	}
+	return appendTabs(header, width, "Edit [Preview]", styledTabLabel("Edit", "[Preview]", false, th))
 }
 
 // editPreviewTabHit reports whether x falls on a tab label in the header

@@ -152,6 +152,58 @@ func TestControlsRecoveryButtons(t *testing.T) {
 	}
 }
 
+func TestControlsPDFPromptMouseCancel(t *testing.T) {
+	h := newHarness(t, artifact.NoteKind)
+	h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	h.send(mouseEvent{Action: mousePress, Button: mouseLeft, X: 14, Y: 4})
+	if h.m.pdfPrompt != promptNone || h.m.status != "PDF export cancelled" {
+		t.Fatalf("mouse Cancel: prompt=%v status=%q", h.m.pdfPrompt, h.m.status)
+	}
+}
+
+func TestControlsImageFormTabCycleAndSaveAsFocus(t *testing.T) {
+	h := newImageHarness(t)
+	m := h.m
+	h.send(tea.WindowSizeMsg{Width: 80, Height: 24})
+	h.key("c")
+	for range 4 {
+		h.key("tab")
+	}
+	if !m.onButtons || m.btnFocus != 1 {
+		t.Fatalf("Tab past last field should focus Apply: onButtons=%v btnFocus=%d", m.onButtons, m.btnFocus)
+	}
+	h.key("tab")
+	if !m.onButtons || m.btnFocus != 0 {
+		t.Fatalf("Tab should move Apply to Cancel: onButtons=%v btnFocus=%d", m.onButtons, m.btnFocus)
+	}
+	h.key("tab")
+	if m.onButtons || m.focus != 0 || !m.fields[0].Focused() {
+		t.Fatalf("Tab should return to first field: onButtons=%v focus=%d", m.onButtons, m.focus)
+	}
+	h.key("esc")
+	h.key("s")
+	if m.prompt != imageSaveAs {
+		t.Fatalf("save-as form not opened: %v", m.prompt)
+	}
+	for range 1 {
+		h.key("tab")
+	}
+	h.key("enter")
+	if m.err == "" || m.focus != 0 || !m.fields[0].Focused() {
+		t.Fatalf("empty Save as should refocus path: err=%q focus=%d", m.err, m.focus)
+	}
+}
+
+func TestControlsRecoveryMouseQuit(t *testing.T) {
+	h := newHarness(t, artifact.NoteKind)
+	h.m.stage = stageRecovery
+	h.m.opened.draft.UpdatedAt = time.Now().UTC()
+	h.send(mouseEvent{Action: mousePress, Button: mouseLeft, X: 38, Y: 6})
+	if !h.quit {
+		t.Fatal("clicking Quit should quit")
+	}
+}
+
 // Discard: visible buttons, Tab focus, Enter keeps editing.
 func TestControlsDiscardAndRecoveryButtons(t *testing.T) {
 	h := newHarness(t, artifact.NoteKind)

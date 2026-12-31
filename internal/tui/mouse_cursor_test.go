@@ -38,7 +38,7 @@ func TestPresentationClickPositionsSourceCursor(t *testing.T) {
 	m.beginEdit()
 	m.editor.SetValue("alpha\nbravo")
 	m.editor.Focus()
-	m.Update(mouseEvent{X: 6, Y: 3, Action: mousePress, Button: mouseLeft})
+	m.Update(mouseEvent{X: 6, Y: 4, Action: mousePress, Button: mouseLeft})
 	m.editor.InsertRune('!')
 	if m.editor.Value() != "alpha\nbr!avo" {
 		t.Fatalf("presentation click positioned cursor at %q", m.editor.Value())
@@ -52,18 +52,18 @@ func TestPresentationClickPositionsSourceCursor(t *testing.T) {
 
 func TestSpreadsheetClickSelectsCellAndPositionsInput(t *testing.T) {
 	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "One"}, {Value: "Two"}}})
-	m.Update(mouseEvent{X: 2 + m.rowHeaderWidth() + spreadsheetColumnWidth + 3, Y: 4,
+	m.Update(mouseEvent{X: 2 + m.rowHeaderWidth() + spreadsheetColumnWidth + 3, Y: 5,
 		Action: mousePress, Button: mouseLeft})
 	if m.column != 1 || m.row != 0 {
 		t.Fatalf("clicked cell selected row=%d column=%d", m.row, m.column)
 	}
-	m.Update(mouseEvent{X: 0, Y: 4, Action: mousePress, Button: mouseLeft})
+	m.Update(mouseEvent{X: 0, Y: 5, Action: mousePress, Button: mouseLeft})
 	if m.column != 1 || m.row != 0 {
 		t.Fatalf("row-header click selected row=%d column=%d", m.row, m.column)
 	}
 	m.Update(sheetKey("enter"))
 	m.input.SetValue("Two")
-	m.Update(mouseEvent{X: len(spreadsheet.CellName(1, 2)) + 3 + 1, Y: 1,
+	m.Update(mouseEvent{X: 7, Y: 2,
 		Action: mousePress, Button: mouseLeft})
 	m.Update(tea.KeyPressMsg{Code: []rune(string("!"))[0], Text: string("!")})
 	if m.input.Value() != "T!wo" {

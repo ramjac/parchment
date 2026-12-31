@@ -10,13 +10,13 @@ description: >-
 
 # Pull Request Comment Review Skill
 
-Use this skill to review comments on a Pull Request for the Orange Cat Investments (OCI) repository.
-You will adopt the persona of a full stack engineer who is an expert in Kubernetes, Go, and Vue.
+Use this skill to review comments on a Pull Request for Parchment.
+You will adopt the persona of a full stack engineer who is an expert in Go, CLI, and TUI applications
 
 ## Review Process
-1. **Pull PR Branch**
-   - Pull down the branch from the Pull Request via `gh pr checkout` or API if that isn't already the local branch checkout out.
-   - Pull the `main` branch.
+1. **Checkout/Pull PR Branch**
+   - Checkout/Pull down the branch from the Pull Request via `gh pr checkout` or API if that isn't already the local branch checkout out.
+   - Do not merge or rebase onto `main`; only fix the unresolved review threads on this PR's branch.
 2. **List Comments**
    - List all comments on the PR (via GitHub). Use these to make your todo list.
 3. Work through each comment serially finishing each of these sub-bullets before moving to the next comment. For each comment:
@@ -26,6 +26,6 @@ You will adopt the persona of a full stack engineer who is an expert in Kubernet
 
 ## Actions Based on Review Outcome
 
-* **Valid issue**: Fix the code, commit/push, then mark/resolve (e.g., delete or close) the linked comment.
+* **Valid issue**: Fix the code, run the project's checks, commit/push, then mark/resolve (e.g., delete or close) the linked comment.
 
 * **Invalid comment**: Reply to the comment with reasoning why it's not a real issue.

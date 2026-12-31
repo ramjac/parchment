@@ -1516,6 +1516,25 @@ func TestModelUpdateHistoryChangedMsg(t *testing.T) {
 		}
 	})
 
+	t.Run("cancelling status shown over busy activity", func(t *testing.T) {
+		h := newHarness(t, artifact.NoteKind)
+		h.m.pending = true
+		_ = h.m.activity.start("Saving…", "")
+		h.m.status = "Cancelling…"
+		if got := h.m.statusLine(); !strings.Contains(got, "Cancelling…") {
+			t.Errorf("statusLine = %q, want Cancelling…", got)
+		}
+	})
+
+	t.Run("history cancelled is info not error", func(t *testing.T) {
+		h := newHarness(t, artifact.NoteKind)
+		h.m.pending = true
+		h.m.Update(historyChangedMsg{err: context.Canceled, changed: true})
+		if h.m.pending || h.m.stage == stageFailed || h.m.activity.kind != activityInfo || !strings.Contains(h.m.activity.View(), "Cancelled") {
+			t.Fatalf("cancelled history: pending=%t stage=%d kind=%d activity=%q", h.m.pending, h.m.stage, h.m.activity.kind, h.m.activity.View())
+		}
+	})
+
 	t.Run("history success", func(t *testing.T) {
 		h := newHarness(t, artifact.NoteKind)
 		h.m.pending = true

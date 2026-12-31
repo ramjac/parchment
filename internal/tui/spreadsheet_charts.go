@@ -186,6 +186,7 @@ func (m *spreadsheetModel) updateCharts(msg tea.KeyPressMsg) tea.Cmd {
 		case "esc":
 			ui.fields[ui.stage].Blur()
 			ui.formSeq++
+			m.activity.finishOwned("chart-preview")
 			ui.mode = ui.formReturn
 			m.errMessage = ""
 			return nil
@@ -281,6 +282,72 @@ func (m *spreadsheetModel) updateCharts(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // chartFormSize returns the inner pane sizes, excluding shared chrome.
+func (m *spreadsheetModel) updateChartMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress || msg.Button != mouseLeft {
+		return nil
+	}
+	ui := &m.charts
+	if ui.mode == chartDelete {
+		if action, ok := buttonHitAt(msg.X, msg.Y, 4, []string{"Cancel", "Delete chart"}, []string{"cancel", "confirm"}, ui.deleteConfirm.focus, m.theme); ok {
+			if action == "confirm" {
+				ui.mode = chartClosed
+				id := m.selectedChart().ID
+				if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+					return spreadsheet.DeleteChartFromBook(book, id)
+				}) {
+					ui.index = min(ui.index, max(0, len(m.book.Charts)-1))
+					m.status = "Chart deleted; Ctrl+S saves workbook"
+					return m.syncAutosave()
+				}
+				return nil
+			}
+			ui.mode = chartClosed
+		}
+		return nil
+	}
+	if ui.mode != chartForm {
+		return nil
+	}
+	left, _, _, formRows, _ := m.chartFormSize()
+	row := msg.Y - 3
+	if row < 0 || row >= formRows {
+		return nil
+	}
+	start := min(max(0, ui.stage-formRows+1), len(ui.fields)-formRows)
+	index := start + row
+	formX := 2
+	if left > 0 {
+		formX += left + 1
+	}
+	switch index {
+	case 0:
+		_, areas := renderChoiceRow("Type", []string{"Bar", "Line"}, 0, true, m.theme)
+		if opt, ok := hitAt(areas, msg.X-formX, 0); ok {
+			ui.stage = 0
+			if opt == "Line" {
+				ui.draft.Type = "line"
+			} else {
+				ui.draft.Type = "bar"
+			}
+			m.errMessage = ""
+			return m.renderChartFormPreview()
+		}
+		return nil
+	case 3, 4:
+		ui.stage = index
+		if index == 3 {
+			ui.draft.Header = !ui.draft.Header
+		} else {
+			ui.draft.Labels = !ui.draft.Labels
+		}
+		m.errMessage = ""
+		return m.renderChartFormPreview()
+	default:
+		ui.stage = index
+		return m.focusChartField()
+	}
+}
+
 func (m *spreadsheetModel) chartFormSize() (left, right, height, formRows, previewRows int) {
 	width := max(1, m.width-4)
 	height = max(1, m.height-5)
@@ -310,6 +377,7 @@ func (m *spreadsheetModel) renderChartFormPreview() tea.Cmd {
 	_, err := m.chartFormDraft()
 	if err != nil {
 		ui.formError = err.Error()
+		m.activity.finishOwned("chart-preview")
 		return nil
 	}
 	ui.formText = "Updating preview…"
@@ -321,11 +389,13 @@ func (m *spreadsheetModel) renderChartFormPreview() tea.Cmd {
 func (m *spreadsheetModel) prepareChartFormPreview(msg spreadsheetChartFormPreviewRequest) tea.Cmd {
 	ui := &m.charts
 	if ui.mode != chartForm || msg.seq != ui.formSeq {
+		m.activity.finishOwned("chart-preview")
 		return nil
 	}
 	draft, err := m.chartFormDraft()
 	if err != nil {
 		ui.formError = err.Error()
+		m.activity.finishOwned("chart-preview")
 		return nil
 	}
 	if draft.ID == "" {
@@ -335,7 +405,7 @@ func (m *spreadsheetModel) prepareChartFormPreview(msg spreadsheetChartFormPrevi
 	_, cols, _, _, rows := m.chartFormSize()
 	monochrome := terminalColorProfile == colorprofile.Ascii
 	theme := m.theme
-	tick := m.activity.start("Updating chart preview…", "")
+	tick := m.activity.startOwned("chart-preview", "Updating chart preview…", "")
 	op := func() tea.Msg {
 		result := spreadsheetChartFormPreviewMsg{seq: msg.seq}
 		data, err := spreadsheet.EvaluateChart(&book, draft)
@@ -371,10 +441,10 @@ func spreadsheetChartFormSummary(data spreadsheet.ChartData) string {
 
 func (m *spreadsheetModel) chartFormPreviewed(msg spreadsheetChartFormPreviewMsg) {
 	ui := &m.charts
+	m.activity.finishOwned("chart-preview")
 	if ui.mode != chartForm || msg.seq != ui.formSeq {
 		return
 	}
-	m.activity.finish()
 	if msg.err != nil {
 		ui.formError = msg.err.Error()
 	} else {
@@ -492,5 +562,5 @@ func (m *spreadsheetModel) viewCharts() string {
 		help = "tab focus • enter confirm • y delete • n/esc cancel"
 	}
 	return chromeLayout(m.width, m.height, m.renderHeader(), m.theme.Muted.Render(runewidth.Truncate(help, m.width, "…")),
-		content, m.renderStatus(), m.spreadsheetFrameSpec(), m.theme)
+		content, m.renderStatus(), "", m.spreadsheetFrameSpec(), m.theme)
 }

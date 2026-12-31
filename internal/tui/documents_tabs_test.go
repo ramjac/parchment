@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/ramjac/parchment/internal/document"
 	"github.com/ramjac/parchment/internal/filerepo"
 	"github.com/ramjac/parchment/internal/presentation"
@@ -161,5 +162,161 @@ func TestDocumentRecoveryDraftFromPreview(t *testing.T) {
 	h.key("q")
 	if !h.quit {
 		t.Fatal("second q did not close from Preview")
+	}
+}
+
+func TestBreakPendingCShowsContinuationAndArrowsChoose(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.act("break")
+	h.key("c")
+	if s.choicePending != "c" || s.choice == nil || s.choice.pendingNote == "" {
+		t.Fatalf("pending c not shown: pending=%q note=%q", s.choicePending, s.choice.pendingNote)
+	}
+	for range 3 {
+		h.send(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	if s.choicePending != "c" || s.choice.selected != 3 {
+		t.Fatalf("arrows while pending c lost state: pending=%q selected=%d", s.choicePending, s.choice.selected)
+	}
+	h.send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if s.choice != nil || s.choicePending != "" || !strings.Contains(s.body.Value(), document.SectionBreakMarkup(2, true)) {
+		t.Fatalf("Enter while pending c did not apply selection: body=%q", s.body.Value())
+	}
+}
+
+func TestBreakPendingCEscRefocusesBody(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.act("break")
+	h.key("c")
+	h.key("esc")
+	if s.choice != nil || s.choicePending != "" || !s.body.Focused {
+		t.Fatalf("pending-c Esc did not refocus body: choice=%v pending=%q focused=%t", s.choice, s.choicePending, s.body.Focused)
+	}
+}
+
+func TestBreakDigitThenCAppliesContinuousBreak(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.act("break")
+	h.key("2")
+	if s.choicePending != "2" || s.choice == nil || s.choice.pendingNote == "" {
+		t.Fatalf("pending digit not shown: pending=%q note=%q", s.choicePending, s.choice.pendingNote)
+	}
+	h.key("c")
+	if s.choice != nil || s.choicePending != "" || !strings.Contains(s.body.Value(), document.SectionBreakMarkup(2, true)) {
+		t.Fatalf("2c did not apply continuous break: body=%q", s.body.Value())
+	}
+}
+
+func TestPagesAvailableCacheInvalidatesOnSourceChange(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "plain"})
+	s := h.m.documents
+	if ok, _ := s.pagesAvailable(); !ok {
+		t.Fatal("plain body should be page-available")
+	}
+	s.snapshot = document.Document{Body: "bad\x01body"}
+	if ok, _ := s.pagesAvailable(); ok {
+		t.Fatal("control character should invalidate cached availability")
+	}
+	s.snapshot = document.Document{Body: "plain again"}
+	if ok, _ := s.pagesAvailable(); !ok {
+		t.Fatal("valid body should become page-available again")
+	}
+}
+
+func TestReaderControlLineShownWhenOutlineHidden(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# One\n\nfirst\n\n# Two\n\nsecond"})
+	h.key("f5")
+	h.send(tea.WindowSizeMsg{Width: 60, Height: 20})
+	s := h.m.documents
+	view := ansi.Strip(h.m.View().Content)
+	if !strings.Contains(view, "Pages:") || !strings.Contains(view, "Prev section") {
+		t.Fatalf("narrow Preview missing control line:\n%s", view)
+	}
+	if len(s.readerControlHits) == 0 {
+		t.Fatal("control line recorded no hit areas")
+	}
+}
+
+func TestDocumentTabHeaderClickSwitchesTabs(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# One\n\nfirst"})
+	s := h.m.documents
+	headerWidth := len("parchment  ·  " + s.path)
+	// Edit is current: "[Edit] Preview", second token starts after "] ".
+	s.updateMouse(mouseEvent{X: headerWidth + 5 + 5 + 2, Y: 0, Action: mousePress, Button: mouseLeft})
+	if !s.reading {
+		t.Fatal("clicking Preview tab did not switch to Preview")
+	}
+	// Preview is current: "[Preview] Edit", second token is Edit.
+	s.updateReaderMouse(mouseEvent{X: headerWidth + 5 + 8 + 2, Y: 0, Action: mousePress, Button: mouseLeft})
+	if s.reading || !s.body.Focused {
+		t.Fatalf("clicking Edit tab did not return focused to Edit: reading=%v focused=%v", s.reading, s.body.Focused)
+	}
+}
+
+func TestDocumentF5BypassesRenderingQueue(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# One\n\nfirst"})
+	s := h.m.documents
+	h.key("f5")
+	s.readerRendering = true
+	s.readerQueuedInput = []tea.Msg{tea.KeyPressMsg{Code: 'j', Text: "j"}}
+	s.updateReaderKey(tea.KeyPressMsg{Code: tea.KeyF5})
+	if s.reading || s.readerRendering || len(s.readerQueuedInput) != 0 {
+		t.Fatalf("F5 queued behind rendering: reading=%v rendering=%v queued=%d", s.reading, s.readerRendering, len(s.readerQueuedInput))
+	}
+}
+
+func TestDocumentPreviewERestoresBodyFocus(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# One\n\nfirst"})
+	s := h.m.documents
+	h.key("f5")
+	if s.body.Focused {
+		t.Fatal("Preview did not blur the body")
+	}
+	h.key("e")
+	if s.reading || !s.body.Focused {
+		t.Fatalf("e did not return focused to Edit: reading=%v focused=%v", s.reading, s.body.Focused)
+	}
+}
+
+func TestDocumentEditorOutlineKeepsCacheForProseEdit(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# One\n\nParagraph text.\n\n# Two\n\nMore text."})
+	s := h.m.documents
+	if len(s.editorOutline()) != 2 {
+		t.Fatal("initial outline missing sections")
+	}
+	rev := s.body.ContentRevision()
+	s.body.SetCursorAtRow(editor.Point{Line: 2, Col: 9}, 0)
+	s.body.InsertString("x")
+	if got := len(s.editorOutline()); got != 2 {
+		t.Fatalf("prose edit changed outline to %d entries", got)
+	}
+	if s.body.ContentRevision() == rev {
+		t.Fatal("test did not edit the body")
+	}
+	s.body.SetCursorAtRow(editor.Point{Line: 2, Col: 0}, 0)
+	s.body.InsertString("# ")
+	if got := len(s.editorOutline()); got != 3 {
+		t.Fatalf("heading edit did not rebuild outline: got %d entries", got)
+	}
+}
+
+func TestDocumentPagesCancelInvalidatesSession(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{Body: "# Hello\n\nSome text"})
+	s := h.m.documents
+	h.key("f5")
+	cmd := s.togglePages()
+	if cmd == nil || !s.pagesPending {
+		t.Fatal("Pages layout did not start")
+	}
+	session := s.pagesSession
+	s.cancelPages()
+	if s.pagesSession == session || s.pagesPending {
+		t.Fatal("cancelPages did not invalidate the pending session")
+	}
+	if msg := cmd(); msg.(documentPagesMsg).session == s.pagesSession && s.pagesPending {
+		t.Fatal("stale page result was accepted after cancellation")
 	}
 }

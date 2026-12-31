@@ -256,7 +256,6 @@ const (
 	promptImage
 	promptHeader
 	promptFooter
-	promptBreak
 	promptPDF
 	promptPDFOverwrite
 )
@@ -283,31 +282,37 @@ type documentEditorState struct {
 	workbook    spreadsheet.Workbook
 	// imagesDirty and workbookDirty track changes made by events the body
 	// editor does not see (image inserts, embedded workbook commits).
-	imagesDirty      bool
-	workbookDirty    bool
-	focus            editorFocus
-	toolbarIndex     int
-	prompt           promptKind
-	promptInput      textinput.Model
-	pagesMode        bool
-	pagesPending     bool
-	pagesSession     uint64
-	pagesCancel      context.CancelFunc
-	pagesStale       bool
-	editLoaded       bool
-	editUnavailable  string
-	previewSource    document.Document
-	previewSourceSet bool
-	editPages        []document.Page
-	editLinks        []linkHitBox
-	editPage         int
-	previewMatches   []renderedMatch
-	previewMatch     int
+	imagesDirty       bool
+	workbookDirty     bool
+	focus             editorFocus
+	toolbarIndex      int
+	prompt            promptKind
+	promptInput       textinput.Model
+	pagesMode         bool
+	pagesPending      bool
+	pagesAvailCached  bool
+	pagesAvailBody    string
+	pagesAvailUnavail string
+	pagesAvailOK      bool
+	pagesAvailReason  string
+	pagesSession      uint64
+	pagesCancel       context.CancelFunc
+	pagesStale        bool
+	editLoaded        bool
+	editUnavailable   string
+	previewSource     document.Document
+	previewSourceSet  bool
+	editPages         []document.Page
+	editLinks         []linkHitBox
+	editPage          int
+	previewMatches    []renderedMatch
+	previewMatch      int
 	// editPageLine is the first page line shown by the print preview.
 	editPageLine               int
 	discardWarning             bool
 	editorOutlineOffset        int
 	editorOutlineCache         []document.Section
+	editorOutlineSnapshot      [][]rune
 	editorOutlineRev           uint64
 	editorOutlineLayout        document.Layout
 	editorOutlineCached        bool
@@ -375,6 +380,8 @@ type documentReaderState struct {
 // It owns UI state only; document rules live in the document service.
 type documentsScreen struct {
 	imageState                documentImageState
+	pagesImageState           documentImageState
+	continuousOutline         []document.Section
 	readerSource              *readerWindowSource
 	readerProgress            func([]string) bool
 	readerProgressApproximate bool
@@ -413,6 +420,7 @@ type documentsScreen struct {
 	choice            *picker
 	choiceAction      string
 	choicePending     string
+	readerControlHits []hitRect
 
 	documentChangesState
 	documentEditorState
@@ -469,6 +477,7 @@ func newDocumentsScreen(service *document.Service, path string, newContext func(
 func (s *documentsScreen) resize(width, height int) tea.Cmd {
 	if s.width != width || s.height != height {
 		s.imageState.frame++
+		s.pagesImageState.frame++
 	}
 	s.width, s.height = width, height
 	s.resizeChangeReview()
@@ -586,6 +595,9 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 	case imageLoadedMsg:
 		return s.imageLoaded(msg)
 	case tea.PasteMsg:
+		if s.choice != nil || s.helpState.open {
+			return nil
+		}
 		if s.reading && s.readerRendering {
 			if len(s.readerQueuedInput) < maxQueuedReaderInput {
 				s.readerQueuedInput = append(s.readerQueuedInput, msg)
@@ -622,6 +634,19 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		s.layoutEditor()
 		return cmd
 	case mouseEvent:
+		if s.helpState.open {
+			if s.helpState.handleWheel(msg) {
+				_, defs := s.documentBindings()
+				s.helpState.clampScroll(len(defs), s.height)
+			}
+			return nil
+		}
+		if s.choice != nil {
+			return s.updateChoiceMouse(msg)
+		}
+		if s.prompt != promptNone {
+			return s.updatePromptMouse(msg)
+		}
 		if s.reading && !s.pending && !s.showChanges {
 			return s.updateReaderMouse(msg)
 		}
@@ -848,6 +873,8 @@ func (s *documentsScreen) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if s.helpState.handleKey(msg, (s.reading || s.showChanges) && s.prompt == promptNone && !s.find.active) {
+		_, defs := s.documentBindings()
+		s.helpState.clampScroll(len(defs), s.height)
 		return nil
 	}
 	if s.pending {
@@ -922,7 +949,7 @@ func (s *documentsScreen) reload(showChanges bool, run func(context.Context) (st
 func (s *documentsScreen) updateChangesKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	if s.reviewing {
-		if id, ok := matchHelpID(msg, filterHelp(documentChangesBindings(), "accept", "reject")); ok {
+		if id, ok := matchHelpID(msg, filterHelp(documentChangesReviewBindings(), "accept", "reject")); ok {
 			change, ok := s.selectedChangeValue()
 			if !ok {
 				return nil
@@ -933,7 +960,7 @@ func (s *documentsScreen) updateChangesKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return s.resolveTracked(change.ID, id == "accept")
 		}
-		if _, ok := matchHelpID(msg, filterHelp(documentChangesBindings(), "reviewScroll")); ok {
+		if _, ok := matchHelpID(msg, filterHelp(documentChangesReviewBindings(), "reviewScroll")); ok {
 			s.changeReview, _ = s.changeReview.Update(msg)
 			return nil
 		}
@@ -942,7 +969,7 @@ func (s *documentsScreen) updateChangesKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	if id, ok := matchHelpID(msg, documentChangesBindings()); ok {
+	if id, ok := matchHelpID(msg, documentChangesListBindings()); ok {
 		switch id {
 		case "back":
 			s.showChanges = false
@@ -1144,8 +1171,8 @@ func (s *documentsScreen) view(header string) string {
 		return s.embeddedEditor.View().Content
 	}
 	view := s.renderDocumentImages(s.documentView(header), max(s.width, 1))
-	if s.imageState.graphicsUsed && termimg.DetectProtocol() != termimg.ProtocolNone {
-		view = repaintImageFrame(view, s.imageState.frame)
+	if s.activeImageState().graphicsUsed && termimg.DetectProtocol() != termimg.ProtocolNone {
+		view = repaintImageFrame(view, s.activeImageState().frame)
 	}
 	return s.clearDocumentImages() + view
 }
@@ -1154,7 +1181,7 @@ func (s *documentsScreen) documentView(header string) string {
 	if s.helpState.open {
 		title, defs := s.documentBindings()
 		status := ansi.Truncate(s.statusLine(), max(s.width, 1), "…")
-		return chromeLayout(s.width, s.height, s.withTabs(header), s.documentStrip(), s.helpState.view(defs, title, s.width, s.height, s.theme), status, s.documentFrameSpec(), s.theme)
+		return chromeLayout(s.width, s.height, s.withTabs(header), s.documentStrip(), s.helpState.view(defs, title, s.width, s.height, s.theme), status, "", s.documentFrameSpec(), s.theme)
 	}
 	if s.showChanges {
 		return s.viewChanges(header)
@@ -1223,6 +1250,9 @@ func (s *documentsScreen) documentFrameSpec() frameSpec {
 }
 
 func (s *documentsScreen) statusLine() string {
+	if s.discardWarning && s.status != "" {
+		return sanitizeTerminalLine(s.status)
+	}
 	undo, redo := "undo unavailable", "redo unavailable"
 	if s.canUndo || s.body.CanUndo() {
 		undo = "undo available"
@@ -1231,7 +1261,9 @@ func (s *documentsScreen) statusLine() string {
 		redo = "redo available"
 	}
 	message := s.activity.View()
-	if message == "" {
+	if s.pending && s.status == "Cancelling…" {
+		message = s.status
+	} else if message == "" {
 		message = s.status
 		if s.errMessage != "" {
 			message = "Error: " + s.errMessage

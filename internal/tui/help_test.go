@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/ramjac/parchment/internal/artifact"
+	"github.com/ramjac/parchment/internal/presentation"
 	"github.com/ramjac/parchment/internal/spreadsheet"
 )
 
@@ -41,7 +42,8 @@ func TestHelpOverlayShowsAllBindings(t *testing.T) {
 		{"Document Edit", documentEditorBindings()},
 		{"Document Preview", documentReaderBindings()},
 		{"Document Pages", documentPagesBindings()},
-		{"Document Changes", documentChangesBindings()},
+		{"Document Changes", documentChangesListBindings()},
+		{"Document Change Review", documentChangesReviewBindings()},
 	} {
 		t.Run(tc.title, func(t *testing.T) { assertOverlayShowsAll(t, tc.defs, tc.title) })
 	}
@@ -193,6 +195,201 @@ func TestDocumentHelpInEditorAndReader(t *testing.T) {
 func driveDocumentKey(t *testing.T, s *documentsScreen, msg tea.KeyPressMsg) {
 	t.Helper()
 	_ = s.updateKey(msg)
+}
+
+func TestShortHelpWithPrefixReservesF1Hint(t *testing.T) {
+	for _, prefix := range []string{
+		"Editing document  ·  tracking off",
+		"Editing document • unsaved  ·  tracking off",
+		strings.Repeat("x", 35),
+	} {
+		strip := ansi.Strip(shortHelpWithPrefix(prefix, documentEditorBindings(), 40, Theme{}))
+		if !strings.Contains(strip, "F1 help") || ansi.StringWidth(strip) > 40 {
+			t.Fatalf("prefix %q lost F1 hint or overflowed: %q", prefix, strip)
+		}
+	}
+}
+
+func TestHelpScrollClampsInUpdateForNotes(t *testing.T) {
+	h := newHarness(t, artifact.NoteKind)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.send(tea.KeyPressMsg{Code: tea.KeyF1})
+	h.send(tea.KeyPressMsg{Code: tea.KeyEnd})
+	h.send(tea.KeyPressMsg{Code: tea.KeyUp})
+	_, defs := h.m.noteBindings()
+	if h.m.helpState.scroll > len(defs)-3 {
+		t.Fatalf("scroll not clamped in Update: %d (defs=%d)", h.m.helpState.scroll, len(defs))
+	}
+	if !strings.Contains(ansi.Strip(h.m.View().Content), "Esc") {
+		t.Fatalf("clamped overlay should show last bindings:\n%s", ansi.Strip(h.m.View().Content))
+	}
+}
+
+func TestHelpGatesPasteAndMouseForNotes(t *testing.T) {
+	h := newHarness(t, artifact.NoteKind)
+	h.typeText("ab")
+	h.send(tea.KeyPressMsg{Code: tea.KeyF1})
+	h.send(tea.PasteMsg{Content: "PASTED"})
+	h.send(mouseEvent{Action: mousePress, Button: mouseLeft, X: 5, Y: 5})
+	if h.m.bodyInput.Value() != "ab" {
+		t.Fatalf("input leaked while help open: %q", h.m.bodyInput.Value())
+	}
+	h.send(tea.KeyPressMsg{Code: tea.KeyEsc})
+	h.send(tea.PasteMsg{Content: "cd"})
+	if !strings.Contains(h.m.bodyInput.Value(), "cd") {
+		t.Fatalf("paste after close did not land: %q", h.m.bodyInput.Value())
+	}
+}
+
+func TestDocumentChangesHelpDependsOnReviewing(t *testing.T) {
+	s := &documentsScreen{}
+	s.showChanges = true
+	_, list := s.documentBindings()
+	ids := map[string]bool{}
+	for _, d := range list {
+		ids[d.id] = true
+	}
+	if !ids["acceptAll"] || !ids["rejectAll"] || ids["accept"] || ids["reject"] {
+		t.Fatalf("list help wrong: %v", ids)
+	}
+	s.reviewing = true
+	_, review := s.documentBindings()
+	ids = map[string]bool{}
+	for _, d := range review {
+		ids[d.id] = true
+	}
+	if !ids["accept"] || !ids["reject"] || !ids["reviewScroll"] || ids["acceptAll"] || ids["up"] {
+		t.Fatalf("review help wrong: %v", ids)
+	}
+}
+
+func TestImageHelpToggleIncrementsFrame(t *testing.T) {
+	h := newImageHarness(t)
+	before := h.m.frame
+	h.send(tea.KeyPressMsg{Code: tea.KeyF1})
+	if h.m.frame == before {
+		t.Fatal("opening help did not increment image frame")
+	}
+	before = h.m.frame
+	h.send(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if h.m.frame == before {
+		t.Fatal("closing help did not increment image frame")
+	}
+}
+
+func TestSpreadsheetHelpGatesPasteMouseAndShiftEnter(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "1"}, {Value: "2"}}, {{Value: "3"}, {Value: "4"}}})
+	driveSheet(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyF1})
+	if !m.helpState.open {
+		t.Fatal("help not open")
+	}
+	driveSheet(t, m, tea.PasteMsg{Content: "PASTED"})
+	driveSheet(t, m, mouseEvent{Action: mousePress, Button: mouseLeft, X: 10, Y: 6})
+	if m.row != 0 || m.column != 0 || m.cell(m.row, m.column).Value != "1" {
+		t.Fatalf("input leaked under help: row=%d col=%d cell=%q", m.row, m.column, m.cell(m.row, m.column).Value)
+	}
+	driveSheet(t, m, mouseEvent{Action: mousePress, Button: mouseWheelDown, X: 5, Y: 5})
+	if m.helpState.scroll == 0 {
+		t.Fatal("wheel did not scroll help")
+	}
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
+	driveSheet(t, m, sheetKey("enter"))
+	if !m.editing {
+		t.Fatal("not editing")
+	}
+	driveSheet(t, m, tea.KeyPressMsg{Code: tea.KeyF1})
+	if !m.helpState.open {
+		t.Fatal("help did not open in edit")
+	}
+	before := m.input.Value()
+	driveSheet(t, m, shiftEnterMsg{})
+	driveSheet(t, m, tea.PasteMsg{Content: "ZZ"})
+	if !m.editing || m.input.Value() != before {
+		t.Fatalf("shift-enter or paste leaked under help: editing=%v input=%q before=%q", m.editing, m.input.Value(), before)
+	}
+}
+
+func TestPresentationHelpGatesPasteAndMouse(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	drivePresentation(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyF1})
+	if !m.helpState.open {
+		t.Fatal("help not open")
+	}
+	page := m.page
+	drivePresentation(t, m, mouseEvent{Action: mousePress, Button: mouseLeft, X: 10, Y: 5})
+	drivePresentation(t, m, mouseEvent{Action: mousePress, Button: mouseLeft, X: 10, Y: 5})
+	if m.editing || m.page != page {
+		t.Fatalf("mouse leaked under help: editing=%v page=%d want %d", m.editing, m.page, page)
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
+	drivePresentation(t, m, sheetKey("e"))
+	if !m.editing {
+		t.Fatal("not editing")
+	}
+	before := m.editor.Value()
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyF1})
+	drivePresentation(t, m, tea.PasteMsg{Content: "PASTED"})
+	if m.editor.Value() != before {
+		t.Fatalf("paste leaked under help in edit: %q", m.editor.Value())
+	}
+}
+
+func TestDocumentHelpGatesPaste(t *testing.T) {
+	h := newHarness(t, artifact.DocumentKind)
+	h.m.documents.width, h.m.documents.height = 100, 30
+	h.typeText("hello")
+	h.send(tea.KeyPressMsg{Code: tea.KeyF1})
+	if !h.m.documents.helpState.open {
+		t.Fatal("help not open")
+	}
+	h.send(tea.PasteMsg{Content: "PASTED"})
+	if strings.Contains(h.m.documents.body.Value(), "PASTED") {
+		t.Fatalf("paste leaked under document help: %q", h.m.documents.body.Value())
+	}
+	h.send(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if h.m.documents.helpState.open {
+		t.Fatal("help did not close")
+	}
+	h.send(tea.PasteMsg{Content: "world"})
+	if !strings.Contains(h.m.documents.body.Value(), "world") {
+		t.Fatalf("paste after close did not land: %q", h.m.documents.body.Value())
+	}
+}
+
+func TestPresentationImageFrameInvalidatedByHelpToggle(t *testing.T) {
+	documentImageEnv(t, "kitty")
+	m, _, _ := newPresentationTestModel(t)
+	img := documentTestImage(t)
+	m.setItem(presentation.Presentation{
+		Source: "# Deck\n\n## Diagram\n\n.image " + img.Name + " 3 12\n\n## Next slide\n\nText only.",
+		Images: []artifact.Image{img},
+	})
+	m.goToPage(1)
+	_ = m.View().Content
+	frame := m.imageFrame
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyF1})
+	if !m.helpState.open || m.imageFrame == frame {
+		t.Fatalf("help open did not invalidate image frame: open=%v frame %d->%d", m.helpState.open, frame, m.imageFrame)
+	}
+	frame = m.imageFrame
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if m.helpState.open || m.imageFrame == frame {
+		t.Fatalf("help close did not invalidate image frame: frame %d->%d", frame, m.imageFrame)
+	}
+}
+
+func TestImageHelpWheelClampsScroll(t *testing.T) {
+	h := newImageHarness(t)
+	h.send(tea.KeyPressMsg{Code: tea.KeyF1})
+	for range 20 {
+		h.send(mouseEvent{Action: mousePress, Button: mouseWheelDown, X: 5, Y: 5})
+	}
+	_, defs := h.m.imageBindings()
+	if h.m.helpState.scroll > len(defs) {
+		t.Fatalf("image wheel scroll not clamped: %d defs=%d", h.m.helpState.scroll, len(defs))
+	}
 }
 
 func TestImageHelpOpens(t *testing.T) {

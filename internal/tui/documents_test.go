@@ -812,7 +812,7 @@ func TestDocumentEditorFrameAndClickAfterResize(t *testing.T) {
 
 	for y, line := range lines {
 		if i := strings.Index(line, "CLICKTARGET"); i >= 0 {
-			x := ansi.StringWidth(line[:i]) + 3
+			x := ansi.StringWidth(line[:i]) + 2
 			h.send(mouseEvent{X: x, Y: y, Action: mousePress, Button: mouseLeft})
 			h.typeText("!")
 			if got, want := s.body.Value(), strings.Replace(body, "CLICKTARGET", "CL!ICKTARGET", 1); got != want {
@@ -1035,18 +1035,9 @@ func TestBreakPromptRequiresWholeValue(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
 	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0", "cp", "page", "1", "2"} {
-		s.finishPrompt(promptBreak, value)
+		s.applyBreak(value)
 		if s.body.Value() != "" || s.errMessage == "" {
 			t.Fatalf("break value %q accepted: body %q", value, s.body.Value())
-		}
-	}
-}
-
-func TestBreakPromptExplainsPageAndColumnChoices(t *testing.T) {
-	label := breakPromptLabel(90)
-	for _, want := range []string{"p=page break", "cb=next column", "1c-4c=continuous break", "1-4 columns"} {
-		if !strings.Contains(label, want) {
-			t.Errorf("break prompt %q does not explain %q", label, want)
 		}
 	}
 }
@@ -3242,7 +3233,7 @@ func TestDocumentReaderQueuesLinkTargetDuringReflow(t *testing.T) {
 	box := s.readerLinks[0]
 	outlineWidth, _ := s.readerPaneWidths()
 	cmd := s.requestReaderRender()
-	s.updateReaderMouse(mouseEvent{X: outlineWidth + 1 + box.startCol, Y: 3 + box.row, Action: mousePress, Button: mouseLeft})
+	s.updateReaderMouse(mouseEvent{X: outlineWidth + 3 + box.startCol, Y: 3 + box.row, Action: mousePress, Button: mouseLeft})
 	s.readerRenderFinished(firstCmdMsg(cmd).(documentReaderRenderMsg))
 	for i, section := range s.outline {
 		if section.Slug == "target" {
@@ -3362,5 +3353,34 @@ func TestDocumentReaderFitsTerminalWidth(t *testing.T) {
 				t.Fatalf("reader line is %d columns in a %d-column terminal: %q", got, width, line)
 			}
 		}
+	}
+}
+
+func TestDocumentReaderDoubleClickAfterPreviewRoundTripFocusesEditor(t *testing.T) {
+	h := newDocumentHarness(t, document.Draft{})
+	s := h.m.documents
+	s.resize(120, 40)
+	s.snapshot = document.Document{
+		Body:   "# Heading\n\nThis paragraph contains targetword for editing.",
+		Layout: document.DefaultLayout(),
+	}
+	if _, ok := s.startEdit(s.snapshot); !ok {
+		t.Fatal("startEdit failed")
+	}
+	s.enterPreview()
+	row, column := renderedWordPosition(s.readerLines, "targetword")
+	outlineWidth, _ := s.readerPaneWidths()
+	msg := mouseEvent{X: column + outlineWidth + 3, Y: row + 3, Action: mousePress, Button: mouseLeft}
+	s.updateReaderMouse(msg)
+	msg.X += 3
+	s.updateReaderMouse(msg)
+	if s.reading {
+		t.Fatal("double click did not open the editor")
+	}
+	if got, want := s.body.Cursor, (editor.Point{Line: 2, Col: len("This paragraph contains ")}); got != want {
+		t.Fatalf("editor cursor = %+v, want %+v", got, want)
+	}
+	if !s.body.Focused {
+		t.Fatal("editor body is not focused after double click from Preview")
 	}
 }

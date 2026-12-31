@@ -76,13 +76,16 @@ type presentationOpState struct {
 }
 
 type presentationViewState struct {
-	page          int
-	scroll        int
-	showNotes     bool
-	width, height int
-	searchMatches []renderedMatch
-	searchMatch   int
-	browseClicks  mouseClickTracker
+	page            int
+	scroll          int
+	showNotes       bool
+	transportHidden bool
+	fontPicker      *picker
+	transportHits   []hitRect
+	width, height   int
+	searchMatches   []renderedMatch
+	searchMatch     int
+	browseClicks    mouseClickTracker
 }
 
 type presentationEditorState struct {
@@ -117,6 +120,7 @@ type presentationImageViewState struct {
 	page, scroll, width, height int
 	showNotes                   bool
 	pdfPrompt                   promptKind
+	help                        bool
 	revision                    uint64
 }
 
@@ -263,7 +267,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		switch msg := message.(type) {
 		case presentationAutosaveTickMsg:
-			if msg.session == m.autosaveSession && m.editing {
+			if msg.session == m.autosaveSession && m.editLoaded {
 				return m, m.saveRecovery(msg.session)
 			}
 		case presentationAutosaveFinishedMsg:
@@ -318,16 +322,16 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("Load failed", msg.err)
-			return m, nil
+			return m, m.setError("Load failed", msg.err)
 		}
 		m.setItem(msg.item)
 		if m.loadedStatus != "" {
-			_ = m.activity.succeed(m.loadedStatus)
+			text := m.loadedStatus
 			m.loadedStatus = ""
-		} else {
-			m.activity.finish()
+			m.status = ""
+			return m, m.activity.succeed(text)
 		}
+		m.activity.finish()
 		m.status = ""
 		return m, nil
 	case presentationSavedMsg:
@@ -337,15 +341,16 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		m.finishOperation()
 		if msg.err != nil {
 			// Keep the editor open so the draft is not lost.
-			m.setError("Save failed", msg.err)
 			m.startAutosaveSession()
-			return m, m.scheduleAutosave(m.autosaveSession)
+			return m, tea.Batch(m.setError("Save failed", msg.err), m.scheduleAutosave(m.autosaveSession))
 		}
-		if m.editing {
+		if m.editing || m.editLoaded {
 			m.editor.ResetHistory()
 			m.editor.MarkContentSaved()
 			m.workbookDirty = false
-			m.leaveEditor()
+			if m.editing {
+				m.leaveEditor()
+			}
 		}
 		m.setItem(msg.item)
 		savedText := "Saved"
@@ -358,7 +363,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		m.status = ""
 		return m, m.activity.succeed(savedText)
 	case presentationAutosaveTickMsg:
-		if msg.session == m.autosaveSession && m.editing {
+		if msg.session == m.autosaveSession && m.editLoaded {
 			return m, m.saveRecovery(msg.session)
 		}
 		return m, nil
@@ -374,7 +379,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			if msg.err != nil && !errors.Is(msg.err, context.Canceled) {
 				m.errMessage = "Autosave failed: " + msg.err.Error()
 			}
-			if m.editing {
+			if m.editLoaded {
 				return m, m.scheduleAutosave(msg.session)
 			}
 		}
@@ -385,13 +390,15 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("History failed", msg.err)
-			return m, nil
+			return m, m.setError("History failed", msg.err)
 		}
 		cmd := m.load()
 		m.loadedStatus = msg.description
 		return m, cmd
 	case tea.PasteMsg:
+		if m.helpState.open {
+			return m, nil
+		}
 		if m.pending {
 			return m, nil
 		}
@@ -437,6 +444,8 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			}
 		}
 		if m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
+			_, defs := m.presentationBindings()
+			m.helpState.clampScroll(len(defs), m.height)
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -451,6 +460,42 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		return m, cmd
 	case mouseEvent:
+		if m.helpState.open {
+			if m.helpState.handleWheel(msg) {
+				_, defs := m.presentationBindings()
+				m.helpState.clampScroll(len(defs), m.height)
+			}
+			return m, nil
+		}
+		if m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
+			row := 5
+			if m.pdfPrompt == promptPDFOverwrite {
+				row = 4
+				if action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+					if action == "confirm" {
+						path := m.pdfOverwritePath
+						m.pdfOverwritePath = ""
+						m.closePDFPrompt()
+						return m, m.exportPDF(path, true)
+					}
+					m.pdfOverwritePath = ""
+					m.closePDFPrompt()
+					m.status = "PDF export cancelled"
+				}
+				return m, nil
+			}
+			if action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+				if action == "cancel" {
+					m.closePDFPrompt()
+					m.status = "PDF export cancelled"
+					return m, nil
+				}
+				path := strings.TrimSpace(m.pdfInput.Value())
+				m.closePDFPrompt()
+				return m, m.exportPDF(path, false)
+			}
+			return m, nil
+		}
 		if msg.Y == 0 && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
 			m.embeddedEditor == nil && msg.Action == mousePress && msg.Button == mouseLeft {
 			if wantEdit, ok := editPreviewTabHit(msg.X, m.width, m.plainHeader(), m.editing); ok && wantEdit != m.editing {
@@ -463,19 +508,43 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		if m.editing && !m.pending && m.pdfPrompt == promptNone {
 			mouseMsg := msg
-			mouseMsg.Y = msg.Y - 2
+			mouseMsg.Y = msg.Y - 3
 			mouseMsg.X = msg.X - 2
 			var cmd tea.Cmd
 			m.editor, cmd = m.editor.Update(toTeaMouseMessage(mouseMsg))
 			return m, cmd
 		}
 		if !m.editing && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
-			!m.active && msg.Action == mousePress && msg.Button == mouseLeft {
-			if msg.Y < 2 || msg.Y >= m.height-3 || msg.X < 2 || msg.X >= m.width-2 {
+			m.transportRowShown() && msg.Y == m.transportRowY() && msg.Action == mousePress && msg.Button == mouseLeft {
+			if action, ok := hitAt(m.transportHits, msg.X-2, 0); ok {
+				switch action {
+				case "prev":
+					return m, m.navigateToPage(m.page - 1)
+				case "next":
+					return m, m.navigateToPage(m.page + 1)
+				case "first":
+					return m, m.navigateToPage(0)
+				case "last":
+					return m, m.navigateToPage(m.pageCount() - 1)
+				case "notes":
+					m.showNotes = !m.showNotes
+					m.clampScroll()
+				case "font":
+					// Reuse the keyboard path: open the picker.
+					_, _ = m.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+				case "hideTransport":
+					m.transportHidden = true
+				}
+				return m, nil
+			}
+		}
+		if !m.editing && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
+			m.fontPicker == nil && !m.active && msg.Action == mousePress && msg.Button == mouseLeft {
+			if msg.Y < 3 || msg.Y >= m.height-2 || msg.X < 2 || msg.X >= m.width-2 {
 				m.browseClicks.reset()
 				return m, nil
 			}
-			row := msg.Y - 2 + m.scroll
+			row := msg.Y - 3 + m.scroll
 			lines := m.pageLines()
 			if row >= 0 && row < len(lines) {
 				clickColumn := msg.X - 2
@@ -519,7 +588,7 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.find.active {
 		return m.updateFindKey(msg)
 	}
-	if key == "ctrl+c" {
+	if _, ok := matchHelpID(msg, filterHelp(presentationEditBindings(), "quit")); ok {
 		if m.editor.Selection.Active {
 			var cmd tea.Cmd
 			m.editor, cmd = m.editor.Update(msg)
@@ -534,10 +603,9 @@ func (m *presentationModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.cancelPending()
 			m.status, m.errMessage = "", ""
 			if pdfPending {
-				_ = m.activity.info("PDF export cancelled")
-			} else {
-				_ = m.activity.info("Save cancelled")
+				return m.activity.info("PDF export cancelled")
 			}
+			return m.activity.info("Save cancelled")
 		} else {
 			m.status = "Saving… (esc cancels)"
 			if m.pdfPending {
@@ -619,6 +687,26 @@ func (m *presentationModel) updateFindKey(msg tea.Msg) tea.Cmd {
 
 func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	if m.fontPicker != nil {
+		switch key {
+		case "esc":
+			m.fontPicker = nil
+			return nil
+		case "f":
+			m.fontPicker.move(1)
+			return nil
+		case "enter", "space", " ":
+			font := m.fontPicker.options[m.fontPicker.selected].value
+			m.fontPicker = nil
+			return m.saveFont(font)
+		}
+		if _, selected, handled := m.fontPicker.handleKey(key); handled && selected {
+			font := m.fontPicker.options[m.fontPicker.selected].value
+			m.fontPicker = nil
+			return m.saveFont(font)
+		}
+		return nil
+	}
 	if m.active && !isPresentationPageNavigationKey(key, m.find.visible) {
 		m.cancelPageTransition()
 	}
@@ -653,11 +741,9 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 				m.cancelPending()
 				m.status, m.errMessage = "", ""
 				if pdfPending {
-					_ = m.activity.info("PDF export cancelled")
-				} else {
-					_ = m.activity.info("Cancelled")
+					return m.activity.info("PDF export cancelled")
 				}
-				return nil
+				return m.activity.info("Cancelled")
 			}
 			m.cancelPending()
 			return m.requestClose("Esc")
@@ -689,6 +775,8 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if id, ok := matchHelpID(msg, presentationBrowseBindings()); ok {
 		switch id {
+		case "save":
+			return m.save()
 		case "pdf":
 			return m.openPDFPrompt()
 		case "edit":
@@ -719,19 +807,16 @@ func (m *presentationModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 			if current == "" {
 				current = "courier"
 			}
-			next := fonts[0]
+			p := &picker{title: "Font", options: make([]pickerOption, len(fonts))}
 			for i, f := range fonts {
+				p.options[i] = pickerOption{label: f, value: f}
 				if f == current {
-					next = fonts[(i+1)%len(fonts)]
+					p.selected = i
 				}
 			}
-			ctx, seq := m.startOperation()
-			m.status, m.errMessage = "Saving…", ""
-			service, path := m.service, m.path
-			return func() tea.Msg {
-				item, err := service.SetFont(ctx, path, next)
-				return presentationSavedMsg{seq: seq, item: item, err: err}
-			}
+			m.fontPicker = p
+		case "transport":
+			m.transportHidden = !m.transportHidden
 		case "undo":
 			return m.history("Undid", m.service.Undo)
 		case "redo":
@@ -962,10 +1047,16 @@ func (m *presentationModel) enterEdit() tea.Cmd {
 // switchToPreview switches to the Preview tab on the slide containing the
 // cursor, preserving the editor draft, workbook, and recovery state.
 func (m *presentationModel) switchToPreview() {
+	if m.editLoaded {
+		if deck, err := presentation.Parse(m.editor.Value()); err == nil {
+			m.deck = deck
+		} else {
+			m.errMessage = "Invalid presentation: " + err.Error()
+		}
+	}
 	m.goToPage(pageForSourceLine(m.editor.Value(), m.editor.Cursor.Line))
 	m.editing, m.discardWarning = false, false
 	m.editor.Blur()
-	m.stopAutosave()
 }
 
 // toggleTab switches between the Edit and Preview tabs.
@@ -1280,15 +1371,15 @@ func (m *presentationModel) cancelPending() {
 	m.pdfPending = false
 }
 
-func (m *presentationModel) setError(prefix string, err error) {
+func (m *presentationModel) setError(prefix string, err error) tea.Cmd {
 	m.status, m.errMessage = "", ""
 	switch {
 	case errors.Is(err, context.Canceled):
-		_ = m.activity.info("Cancelled")
+		return m.activity.info("Cancelled")
 	case errors.Is(err, presentation.ErrNotFound):
-		_ = m.activity.fail(prefix + ": presentation not found")
+		return m.activity.fail(prefix + ": presentation not found")
 	default:
-		_ = m.activity.fail(prefix + ": " + err.Error())
+		return m.activity.fail(prefix + ": " + err.Error())
 	}
 }
 
@@ -1300,12 +1391,23 @@ func (m *presentationModel) setItem(item presentation.Presentation) {
 		return
 	}
 	m.item, m.deck, m.loaded = item, deck, true
-	m.workbook = item.Workbook.Clone()
-	if m.editing {
+	hasDraft := m.editLoaded && m.dirty()
+	if !m.editLoaded || !hasDraft {
+		m.workbook = item.Workbook.Clone()
+	}
+	if m.editing || hasDraft {
 		// History replaced the baseline out from under the open editor:
 		// measure the buffer against the new file text, and the workbook
 		// now matches the file again.
 		m.editor.SetSavedBaseline(notetext.Document{Text: item.Source})
+		if !hasDraft {
+			m.workbookDirty = false
+		}
+	} else if m.editLoaded {
+		// A clean retained buffer is refreshed from the new saved item
+		// instead of restoring the obsolete text on re-entry to Edit.
+		m.editor.SetValue(item.Source)
+		m.editor.MarkContentSaved()
 		m.workbookDirty = false
 	}
 	m.imageGraphicsUsed = m.imageGraphicsUsed || len(item.Images) > 0
@@ -1540,10 +1642,63 @@ func (m *presentationModel) renderPresentationImage(
 	return rendered
 }
 
+func (m *presentationModel) transportRowShown() bool {
+	return !m.editing && m.loaded && !m.transportHidden
+}
+
+// transportRowY is the screen row of the transport row: below the header,
+// shortcut strip, and pane border, shifted down by any font picker drawn
+// above it.
+func (m *presentationModel) transportRowY() int {
+	y := 3
+	if m.pdfPrompt != promptNone {
+		y++
+	}
+	if m.fontPicker != nil {
+		y += 1 + len(m.fontPicker.options)
+		if m.fontPicker.pendingNote != "" {
+			y++
+		}
+	}
+	return y
+}
+
+func (m *presentationModel) transportRow() string {
+	font := m.item.Font
+	if font == "" {
+		font = "courier"
+	}
+	notes := "Notes ○"
+	if m.showNotes {
+		notes = "Notes ●"
+	}
+	line, areas := renderButtons(
+		[]string{"Prev", "Next", "First", "Last", notes, "Font: " + font, "Hide (H)"},
+		[]string{"prev", "next", "first", "last", "notes", "font", "hideTransport"}, -1, m.theme)
+	m.transportHits = areas
+	return ansi.Truncate(line, max(m.width, 1), "…")
+}
+
+func (m *presentationModel) saveFont(font string) tea.Cmd {
+	ctx, seq := m.startOperation()
+	m.status, m.errMessage = "Saving…", ""
+	service, path := m.service, m.path
+	return func() tea.Msg {
+		item, err := service.SetFont(ctx, path, font)
+		return presentationSavedMsg{seq: seq, item: item, err: err}
+	}
+}
+
 func (m *presentationModel) visibleLines() int {
 	promptRows := 0
 	if m.pdfPrompt != promptNone {
 		promptRows = 1
+	}
+	if m.transportRowShown() {
+		promptRows++
+	}
+	if m.fontPicker != nil {
+		promptRows += len(m.fontPicker.options) + 1
 	}
 	return max(1, m.height-5-promptRows)
 }
@@ -1663,6 +1818,12 @@ func (m *presentationModel) presentationView() string {
 	if m.pdfPrompt != promptNone {
 		content = m.pdfPromptView() + "\n" + content
 	}
+	if m.fontPicker != nil {
+		content = m.fontPicker.view(m.theme, m.width) + "\n" + content
+	}
+	if m.transportRowShown() {
+		content = m.transportRow() + "\n" + content
+	}
 	status := m.renderStatus()
 	if m.editing && m.find.active {
 		status = m.find.view(m.editor.MatchCount(), m.editor.ActiveMatch(), m.width)
@@ -1671,9 +1832,9 @@ func (m *presentationModel) presentationView() string {
 	}
 	if m.helpState.open {
 		title, defs := m.presentationBindings()
-		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.presentationFrameSpec(), m.theme)
+		return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, "", m.presentationFrameSpec(), m.theme)
 	}
-	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, m.presentationFrameSpec(), m.theme)
+	return clearImages + chromeLayout(m.width, m.height, m.renderHeader(m.theme.Chrome), m.presentationStrip(), content, status, "", m.presentationFrameSpec(), m.theme)
 }
 
 func (m *presentationModel) pageHasImageDirective() bool {
@@ -1700,7 +1861,7 @@ func (m *presentationModel) imageViewState() presentationImageViewState {
 	}
 	return presentationImageViewState{
 		page: m.page, scroll: m.scroll, width: m.width, height: m.height,
-		showNotes: m.showNotes, pdfPrompt: m.pdfPrompt, revision: m.imageRevision,
+		showNotes: m.showNotes, pdfPrompt: m.pdfPrompt, help: m.helpState.open, revision: m.imageRevision,
 	}
 }
 
@@ -1726,8 +1887,7 @@ func (m *presentationModel) presentationFrameSpec() frameSpec {
 }
 
 func (m *presentationModel) renderHeader(chrome lipgloss.Style) string {
-	header := withEditPreviewTabs(m.plainHeader(), m.width, m.editing)
-	return chrome.Render(runewidth.Truncate(header, max(m.width, 1), "…"))
+	return withEditPreviewTabs(chrome.Render(m.plainHeader()), m.width, m.editing, m.theme)
 }
 
 func (m *presentationModel) renderSlideContent() string {
@@ -1789,6 +1949,9 @@ func fitPresentationTransitionPart(part string, width int) string {
 }
 
 func (m *presentationModel) renderStatus() string {
+	if m.discardWarning && m.status != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(m.status), m.width, "…")
+	}
 	if view := m.activity.View(); view != "" {
 		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
 	}

@@ -87,6 +87,46 @@ func TestConfirmFocusKeys(t *testing.T) {
 	}
 }
 
+func TestConfirmFocusNavigationIsNotCancellation(t *testing.T) {
+	var c confirmFocus
+	if action, ok := c.handleKey("tab"); ok || action != 0 {
+		t.Fatalf("tab should move focus only, got %d,%v", action, ok)
+	}
+	if c.focus != 1 {
+		t.Fatalf("tab should focus confirm, got %d", c.focus)
+	}
+	if action, ok := c.handleKey("ctrl+c"); !ok || action != 0 {
+		t.Fatalf("ctrl+c should cancel, got %d,%v", action, ok)
+	}
+}
+
+func TestPickerTwoKeyAcceleratorsSeparateKeys(t *testing.T) {
+	p := &picker{title: "Break", options: []pickerOption{
+		{label: "Page break", value: "p", accelerator: "p"},
+		{label: "Next column", value: "cb", accelerator: "cb"},
+		{label: "Continuous, 2 columns", value: "2c", accelerator: "2c"},
+		{label: "Continuous, 1 column", value: "1c", accelerator: "1c"},
+	}}
+	if _, sel, ok := p.handleKey("2"); !ok || sel {
+		t.Fatal("leading digit should buffer, not select")
+	}
+	if v, sel, ok := p.handleKey("c"); !ok || !sel || v != "2c" {
+		t.Fatalf("2 then c = %q,%v,%v", v, sel, ok)
+	}
+	if _, sel, ok := p.handleKey("c"); !ok || sel {
+		t.Fatal("leading c should buffer, not select")
+	}
+	if v, sel, ok := p.handleKey("b"); !ok || !sel || v != "cb" {
+		t.Fatalf("c then b = %q,%v,%v", v, sel, ok)
+	}
+	if _, sel, ok := p.handleKey("1"); !ok || sel {
+		t.Fatal("leading 1 should buffer")
+	}
+	if v, sel, ok := p.handleKey("c"); !ok || !sel || v != "1c" {
+		t.Fatalf("1 then c = %q,%v,%v", v, sel, ok)
+	}
+}
+
 func TestPickerAcceleratorsAndNavigation(t *testing.T) {
 	p := &picker{title: "Break", options: []pickerOption{
 		{label: "Page break", value: "p", accelerator: "p"},

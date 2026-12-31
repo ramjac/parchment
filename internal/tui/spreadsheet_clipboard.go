@@ -34,8 +34,7 @@ func (m *spreadsheetModel) copySelection() tea.Cmd {
 	copy, err := spreadsheet.CopyRange(m.book, m.book.Sheets[m.sheet].Name,
 		selection.FirstRow, selection.FirstColumn, selection.LastRow, selection.LastColumn)
 	if err != nil {
-		m.setError("Copy failed", err)
-		return nil
+		return m.setError("Copy failed", err)
 	}
 	m.clipboard = &copy
 	m.selecting = false
@@ -100,8 +99,7 @@ func (m *spreadsheetModel) spreadsheetClipboardRead(msg spreadsheetClipboardRead
 	}
 	m.finishOperation()
 	if msg.err != nil {
-		m.setError("Clipboard read failed", msg.err)
-		return m.syncAutosave()
+		return tea.Batch(m.setError("Clipboard read failed", msg.err), m.syncAutosave())
 	}
 	return m.pasteClipboardText(msg.text, msg.sheet, msg.row, msg.column)
 }
@@ -112,8 +110,7 @@ func (m *spreadsheetModel) pasteClipboardText(text, sheet string, row, column in
 	}
 	cells, err := decodeSpreadsheetClipboard(text)
 	if err != nil {
-		m.setError("Clipboard paste failed", err)
-		return m.syncAutosave()
+		return tea.Batch(m.setError("Clipboard paste failed", err), m.syncAutosave())
 	}
 	copy := spreadsheet.CellClipboard{Row: row, Column: column, Cells: cells}
 	if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {

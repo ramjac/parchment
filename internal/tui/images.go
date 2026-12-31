@@ -112,7 +112,7 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.width, m.height = msg.Width, msg.Height
 		for i := range m.fields {
-			m.fields[i].SetWidth(max(1, m.width-18))
+			m.fields[i].SetWidth(m.imageFieldWidth(i, m.prompt))
 		}
 		return m, m.renderPreview()
 	case imagePreviewMsg:
@@ -132,6 +132,9 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishOperation()
 		if msg.err != nil {
 			m.err = ""
+			if errors.Is(msg.err, context.Canceled) {
+				return m, m.activity.info("Cancelled")
+			}
 			m.activity.fail(msg.err.Error())
 			return m, nil
 		}
@@ -183,6 +186,15 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.activity.succeed("Saved "+msg.img.Path()), m.closePrompt())
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
+	case mouseEvent:
+		return m, m.updateMouse(msg)
+	}
+	if m.helpState.open {
+		if msg, ok := message.(mouseEvent); ok && m.helpState.handleWheel(msg) {
+			_, defs := m.imageBindings()
+			m.helpState.clampScroll(len(defs), m.height)
+		}
+		return m, nil
 	}
 	if len(m.fields) > 0 && !m.pending {
 		var cmd tea.Cmd
@@ -192,9 +204,144 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func compactCropFor(prompt imagePrompt, height int) bool {
+	return prompt == imageCrop && height < 13
+}
+
+func (m *imageModel) compactCrop() bool {
+	return compactCropFor(m.prompt, m.height)
+}
+
+func (m *imageModel) formMetadataVisible(lines []string) bool {
+	return len(lines)+1 <= max(m.height-5, 1)
+}
+
+// fieldLineOffset returns a field's offset within formLines, mirroring the
+// error-line insertion and compact X/Y sharing used by formLines.
+func (m *imageModel) fieldLineOffset(index int) (int, bool) {
+	hasErr := m.errField >= 0 && m.err != ""
+	switch m.prompt {
+	case imageCrop:
+		if m.compactCrop() {
+			if index < 0 || index > 3 {
+				return 0, false
+			}
+			offset := []int{0, 0, 1, 2}[index]
+			if hasErr {
+				at := 1
+				if m.errField >= 2 {
+					at = m.errField
+				}
+				if offset >= at {
+					offset++
+				}
+			}
+			return offset, true
+		}
+		offset := index + 1
+		if hasErr && index > m.errField {
+			offset++
+		}
+		return offset, true
+	case imageResize:
+		offset := index + 1
+		if hasErr && index > m.errField {
+			offset++
+		}
+		return offset, true
+	case imageSaveAs:
+		if index == 0 {
+			return 1, true
+		}
+	}
+	return 0, false
+}
+
+func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
+	if msg.Action != mousePress || msg.Button != mouseLeft || m.width < 40 || m.height < 10 {
+		return nil
+	}
+	lines := m.formLines()
+	if len(lines) == 0 {
+		return nil
+	}
+	formStart := 3
+	if m.formMetadataVisible(lines) {
+		formStart++
+	}
+	buttonRow := formStart + len(lines) - 1
+	if msg.Y == buttonRow {
+		switch m.prompt {
+		case imageConfirmSave, imageConfirmQuit:
+			labels := []string{"Cancel", "Replace"}
+			if m.prompt == imageConfirmQuit {
+				labels[1] = "Discard"
+			}
+			if action, ok := buttonHitAt(msg.X, msg.Y, buttonRow, labels, []string{"cancel", "confirm"}, m.confirm.focus, m.theme); ok {
+				if action == "confirm" {
+					if m.prompt == imageConfirmQuit {
+						return m.quit()
+					}
+					return m.save()
+				}
+				m.prepared = imagePreparedMsg{}
+				return m.closePrompt()
+			}
+			return nil
+		default:
+			if len(m.fields) == 0 {
+				return nil
+			}
+			hitX := msg.X
+			if m.onButtons {
+				hitX = msg.X - 2
+			}
+			if action, ok := buttonHitAt(hitX, msg.Y, buttonRow, []string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus, m.theme); ok {
+				m.onButtons = true
+				if action == "apply" {
+					m.btnFocus = 1
+					return m.submit()
+				}
+				m.btnFocus = 0
+				m.err = ""
+				return m.closePrompt()
+			}
+			return nil
+		}
+	}
+	if len(m.fields) == 0 {
+		return nil
+	}
+	if m.compactCrop() {
+		if offset, ok := m.fieldLineOffset(0); ok && msg.Y == formStart+offset {
+			focus := 0
+			if yStart := strings.Index(ansi.Strip(lines[offset]), "  Y: "); yStart >= 0 && msg.X >= 2+yStart+len("  Y: ") {
+				focus = 1
+			}
+			m.onButtons = false
+			m.focus = focus
+			return m.fields[focus].Focus()
+		}
+	}
+	for i := range m.fields {
+		if offset, ok := m.fieldLineOffset(i); ok && msg.Y == formStart+offset {
+			m.onButtons = false
+			m.focus = i
+			return m.fields[i].Focus()
+		}
+	}
+	return nil
+}
+
 func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	wasOpen := m.helpState.open
 	if m.helpState.handleKey(msg, m.prompt == imageBrowse && len(m.fields) == 0) {
+		_, defs := m.imageBindings()
+		m.helpState.clampScroll(len(defs), m.height)
+		if m.helpState.open != wasOpen {
+			m.frame++
+		}
 		return nil
 	}
 	if m.pending {
@@ -234,6 +381,15 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 			case "shift+tab":
 				m.onButtons = false
 				return m.fields[m.focus].Focus()
+			case "tab":
+				if m.btnFocus == 1 {
+					m.btnFocus = 0
+				} else {
+					m.onButtons = false
+					m.focus = 0
+					return m.fields[0].Focus()
+				}
+				return nil
 			case "enter", "space", " ":
 				if m.btnFocus == 1 {
 					return m.submit()
@@ -319,6 +475,13 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+func (m *imageModel) imageFieldWidth(index int, prompt imagePrompt) int {
+	if compactCropFor(prompt, m.height) && index < 2 {
+		return max(1, (m.width-4-8)/2)
+	}
+	return max(1, m.width-18)
+}
+
 func (m *imageModel) openForm(prompt imagePrompt, values ...string) tea.Cmd {
 	m.prompt, m.focus, m.err = prompt, 0, ""
 	m.errField, m.onButtons, m.btnFocus = -1, false, 1
@@ -331,7 +494,7 @@ func (m *imageModel) openForm(prompt imagePrompt, values ...string) tea.Cmd {
 			field.CharLimit = 64 << 10
 			field.Placeholder = "output.png or output.jpg"
 		}
-		field.SetWidth(max(1, m.width-18))
+		field.SetWidth(m.imageFieldWidth(i, prompt))
 		setTextInputStyles(&field, m.theme.Chrome, m.theme.Image)
 		styles := field.Styles()
 		styles.Cursor.Color = m.theme.Accent.GetForeground()
@@ -354,13 +517,13 @@ func (m *imageModel) submit() tea.Cmd {
 	if m.prompt == imageSaveAs {
 		path := m.fields[0].Value()
 		if strings.TrimSpace(path) == "" {
-			m.err, m.errField = "An output path is required", 0
-			return nil
+			m.err, m.errField, m.focus = "An output path is required", 0, 0
+			return m.fields[0].Focus()
 		}
 		abs, err := filepath.Abs(path)
 		if err != nil {
-			m.err, m.errField = err.Error(), 0
-			return nil
+			m.err, m.errField, m.focus = err.Error(), 0, 0
+			return m.fields[0].Focus()
 		}
 		return m.prepareSave(abs, false)
 	}
@@ -478,9 +641,17 @@ func (m *imageModel) formLines() []string {
 		if m.errField >= 0 && m.err != "" {
 			lines = append(lines[:m.errField+2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[m.errField+2:]...)...)
 		}
-		if m.height == 10 {
-			lines = []string{"X: " + m.fields[0].View() + "  Y: " + m.fields[1].View(),
+		if m.compactCrop() {
+			compact := []string{"X: " + m.fields[0].View() + "  Y: " + m.fields[1].View(),
 				"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View(), buttons}
+			if m.errField >= 0 && m.err != "" {
+				at := 1
+				if m.errField >= 2 {
+					at = m.errField
+				}
+				compact = append(compact[:at], append([]string{fieldErrorLine(m.err, m.theme)}, compact[at:]...)...)
+			}
+			return compact
 		}
 		return lines
 	case imageResize:
@@ -581,6 +752,9 @@ func (m *imageModel) viewContent() string {
 		if m.err != "" {
 			lines = append(lines, "Error: "+sanitizeTerminalLine(m.err))
 		}
+		if view := m.activity.View(); view != "" {
+			lines = append(lines, sanitizeTerminalLine(view))
+		}
 		for i := range lines {
 			lines[i] = ansi.Truncate(lines[i], max(m.width, 0), "")
 		}
@@ -596,16 +770,21 @@ func (m *imageModel) viewContent() string {
 	spec := focusedFrame(frameTitle(img.Path()), unsavedState(m.session.Dirty()), fmt.Sprintf("%dx%d", b.Dx(), b.Dy()))
 	if m.helpState.open {
 		title, defs := m.imageBindings()
-		view := chromeLayout(m.width, m.height, header, m.imageStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), m.theme.Muted.Render(ansi.Truncate(sanitizeTerminalLine(m.status), m.width, "...")), spec, m.theme)
+		view := chromeLayout(m.width, m.height, header, m.imageStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), m.theme.Muted.Render(ansi.Truncate(sanitizeTerminalLine(m.status), m.width, "...")), "", spec, m.theme)
 		if m.graphicsUsed {
 			view = repaintImageFrame(view, m.frame)
 		}
 		return clear + view
 	}
 	help := m.imageStrip()
-	metadata := fmt.Sprintf("%s  saved file: %d bytes", strings.ToUpper(img.Format()), img.FileSize())
-	content := []string{m.theme.Image.Render(ansi.Truncate(metadata, m.width-4, "..."))}
-	for _, line := range m.formLines() {
+	forms := m.formLines()
+	showMetadata := m.formMetadataVisible(forms)
+	content := []string{}
+	if showMetadata {
+		metadata := fmt.Sprintf("%s  saved file: %d bytes", strings.ToUpper(img.Format()), img.FileSize())
+		content = append(content, m.theme.Image.Render(ansi.Truncate(metadata, m.width-4, "...")))
+	}
+	for _, line := range forms {
 		content = append(content, ansi.Truncate(line, m.width-4, "..."))
 	}
 	if m.quitting {
@@ -616,7 +795,9 @@ func (m *imageModel) viewContent() string {
 		}
 	}
 	status := m.activity.View()
-	if status == "" {
+	if m.pending && m.status == "Cancelling operation" {
+		status = m.status
+	} else if status == "" {
 		status = m.status
 	}
 	if status == "" {
@@ -640,10 +821,13 @@ func (m *imageModel) viewContent() string {
 	} else {
 		status = m.theme.Muted.Render(status)
 	}
-	view := chromeLayout(m.width, m.height, header, help, strings.Join(content, "\n"), status, spec, m.theme)
+	view := chromeLayout(m.width, m.height, header, help, strings.Join(content, "\n"), status, "", spec, m.theme)
 	if m.previewGraphics && m.preview != "" && !m.quitting {
 		lines := strings.Split(view, "\n")
-		top := 4 + len(m.formLines())
+		top := 3 + len(forms)
+		if showMetadata {
+			top++
+		}
 		last := top + m.previewRows - 1
 		if last < len(lines)-2 && m.previewRows > 0 {
 			payload := strings.TrimSuffix(strings.TrimPrefix(m.preview, "\x1b[s"), "\x1b[u")

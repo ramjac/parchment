@@ -46,9 +46,11 @@ func (m *spreadsheetModel) closePDFPrompt() tea.Cmd {
 
 func (m *spreadsheetModel) pdfPromptView() string {
 	if m.pdfPrompt == promptPDFOverwrite {
-		return "PDF exists. Overwrite?\n" + renderOverwriteButtons(m.pdfConfirm.focus, m.theme)
+		line, _ := renderOverwriteButtons(m.pdfConfirm.focus, m.theme)
+		return "PDF exists. Overwrite?\n" + line
 	}
-	return m.pdfInput.View() + "\n" + renderPDFButtons(m.pdfFocus, m.theme)
+	line, _ := renderPDFButtons(m.pdfFocus, m.theme)
+	return m.pdfInput.View() + "\n" + line
 }
 
 func (m *spreadsheetModel) updatePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
@@ -83,15 +85,19 @@ func (m *spreadsheetModel) updatePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case "left":
-		if m.pdfFocus == 1 {
-			m.pdfFocus = 0
+		if m.pdfFocus >= 0 {
+			if m.pdfFocus == 1 {
+				m.pdfFocus = 0
+			}
+			return nil
 		}
-		return nil
 	case "right":
-		if m.pdfFocus == 0 {
-			m.pdfFocus = 1
+		if m.pdfFocus >= 0 {
+			if m.pdfFocus == 0 {
+				m.pdfFocus = 1
+			}
+			return nil
 		}
-		return nil
 	case "enter":
 		if m.pdfFocus == 1 {
 			m.status = "PDF export cancelled"

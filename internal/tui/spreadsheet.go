@@ -21,9 +21,10 @@ import (
 
 const (
 	spreadsheetColumnWidth = 12
-	// spreadsheetChromeLines counts the title, formula bar, top/bottom border, column header,
-	// status, and help lines surrounding the grid.
-	spreadsheetChromeLines = 7
+	// spreadsheetChromeLines counts the header, shortcut strip, formula bar,
+	// frame borders, column header, sheet-tab footer, and status lines
+	// surrounding the grid.
+	spreadsheetChromeLines = 8
 )
 
 type spreadsheetLoadedMsg struct {
@@ -99,6 +100,7 @@ type spreadsheetAsync struct {
 	pendingShortcut     string
 	loadedStatus        string
 	activity            activity
+	chartActivity       activity
 	newOperationContext func() (context.Context, context.CancelFunc)
 	cancelOperation     context.CancelFunc
 }
@@ -132,6 +134,14 @@ type spreadsheetModel struct {
 	selecting          bool
 	selectionRow       int
 	selectionColumn    int
+	rowColPicker       *picker
+	sheetDeletePending bool
+	sheetDeleteFocus   confirmFocus
+	sheetDeleteHits    []hitRect
+	sheetDeleteRow     int
+	rangeActionHits    []hitRect
+	dragAnchor         bool
+	dragSelecting      bool
 	charts             spreadsheetChartUI
 	gridChartSeq       uint64
 	gridChartDirty     bool
@@ -187,6 +197,7 @@ func newSpreadsheetModel(service *spreadsheet.Service, path string, theme Theme,
 		return context.WithCancel(context.Background())
 	}
 	m.activity = newActivity()
+	m.chartActivity = newActivity()
 	return m
 }
 
@@ -313,6 +324,7 @@ func (m *spreadsheetModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.book.Charts) > 0 {
 			return model, tea.Batch(cmd, m.prepareGridCharts())
 		}
+		m.chartActivity.finish()
 	}
 	return model, cmd
 }
@@ -321,7 +333,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	message = normalizeTerminalKey(message)
 	switch msg := message.(type) {
 	case activityTickMsg:
-		return m, m.activity.update(msg)
+		return m, tea.Batch(m.activity.update(msg), m.chartActivity.update(msg))
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(1, m.width-12))
@@ -339,16 +351,16 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("Load failed", msg.err)
-			return m, nil
+			return m, m.setError("Load failed", msg.err)
 		}
 		m.setBook(msg.book)
 		if m.loadedStatus != "" {
-			_ = m.activity.succeed(m.loadedStatus)
+			text := m.loadedStatus
 			m.loadedStatus = ""
-		} else {
-			m.activity.finish()
+			m.status = ""
+			return m, m.activity.succeed(text)
 		}
+		m.activity.finish()
 		m.status = ""
 		return m, nil
 	case spreadsheetSavedMsg:
@@ -357,8 +369,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("Save failed", msg.err)
-			return m, m.syncAutosave()
+			return m, tea.Batch(m.setError("Save failed", msg.err), m.syncAutosave())
 		}
 		selecting, selectionRow, selectionColumn := m.selecting, m.selectionRow, m.selectionColumn
 		m.setBook(msg.book)
@@ -377,11 +388,11 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishOperation()
 		if msg.err != nil {
 			m.closing = false
-			m.setError("Discard autosaved draft", msg.err)
+			errCmd := m.setError("Discard autosaved draft", msg.err)
 			if m.dirty() {
-				return m, m.syncAutosave()
+				return m, tea.Batch(errCmd, m.syncAutosave())
 			}
-			return m, nil
+			return m, errCmd
 		}
 		m.draftStored = false
 		return m, tea.Quit
@@ -391,8 +402,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishOperation()
 		if msg.err != nil {
-			m.setError("History failed", msg.err)
-			return m, nil
+			return m, m.setError("History failed", msg.err)
 		}
 		cmd := m.load()
 		m.loadedStatus = msg.description
@@ -405,8 +415,8 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case spreadsheetChartFormPreviewRequest:
 		return m, m.prepareChartFormPreview(msg)
 	case spreadsheetGridChartsMsg:
+		m.chartActivity.finishOwned(gridChartOwner(msg.seq))
 		if msg.seq == m.gridChartSeq {
-			m.activity.finish()
 			m.gridCharts = msg.charts
 			m.gridChartInfo = msg.info
 		}
@@ -451,8 +461,14 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.syncAutosave()
 	case shiftEnterMsg:
+		if m.helpState.open {
+			return m, nil
+		}
 		return m, m.updateEditKey(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 	case tea.PasteMsg:
+		if m.helpState.open {
+			return m, nil
+		}
 		if m.pending || !m.loaded || m.charts.mode != chartClosed {
 			return m, nil
 		}
@@ -495,6 +511,8 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if m.charts.mode == chartClosed && m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
+			_, defs := m.spreadsheetBindings()
+			m.helpState.clampScroll(len(defs), m.height)
 			return m, nil
 		}
 		if m.charts.mode != chartClosed {
@@ -511,28 +529,100 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.updateBrowseKey(msg)
 	case mouseEvent:
-		if m.charts.mode == chartClosed && !m.pending && m.pdfPrompt == promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
+		if m.helpState.open {
+			if m.helpState.handleWheel(msg) {
+				_, defs := m.spreadsheetBindings()
+				m.helpState.clampScroll(len(defs), m.height)
+			}
+			return m, nil
+		}
+		if m.sheetDeletePending && msg.Action == mousePress && msg.Button == mouseLeft {
+			if msg.Y == m.sheetDeleteRow {
+				if action, ok := hitAt(m.sheetDeleteHits, msg.X-2, 0); ok {
+					if action == "confirm" {
+						return m, m.confirmSheetDelete(1)
+					}
+					return m, m.confirmSheetDelete(0)
+				}
+			}
+			return m, nil
+		}
+		if m.selecting && !m.editing && !m.find.active && m.charts.mode == chartClosed && !m.pending &&
+			m.pdfPrompt == promptNone && m.rowColPicker == nil && !m.sheetDeletePending &&
+			msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 2 {
+			if action, ok := hitAt(m.rangeActionHits, msg.X, 0); ok {
+				return m, m.rangeAction(action)
+			}
+			return m, nil
+		}
+		if msg.Action == mouseMotion && msg.Button == mouseLeft && m.dragAnchor && m.loaded && m.rowColPicker == nil && !m.sheetDeletePending {
+			if row, column, ok := m.gridCellAt(msg.X, msg.Y); ok {
+				if !m.dragSelecting {
+					m.dragSelecting = true
+					m.selecting = true
+					m.selectionRow, m.selectionColumn = m.row, m.column
+				}
+				m.row, m.column = row, column
+				m.normalizeSpanCursor()
+				m.scrollToSelection()
+			}
+			return m, nil
+		}
+		if msg.Action == mouseRelease {
+			m.dragAnchor, m.dragSelecting = false, false
+			return m, nil
+		}
+		if m.charts.mode != chartClosed {
+			return m, m.updateChartMouse(msg)
+		}
+		if m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
+			if m.pdfPrompt == promptPDFOverwrite {
+				if action, ok := buttonHitAt(msg.X, msg.Y, 5, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+					if action == "confirm" {
+						path := m.pdfOverwritePath
+						m.pdfOverwritePath = ""
+						return m, tea.Batch(m.closePDFPrompt(), m.exportPDF(path, true))
+					}
+					m.pdfOverwritePath = ""
+					m.status = "PDF export cancelled"
+					return m, m.closePDFPrompt()
+				}
+				return m, nil
+			}
+			if action, ok := buttonHitAt(msg.X, msg.Y, 5, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+				if action == "cancel" {
+					m.status = "PDF export cancelled"
+					return m, m.closePDFPrompt()
+				}
+				path := strings.TrimSpace(m.pdfInput.Value())
+				return m, tea.Batch(m.closePDFPrompt(), m.exportPDF(path, false))
+			}
+			return m, nil
+		}
+		if m.charts.mode == chartClosed && !m.pending && m.pdfPrompt == promptNone && m.rowColPicker == nil && !m.sheetDeletePending && msg.Action == mousePress && msg.Button == mouseLeft {
 			if !m.editing && !m.find.active && m.showSheetTabs() && msg.Y == m.sheetTabRow() {
 				m.gridClicks.reset()
 				m.handleSheetTabClick(msg.X)
 				return m, nil
-			} else if m.editing {
-				if msg.Y == 1 {
-					m.input.SetCursor(max(msg.X-len(spreadsheet.CellName(m.row+1, m.column+1))-3, 0))
-				}
-			} else if m.loaded && msg.Y >= 4 && msg.Y < 4+m.visibleRows() {
-				gridX := msg.X - 2
-				column := (gridX - m.rowHeaderWidth() - 1) / (spreadsheetColumnWidth + 1)
-				if gridX > m.rowHeaderWidth() && column >= 0 && column < m.visibleColumns() {
-					m.row = min(m.rowOffset+msg.Y-4, spreadsheet.MaxRows-1)
-					m.column = min(m.columnOffset+column, spreadsheet.MaxColumns-1)
-					m.normalizeSpanCursor()
-					m.scrollToSelection()
-					if !m.selecting && m.gridClicks.click(m.row, m.column, time.Now()) {
-						return m, m.beginEdit(cellDraft(m.cell(m.row, m.column)))
-					}
-				} else {
+			} else if msg.Y == 2 && !m.find.active {
+				// The formula bar is an input: clicking it opens the
+				// selected cell for editing, or moves the cursor when
+				// already editing.
+				if m.editing {
+					prefix := runewidth.StringWidth(formulaBarPrefix(spreadsheet.CellName(m.row+1, m.column+1)))
+					m.input.SetCursor(max(min(msg.X-prefix, len([]rune(m.input.Value()))), 0))
+				} else if m.loaded {
 					m.gridClicks.reset()
+					return m, m.beginEdit(cellDraft(m.cell(m.row, m.column)))
+				}
+			} else if row, column, ok := m.gridCellAt(msg.X, msg.Y); ok {
+				m.row, m.column = row, column
+				m.normalizeSpanCursor()
+				m.scrollToSelection()
+				m.dragAnchor = true
+				if !m.selecting && m.gridClicks.click(m.row, m.column, time.Now()) {
+					m.dragAnchor = false
+					return m, m.beginEdit(cellDraft(m.cell(m.row, m.column)))
 				}
 			} else {
 				m.gridClicks.reset()
@@ -569,12 +659,10 @@ func (m *spreadsheetModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 			if m.pdfPending {
 				m.pdfPending = false
 				m.status, m.errMessage = "", ""
-				_ = m.activity.info("PDF export cancelled")
-			} else {
-				m.status, m.errMessage = "", ""
-				_ = m.activity.info("Save cancelled")
+				return tea.Batch(m.activity.info("PDF export cancelled"), m.syncAutosave())
 			}
-			return m.syncAutosave()
+			m.status, m.errMessage = "", ""
+			return tea.Batch(m.activity.info("Save cancelled"), m.syncAutosave())
 		} else {
 			if m.pdfPending {
 				m.status = "Exporting PDF… (esc cancels)"
@@ -624,6 +712,29 @@ func (m *spreadsheetModel) updateEditKey(msg tea.KeyPressMsg) tea.Cmd {
 
 func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
+	if m.sheetDeletePending {
+		if action, handled := m.sheetDeleteFocus.handleKey(key); handled {
+			return m.confirmSheetDelete(action)
+		}
+		return nil
+	}
+	if m.rowColPicker != nil {
+		value, selected, handled := m.rowColPicker.handleKey(key)
+		if !handled {
+			return nil
+		}
+		if key == "esc" {
+			m.rowColPicker, m.pendingShortcut = nil, ""
+			m.status = ""
+			return nil
+		}
+		if !selected {
+			return nil
+		}
+		kind := m.pendingShortcut
+		m.rowColPicker, m.pendingShortcut = nil, ""
+		return m.applyRowColAction(kind, value)
+	}
 	if key != "esc" && key != "q" && key != "ctrl+c" {
 		m.closeWarning = false
 	}
@@ -650,12 +761,10 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 				if m.pdfPending {
 					m.pdfPending = false
 					m.status, m.errMessage = "", ""
-					_ = m.activity.info("PDF export cancelled")
-				} else {
-					m.status, m.errMessage = "", ""
-					_ = m.activity.info("Cancelled")
+					return tea.Batch(m.activity.info("PDF export cancelled"), m.syncAutosave())
 				}
-				return m.syncAutosave()
+				m.status, m.errMessage = "", ""
+				return tea.Batch(m.activity.info("Cancelled"), m.syncAutosave())
 			}
 			if m.selecting {
 				m.selecting = false
@@ -714,61 +823,12 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.find.open(m.width)
 	}
 
-	if m.pendingShortcut == "d" {
-		m.pendingShortcut = ""
-		name := m.book.Sheets[m.sheet].Name
-		if id, ok := matchHelpID(msg, spreadsheetDeleteBindings()); ok {
-			switch id {
-			case "delRow":
-				if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
-					return spreadsheet.DeleteRowFromBook(book, name, m.row+1)
-				}) {
-					m.status = "Row deleted"
-					return m.syncAutosave()
-				}
-			case "delCol":
-				if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
-					return spreadsheet.DeleteColumnFromBook(book, name, m.column+1)
-				}) {
-					m.status = "Column deleted"
-					return m.syncAutosave()
-				}
-			case "delSheet":
-				if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
-					return spreadsheet.DeleteSheetFromBook(book, name)
-				}) {
-					m.status = "Sheet deleted"
-					return m.syncAutosave()
-				}
-			}
-			return nil
+	if rows, columns, ok := shiftArrowDelta(key); ok {
+		if !m.selecting {
+			m.selecting = true
+			m.selectionRow, m.selectionColumn = m.row, m.column
 		}
-		m.status, m.errMessage = "Cancelled", ""
-		return nil
-	}
-	if m.pendingShortcut == "i" {
-		m.pendingShortcut = ""
-		name := m.book.Sheets[m.sheet].Name
-		if id, ok := matchHelpID(msg, spreadsheetInsertBindings()); ok {
-			switch id {
-			case "insRow":
-				if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
-					return spreadsheet.InsertRowInBook(book, name, m.row+1)
-				}) {
-					m.status = "Row inserted"
-					return m.syncAutosave()
-				}
-			case "insCol":
-				if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
-					return spreadsheet.InsertColumnInBook(book, name, m.column+1)
-				}) {
-					m.status = "Column inserted"
-					return m.syncAutosave()
-				}
-			}
-			return nil
-		}
-		m.status, m.errMessage = "Cancelled", ""
+		m.move(rows, columns)
 		return nil
 	}
 	if id, ok := matchHelpID(msg, spreadsheetBrowseBindings()); ok {
@@ -863,16 +923,7 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 				m.errMessage = "Select a range with v before spanning cells"
 				return nil
 			}
-			span := m.selectedCellRange()
-			if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
-				return spreadsheet.SpanCellsInBook(book, book.Sheets[m.sheet].Name, span)
-			}) {
-				m.selecting = false
-				m.row, m.column = span.FirstRow-1, span.FirstColumn-1
-				m.scrollToSelection()
-				m.status = "Cells spanned"
-				return m.syncAutosave()
-			}
+			return m.spanSelectedRange()
 		case "split":
 			if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
 				return spreadsheet.SplitCellInBook(book, book.Sheets[m.sheet].Name, m.row+1, m.column+1)
@@ -894,13 +945,115 @@ func (m *spreadsheetModel) updateBrowseKey(msg tea.KeyPressMsg) tea.Cmd {
 		case "pasteText":
 			return m.pasteSystemClipboard()
 		case "delete":
-			m.pendingShortcut = "d"
-			m.status = "Delete (r)ow, (c)olumn, or (s)heet?"
+			m.pendingShortcut, m.rowColPicker = "d", &picker{title: "Delete", options: []pickerOption{
+				{label: "Row", value: "delRow", accelerator: "r"},
+				{label: "Column", value: "delCol", accelerator: "c"},
+				{label: "Sheet", value: "delSheet", accelerator: "s"},
+			}}
 		case "insert":
-			m.pendingShortcut = "i"
-			m.status = "Insert (r)ow or (c)olumn before selection?"
+			m.pendingShortcut, m.rowColPicker = "i", &picker{title: "Insert", options: []pickerOption{
+				{label: "Row", value: "insRow", accelerator: "r"},
+				{label: "Column before selection", value: "insCol", accelerator: "c"},
+			}}
 		}
 		return nil
+	}
+	return nil
+}
+
+func (m *spreadsheetModel) confirmSheetDelete(action int) tea.Cmd {
+	m.sheetDeletePending = false
+	if action != 1 {
+		m.status = "Sheet deletion cancelled"
+		return nil
+	}
+	name := m.book.Sheets[m.sheet].Name
+	if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+		return spreadsheet.DeleteSheetFromBook(book, name)
+	}) {
+		m.status = "Sheet deleted"
+		return m.syncAutosave()
+	}
+	return nil
+}
+
+func (m *spreadsheetModel) spanSelectedRange() tea.Cmd {
+	span := m.selectedCellRange()
+	if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+		return spreadsheet.SpanCellsInBook(book, book.Sheets[m.sheet].Name, span)
+	}) {
+		m.selecting = false
+		m.row, m.column = span.FirstRow-1, span.FirstColumn-1
+		m.scrollToSelection()
+		m.status = "Cells spanned"
+		return m.syncAutosave()
+	}
+	return nil
+}
+
+func (m *spreadsheetModel) rangeAction(action string) tea.Cmd {
+	switch action {
+	case "span":
+		return m.spanSelectedRange()
+	case "chart":
+		m.status, m.errMessage = "", ""
+		return m.openSelectedRangeChart()
+	case "copy":
+		return m.copySelection()
+	case "edit":
+		return m.editSelectedRange()
+	}
+	return nil
+}
+
+func shiftArrowDelta(key string) (int, int, bool) {
+	switch key {
+	case "shift+up":
+		return -1, 0, true
+	case "shift+down":
+		return 1, 0, true
+	case "shift+left":
+		return 0, -1, true
+	case "shift+right":
+		return 0, 1, true
+	}
+	return 0, 0, false
+}
+
+func (m *spreadsheetModel) applyRowColAction(kind, value string) tea.Cmd {
+	name := m.book.Sheets[m.sheet].Name
+	switch value {
+	case "delRow":
+		if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+			return spreadsheet.DeleteRowFromBook(book, name, m.row+1)
+		}) {
+			m.status = "Row deleted"
+			return m.syncAutosave()
+		}
+	case "delCol":
+		if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+			return spreadsheet.DeleteColumnFromBook(book, name, m.column+1)
+		}) {
+			m.status = "Column deleted"
+			return m.syncAutosave()
+		}
+	case "delSheet":
+		m.sheetDeletePending, m.sheetDeleteFocus = true, confirmFocus{}
+		m.status = ""
+	case "insRow":
+		if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+			return spreadsheet.InsertRowInBook(book, name, m.row+1)
+		}) {
+			m.status = "Row inserted"
+			return m.syncAutosave()
+		}
+	case "insCol":
+		if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+			return spreadsheet.InsertColumnInBook(book, name, m.column+1)
+		}) {
+			m.status = "Column inserted"
+			return m.syncAutosave()
+		}
 	}
 	return nil
 }
@@ -919,6 +1072,20 @@ func (m *spreadsheetModel) move(rows, columns int) {
 	m.column = min(max(m.column+columns, 0), spreadsheet.MaxColumns-1)
 	m.normalizeSpanCursor()
 	m.scrollToSelection()
+}
+
+// gridCellAt maps a mouse position to a grid cell, mirroring the layout
+// used by renderGrid (two chrome rows above the column header).
+func (m *spreadsheetModel) gridCellAt(x, y int) (int, int, bool) {
+	if m.editing || !m.loaded || y < 5 || y >= 5+m.visibleRows() {
+		return 0, 0, false
+	}
+	gridX := x - 2
+	column := (gridX - m.rowHeaderWidth() - 1) / (spreadsheetColumnWidth + 1)
+	if gridX <= m.rowHeaderWidth() || column < 0 || column >= m.visibleColumns() {
+		return 0, 0, false
+	}
+	return min(m.rowOffset+y-5, spreadsheet.MaxRows-1), min(m.columnOffset+column, spreadsheet.MaxColumns-1), true
 }
 
 func (m *spreadsheetModel) normalizeSpanCursor() {
@@ -1116,15 +1283,15 @@ func (m *spreadsheetModel) cancelPending() {
 	m.activity.finish()
 }
 
-func (m *spreadsheetModel) setError(prefix string, err error) {
+func (m *spreadsheetModel) setError(prefix string, err error) tea.Cmd {
 	m.status, m.errMessage = "", ""
 	switch {
 	case errors.Is(err, context.Canceled):
-		_ = m.activity.info("Cancelled")
+		return m.activity.info("Cancelled")
 	case errors.Is(err, spreadsheet.ErrNotFound):
-		_ = m.activity.fail(prefix + ": spreadsheet not found")
+		return m.activity.fail(prefix + ": spreadsheet not found")
 	default:
-		_ = m.activity.fail(prefix + ": " + err.Error())
+		return m.activity.fail(prefix + ": " + err.Error())
 	}
 }
 
@@ -1163,7 +1330,7 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 	selectedSheet := m.book.Sheets[m.sheet].Name
 	next := cloneSpreadsheetState(m.book)
 	if err := edit(&next); err != nil {
-		m.setError("Edit failed", err)
+		_ = m.setError("Edit failed", err)
 		return false
 	}
 	if m.embedded {
@@ -1174,7 +1341,7 @@ func (m *spreadsheetModel) editWorkbook(edit func(*spreadsheet.Spreadsheet) erro
 		}
 		next.Sheets, next.Charts = workbook.Sheets, workbook.Charts
 	} else if err := spreadsheet.Normalize(&next); err != nil {
-		m.setError("Edit failed", err)
+		_ = m.setError("Edit failed", err)
 		return false
 	}
 	if spreadsheet.Equal(m.book, next) {
@@ -1490,11 +1657,17 @@ func (m *spreadsheetModel) visibleRows() int {
 	if m.pdfPrompt != promptNone {
 		promptRows = 1
 	}
-	tabRows := 0
-	if m.showSheetTabs() {
-		tabRows = 1
+	if m.rowColPicker != nil {
+		promptRows += len(m.rowColPicker.options) + 1
 	}
-	return max(1, m.height-spreadsheetChromeLines-promptRows-tabRows)
+	if m.sheetDeletePending {
+		promptRows += 2
+	}
+	footerRows := 0
+	if m.showSheetTabs() {
+		footerRows = 1
+	}
+	return max(1, m.height-spreadsheetChromeLines+1-footerRows-promptRows)
 }
 
 func (m *spreadsheetModel) visibleColumns() int {
@@ -1536,9 +1709,6 @@ func (m *spreadsheetModel) spreadsheetFrameSpec() frameSpec {
 	title := "Spreadsheet"
 	if m.loaded {
 		title = m.book.Title
-		if len(m.book.Sheets) > 1 || m.book.Sheets[m.sheet].Name != "Sheet1" {
-			title += " — " + m.book.Sheets[m.sheet].Name
-		}
 		if m.charts.mode == chartForm {
 			title = "Chart " + spreadsheet.CellName(m.row+1, m.column+1)
 		}
@@ -1546,16 +1716,45 @@ func (m *spreadsheetModel) spreadsheetFrameSpec() frameSpec {
 	return focusedFrame(title, unsavedState(m.dirty()), spreadsheet.CellName(m.row+1, m.column+1))
 }
 
+// formulaBarPrefix is the fixed text before the editable field: a cell
+// reference chip, a divider, and a space. Mouse clicks on the bar map
+// through this prefix.
+func formulaBarPrefix(reference string) string { return " " + reference + " │ " }
+
 func (m *spreadsheetModel) renderFormulaBar() string {
 	reference := spreadsheet.CellName(m.row+1, m.column+1)
+	fieldWidth := max(m.width-runewidth.StringWidth(formulaBarPrefix(reference)), 1)
+	prefix := m.theme.Chrome.Render(formulaBarPrefix(reference))
 	if m.editing {
-		return reference + " > " + m.input.View()
+		field := ansi.Truncate(m.input.View(), fieldWidth, "…")
+		if pad := fieldWidth - ansi.StringWidth(field); pad > 0 {
+			field += strings.Repeat(" ", pad)
+		}
+		return prefix + m.theme.Selection.Render(field)
 	}
-	line := reference + " │ " + sanitizeTerminalLine(cellDraft(m.cell(m.row, m.column)))
+	if m.selecting {
+		rng := m.selectedCellRange()
+		prefix := fmt.Sprintf("Range %s:%s — ", spreadsheet.CellName(rng.FirstRow, rng.FirstColumn), spreadsheet.CellName(rng.LastRow, rng.LastColumn))
+		buttons, areas := renderButtons([]string{"Span (m)", "Chart (g)", "Copy (y)", "Edit (Enter)"}, []string{"span", "chart", "copy", "edit"}, -1, m.theme)
+		offset := runewidth.StringWidth(prefix)
+		for i := range areas {
+			areas[i].x += offset
+		}
+		m.rangeActionHits = areas
+		return ansi.Truncate(prefix+buttons+"  ·  Esc cancel", m.width, "…")
+	}
+	value := sanitizeTerminalLine(cellDraft(m.cell(m.row, m.column)))
+	if m.showFormulas {
+		value += " · Formulas"
+	}
+	field := ansi.Truncate(value, fieldWidth, "…")
 	if m.find.visible && m.find.query() != "" {
-		line = highlightLine(line, m.find.query(), m.theme)
+		field = highlightLine(field, m.find.query(), m.theme)
 	}
-	return ansi.Truncate(line, m.width, "…")
+	if pad := fieldWidth - ansi.StringWidth(field); pad > 0 {
+		field += strings.Repeat(" ", pad)
+	}
+	return prefix + m.theme.Muted.Render(field)
 }
 
 func (m *spreadsheetModel) renderColumnHeader(rowWidth, columns int) string {
@@ -1642,7 +1841,11 @@ func (m *spreadsheetModel) renderGrid() string {
 			}
 			if r+1 >= selection.FirstRow && r+1 <= selection.LastRow &&
 				c+1 >= selection.FirstColumn && c+1 <= selection.LastColumn {
-				text = selected.Render(text)
+				if m.selecting && r == m.selectionRow && c == m.selectionColumn {
+					text = m.theme.Accent.Reverse(true).Bold(true).Render(text)
+				} else {
+					text = selected.Render(text)
+				}
 			}
 			gridBuf.WriteByte(' ')
 			gridBuf.WriteString(text)
@@ -1676,8 +1879,11 @@ func (m *spreadsheetModel) switchSheet(index int) {
 	m.computeValues()
 }
 
+// sheetTabRow is the screen row of the tab footer: header, shortcut strip,
+// formula bar, frame top, column header, the visible data rows, and the
+// frame bottom border.
 func (m *spreadsheetModel) sheetTabRow() int {
-	return 4 + 1 + m.visibleRows()
+	return 6 + m.visibleRows()
 }
 
 func (m *spreadsheetModel) syncSheetTabStart() {
@@ -1794,7 +2000,7 @@ func (m *spreadsheetModel) renderSheetTabs() string {
 	}
 	for i, hit := range layout.hits {
 		if i > 0 {
-			line.WriteString("│")
+			line.WriteString(" ")
 		}
 		name := sanitizeTerminalLine(m.book.Sheets[hit.index].Name)
 		width := hit.end - hit.start
@@ -1807,9 +2013,10 @@ func (m *spreadsheetModel) renderSheetTabs() string {
 			}
 			continue
 		}
-		label := runewidth.Truncate(name, width-4, "…")
+		inner := width - 2
+		label := runewidth.FillRight(runewidth.Truncate(name, inner-2, "…"), inner-2)
 		if hit.index == m.sheet {
-			line.WriteString(m.theme.Selection.Render("[ " + label + " ]"))
+			line.WriteString(m.theme.Selection.Render("▶ " + label + "  "))
 		} else {
 			line.WriteString(m.theme.Muted.Render("  " + label + "  "))
 		}
@@ -1826,7 +2033,7 @@ func (m *spreadsheetModel) renderSheetTabs() string {
 
 func (m *spreadsheetModel) handleSheetTabClick(x int) bool {
 	layout := m.computeSheetTabLayout(m.sheetTabStart)
-	contentX := x - 2
+	contentX := x
 	if layout.prevStart >= 0 && contentX >= layout.prevStart && contentX < layout.prevEnd {
 		m.switchSheet(m.sheet - 1)
 		return true
@@ -1845,7 +2052,13 @@ func (m *spreadsheetModel) handleSheetTabClick(x int) bool {
 }
 
 func (m *spreadsheetModel) renderStatus() string {
+	if m.closeWarning && m.status != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(m.status), m.width, "…")
+	}
 	if view := m.activity.View(); view != "" {
+		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
+	}
+	if view := m.chartActivity.View(); view != "" {
 		return runewidth.Truncate(sanitizeTerminalLine(view), m.width, "…")
 	}
 	status := m.status
@@ -1883,8 +2096,7 @@ func (m *spreadsheetModel) openSelectedRangeChart() tea.Cmd {
 	span := m.selectedCellRange()
 	row, column := span.FirstRow-1, span.FirstColumn-1
 	if err := m.chartTargetError(row, column); err != nil {
-		m.setError("Chart", err)
-		return nil
+		return m.setError("Chart", err)
 	}
 	if !m.finalizeSelectedSpan(span) {
 		return nil
@@ -1939,8 +2151,7 @@ func (m *spreadsheetModel) openCellChart() tea.Cmd {
 		}
 	}
 	if err := m.chartTargetError(m.row, m.column); err != nil {
-		m.setError("Chart", err)
-		return nil
+		return m.setError("Chart", err)
 	}
 	return m.openChartForm(false)
 }
@@ -1953,11 +2164,7 @@ func (m *spreadsheetModel) viewContent() string {
 	if m.charts.mode != chartClosed {
 		return m.viewCharts()
 	}
-	minHeight := spreadsheetChromeLines + 1
-	if m.showSheetTabs() {
-		minHeight++
-	}
-	if m.width < 20 || m.height < minHeight {
+	if m.width < 20 || m.height < spreadsheetChromeLines+1 {
 		return "Terminal too small. Press q to quit."
 	}
 	if m.helpState.open {
@@ -1966,20 +2173,33 @@ func (m *spreadsheetModel) viewContent() string {
 		if m.find.visible {
 			status = m.find.view(len(m.searchMatches), m.searchMatch, m.width)
 		}
-		return chromeLayout(m.width, m.height, m.renderHeader(), m.spreadsheetStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, m.spreadsheetFrameSpec(), m.theme)
+		return chromeLayout(m.width, m.height, m.renderHeader(), m.spreadsheetStrip(), m.helpState.view(defs, title, m.width, m.height, m.theme), status, "", m.spreadsheetFrameSpec(), m.theme)
 	}
 	shortcuts := m.spreadsheetStrip() + "\n" + m.renderFormulaBar()
 	content := m.renderGrid()
-	if m.showSheetTabs() {
-		content += "\n" + m.renderSheetTabs()
-	}
+	contentRows := 0
 	if m.pdfPrompt != promptNone {
-		content = m.pdfPromptView() + "\n" + content
+		prompt := m.pdfPromptView()
+		contentRows += strings.Count(prompt, "\n") + 1
+		content = prompt + "\n" + content
+	}
+	if m.rowColPicker != nil {
+		pickerView := m.rowColPicker.view(m.theme, m.width)
+		contentRows += strings.Count(pickerView, "\n") + 1
+		content = pickerView + "\n" + content
+	}
+	if m.sheetDeletePending {
+		buttons, hits := m.sheetDeleteFocus.render("Cancel", "Delete sheet", m.theme)
+		m.sheetDeleteHits, m.sheetDeleteRow = hits, 4+contentRows+1
+		content = fmt.Sprintf("Delete sheet %q?", m.book.Sheets[m.sheet].Name) + "\n" + buttons + "\n" + content
 	}
 	status := m.renderStatus()
 	if m.find.visible {
 		status = m.find.view(len(m.searchMatches), m.searchMatch, m.width)
 	}
-	output := chromeLayout(m.width, m.height, m.renderHeader(), shortcuts, content, status, m.spreadsheetFrameSpec(), m.theme)
-	return output
+	footer := ""
+	if m.showSheetTabs() {
+		footer = m.renderSheetTabs()
+	}
+	return chromeLayout(m.width, m.height, m.renderHeader(), shortcuts, content, status, footer, m.spreadsheetFrameSpec(), m.theme)
 }

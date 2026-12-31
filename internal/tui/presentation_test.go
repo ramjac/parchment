@@ -291,7 +291,7 @@ func TestPresentationDoubleClickOpensEditorAtClickedWord(t *testing.T) {
 	})
 	m.goToPage(1)
 	row, column := renderedWordPosition(m.pageLines(), "targetword")
-	msg := mouseEvent{X: column + 2, Y: row + 2, Action: mousePress, Button: mouseLeft}
+	msg := mouseEvent{X: column + 2, Y: row + 3, Action: mousePress, Button: mouseLeft}
 	drivePresentation(t, m, msg)
 	if m.editing {
 		t.Fatal("single click unexpectedly opened the editor")
@@ -315,7 +315,7 @@ func TestPresentationDoubleClickTargetsRepeatedWordOccurrence(t *testing.T) {
 	lines := m.pageLines()
 	row, _ := renderedWordPosition(lines, "alpha")
 	column := strings.LastIndex(ansi.Strip(lines[row]), "alpha")
-	msg := mouseEvent{X: column + 2, Y: row + 2, Action: mousePress, Button: mouseLeft}
+	msg := mouseEvent{X: column + 2, Y: row + 3, Action: mousePress, Button: mouseLeft}
 	drivePresentation(t, m, msg)
 	msg.X += 3
 	drivePresentation(t, m, msg)
@@ -354,7 +354,7 @@ func TestPresentationOpeningEditorPreservesScrolledLocation(t *testing.T) {
 					t.Fatalf("editor did not preserve the slide's scrolled content: %q", m.editor.View())
 				}
 			} else {
-				msg := mouseEvent{X: column + 2, Y: 2 + clickRow - topRow, Action: mousePress, Button: mouseLeft}
+				msg := mouseEvent{X: column + 2, Y: 3 + clickRow - topRow, Action: mousePress, Button: mouseLeft}
 				drivePresentation(t, m, msg)
 				drivePresentation(t, m, msg)
 				viewLines := strings.Split(ansi.Strip(m.editor.View()), "\n")
@@ -896,7 +896,11 @@ func TestExamplePresentationImagePaintOrder(t *testing.T) {
 				if rows < 2 {
 					t.Fatal("test image must cover multiple terminal rows")
 				}
-				firstRow = 3 + firstRow - m.scroll
+				top := 3
+				if m.transportRowShown() {
+					top++
+				}
+				firstRow = top + firstRow - m.scroll
 				view := m.View().Content
 				paintAt := strings.Index(view, prefix)
 				if paintAt < 0 {
@@ -1808,8 +1812,8 @@ func TestPresentationUpdateEscWhilePendingInBrowseMode(t *testing.T) {
 	m.seq = 10
 
 	_, cmd := m.Update(sheetKey("esc"))
-	if cmd != nil {
-		t.Fatalf("expected nil cmd when esc pressed while pending in browse mode, got %v", cmd)
+	if cmd == nil {
+		t.Fatal("expected an activity tick cmd when esc pressed while pending in browse mode")
 	}
 	if m.pending {
 		t.Fatal("expected pending to be false after esc in browse mode")
@@ -1984,5 +1988,101 @@ func TestPresentationAutosaveAndRecoveryLifecycle(t *testing.T) {
 	_, hasDraft, err = repo.LoadRecovery(context.Background(), path)
 	if err != nil || hasDraft {
 		t.Fatalf("draft still in store after clear: err=%v, hasDraft=%t", err, hasDraft)
+	}
+}
+
+func TestPresentationTransportClickBelowFontPicker(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 'f', Text: "f"})
+	if m.fontPicker == nil {
+		t.Fatal("f did not open the font picker")
+	}
+	_ = m.View()
+	if len(m.transportHits) < 2 {
+		t.Fatal("transport row recorded no hit areas")
+	}
+	next := m.transportHits[1]
+	// The picker occupies the old transport row; a click there must not navigate.
+	drivePresentation(t, m, mouseEvent{X: next.x + 2, Y: 3, Action: mousePress, Button: mouseLeft})
+	if m.page != 0 {
+		t.Fatalf("click on picker row navigated to page %d", m.page)
+	}
+	// The transport row moved below the picker; a click there must navigate.
+	drivePresentation(t, m, mouseEvent{X: next.x + 2, Y: m.transportRowY(), Action: mousePress, Button: mouseLeft})
+	if m.page != 1 {
+		t.Fatalf("click on shifted transport row did not navigate: page %d", m.page)
+	}
+}
+
+func TestPresentationTransportRowToggleAndFontPicker(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	if !m.transportRowShown() {
+		t.Fatal("transport row should be visible by default")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 'H', Text: "H"})
+	if m.transportRowShown() || !m.transportHidden {
+		t.Fatal("H did not hide the transport row")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 'H', Text: "H"})
+	if !m.transportRowShown() {
+		t.Fatal("H did not show the transport row again")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 'f', Text: "f"})
+	if m.fontPicker == nil {
+		t.Fatal("f did not open the font picker")
+	}
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	drivePresentation(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.fontPicker != nil {
+		t.Fatal("Enter did not close the font picker")
+	}
+	// The picker saves on selection; the saved message applies the font.
+	if m.item.Font != "helvetica" {
+		t.Fatalf("font after picker Enter = %q, want helvetica", m.item.Font)
+	}
+}
+
+func TestPresentationPreviewShowsDraftDeck(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	savedPages := m.pageCount()
+	m.beginEdit()
+	m.editor.SetCursorAtRow(editor.Point{Line: m.editor.LineCount() - 1}, 0)
+	m.editor.InsertString("\n## Added Slide\n\nNew content")
+	m.switchToPreview()
+	if m.editing || m.pageCount() <= savedPages {
+		t.Fatalf("Preview did not render the draft deck: editing=%v pages=%d saved=%d", m.editing, m.pageCount(), savedPages)
+	}
+	if strings.Contains(m.item.Source, "Added Slide") {
+		t.Fatal("Preview replaced the saved baseline with the draft")
+	}
+	if !m.dirty() {
+		t.Fatal("Preview lost the unsaved-draft state")
+	}
+}
+
+func TestPresentationPreviewCtrlSSavesRetainedDraft(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	m.beginEdit()
+	m.editor.SetCursorAtRow(editor.Point{Line: m.editor.LineCount() - 1}, 0)
+	m.editor.InsertString("\n## Saved From Preview")
+	m.switchToPreview()
+	drivePresentation(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.editing || m.dirty() || !strings.Contains(m.item.Source, "Saved From Preview") {
+		t.Fatalf("Ctrl+S in Preview did not save: editing=%v dirty=%v saved=%q", m.editing, m.dirty(), m.item.Source)
+	}
+}
+
+func TestPresentationSetItemRefreshesCleanRetainedBuffer(t *testing.T) {
+	m, _, _ := newPresentationTestModel(t)
+	m.beginEdit()
+	m.switchToPreview()
+	next := m.item
+	next.Source = "# Replaced\n\n## Fresh\n\nLoaded content"
+	m.setItem(next)
+	if m.editor.Value() != next.Source {
+		t.Fatalf("clean retained buffer was not refreshed: %q", m.editor.Value())
+	}
+	if m.dirty() {
+		t.Fatal("refreshed buffer should be clean")
 	}
 }

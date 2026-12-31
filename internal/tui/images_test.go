@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -262,6 +263,16 @@ func TestImageTUIPendingAndStaleResults(t *testing.T) {
 	}
 }
 
+func TestImageEditedCancelledIsInfoNotError(t *testing.T) {
+	documentImageEnv(t, "")
+	h := newImageHarness(t)
+	h.m.pending = true
+	h.send(imageEditedMsg{seq: h.m.seq, err: context.Canceled})
+	if h.m.pending || h.m.activity.kind != activityInfo || !strings.Contains(h.m.activity.View(), "Cancelled") {
+		t.Fatalf("cancelled edit: pending=%t kind=%d activity=%q", h.m.pending, h.m.activity.kind, h.m.activity.View())
+	}
+}
+
 func TestImageTUISmallTerminalPreservesForm(t *testing.T) {
 	documentImageEnv(t, "")
 	h := newImageHarness(t)
@@ -306,6 +317,102 @@ func TestImageTUIGoldens(t *testing.T) {
 		t.Fatal("crop form must show exactly one focused cursor")
 	}
 	assertTUIViewGolden(t, "image-crop-small", normalized(), 40, 10)
+}
+
+func TestImageCropCompactErrorPlacement(t *testing.T) {
+	h := newImageHarness(t)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.key("c")
+	if h.m.prompt != imageCrop {
+		t.Fatalf("crop form not opened: %v", h.m.prompt)
+	}
+	for _, tc := range []struct {
+		errField int
+		at       int
+	}{{0, 1}, {1, 1}, {2, 2}, {3, 3}} {
+		h.m.err, h.m.errField = "invalid", tc.errField
+		lines := h.m.formLines()
+		if len(lines) != 5 || !strings.HasPrefix(ansi.Strip(lines[tc.at]), "! invalid") {
+			t.Fatalf("errField %d: error at %d, want %d: %q", tc.errField, tc.at, tc.at, lines)
+		}
+	}
+}
+
+func TestImageCropSmallErrorKeepsButtonsVisible(t *testing.T) {
+	h := newImageHarness(t)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.key("c")
+	h.m.err, h.m.errField = "Height must be a whole number", 3
+	view := ansi.Strip(h.m.View().Content)
+	heightIdx := strings.Index(view, "Height:")
+	errIdx := strings.Index(view, "! Height must be a whole number")
+	applyIdx := strings.Index(view, "[ Apply ]")
+	if heightIdx < 0 || errIdx < heightIdx || applyIdx < errIdx || !strings.Contains(view, "[ Cancel ]") {
+		t.Fatalf("40x10 crop error hides buttons or misplaces error:\n%s", view)
+	}
+}
+
+func TestImageCropCompactMouseHitTesting(t *testing.T) {
+	for _, height := range []int{11, 12} {
+		t.Run(fmt.Sprintf("40x%d", height), func(t *testing.T) {
+			h := newImageHarness(t)
+			h.send(tea.WindowSizeMsg{Width: 40, Height: height})
+			h.key("c")
+			if h.m.fields[0].Width() != 14 || h.m.fields[1].Width() != 14 {
+				t.Fatalf("compact X/Y field widths = %d/%d, want 14/14", h.m.fields[0].Width(), h.m.fields[1].Width())
+			}
+			click := func(x, y int) {
+				h.t.Helper()
+				h.send(mouseEvent{Action: mousePress, Button: mouseLeft, X: x, Y: y})
+			}
+			click(5, 5)
+			if h.m.focus != 2 {
+				t.Fatalf("click on Width row focused %d, want 2", h.m.focus)
+			}
+			click(5, 6)
+			if h.m.focus != 3 {
+				t.Fatalf("click on Height row focused %d, want 3", h.m.focus)
+			}
+			click(6, 4)
+			if h.m.focus != 0 {
+				t.Fatalf("click on X half focused %d, want 0", h.m.focus)
+			}
+			click(25, 4)
+			if h.m.focus != 1 {
+				t.Fatalf("click on Y half focused %d, want 1", h.m.focus)
+			}
+		})
+	}
+}
+
+func TestImageCropSmallErrorMouseHitTesting(t *testing.T) {
+	h := newImageHarness(t)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.key("c")
+	click := func(x, y int) {
+		h.t.Helper()
+		h.send(mouseEvent{Action: mousePress, Button: mouseLeft, X: x, Y: y})
+	}
+	h.m.err, h.m.errField = "X must be a whole number", 0
+	click(5, 5)
+	if h.m.focus != 2 {
+		t.Fatalf("with X error, click below error row focused %d, want Width (2)", h.m.focus)
+	}
+	h.m.err, h.m.errField = "Height must be a whole number", 3
+	click(5, 5)
+	if h.m.focus != 3 {
+		t.Fatalf("with Height error, click on Height row focused %d, want 3", h.m.focus)
+	}
+	click(4, 7)
+	if h.m.prompt != imageBrowse {
+		t.Fatalf("click on visible Cancel at Y=7 did not close form (prompt=%v)", h.m.prompt)
+	}
+	h.key("c")
+	h.m.err, h.m.errField = "Height must be a whole number", 3
+	click(4, 8)
+	if h.m.prompt != imageCrop {
+		t.Fatal("click on bottom border at Y=8 triggered a button")
+	}
 }
 
 func TestImageTUIMonochromeFallback(t *testing.T) {
