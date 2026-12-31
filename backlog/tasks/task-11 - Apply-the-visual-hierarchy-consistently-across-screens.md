@@ -1,12 +1,12 @@
 ---
 id: TASK-11
 title: Apply the visual hierarchy consistently across screens
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-25T04:58:25Z'
-updated_date: '2026-12-30T19:45:38Z'
+updated_date: '2026-12-31T14:13:54Z'
 field_updated_at:
-  status: '2026-12-29T19:30:48.134Z'
+  status: '2026-12-31T14:13:54.271Z'
   content: '2026-12-30T19:45:38.414Z'
 labels: []
 milestone: m-0
@@ -50,6 +50,9 @@ workflow_history:
     unchecked: {ac: [4]}
   - at: '2026-12-30T19:45:38Z'
     checked: {ac: [4]}
+  - at: '2026-12-31T14:13:54Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
