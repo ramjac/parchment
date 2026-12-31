@@ -207,10 +207,17 @@ The checks passed, but $PR_DESC_FILE is missing or incomplete: it needs a ## Sum
 
   # Backlog refuses Done while acceptance criteria are open. That is a partial
   # completion, not a failure: publish as a draft PR, leave the task In
-  # Progress, and move on to the next task.
+  # Progress, and move on to the next task. Any other failure (invalid $DONE,
+  # task-file write error, ...) stops the run instead of publishing a draft.
   partial=false
-  if ! backlog task edit "$id" -s "$DONE" >>"$LOGS/$id.check.log" 2>&1; then
-    backlog task edit "$id" --append-notes "Runner: checks pass, but Backlog refused Done; opening a draft PR and leaving the task $ACTIVE. Review the open acceptance criteria." >/dev/null || true
+  if ! done_out="$(backlog task edit "$id" -s "$DONE" 2>&1)"; then
+    printf '%s\n' "$done_out" >>"$LOGS/$id.check.log"
+    if ! grep -q 'Unchecked acceptance criteria' <<<"$done_out" \
+      || ! backlog task view "$id" --json 2>/dev/null | jq -e '(.task.acceptanceCriteriaCompleted // 0) < (.task.acceptanceCriteriaCount // 0)' >/dev/null; then
+      echo "Stopped at $id: marking $DONE failed for a reason other than open acceptance criteria; not publishing a partial PR. See $LOGS/$id.check.log"; exit 1
+    fi
+    backlog task edit "$id" --append-notes "Runner: checks pass, but Backlog refused Done; opening a draft PR and leaving the task $ACTIVE. Review the open acceptance criteria." >>"$LOGS/$id.check.log" 2>&1 \
+      || { echo "Stopped at $id: recording the partial-completion note failed; not publishing a draft PR. See $LOGS/$id.check.log"; exit 1; }
     partial=true
   fi
 

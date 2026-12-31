@@ -204,6 +204,59 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func compactCropFor(prompt imagePrompt, height int) bool {
+	return prompt == imageCrop && height < 13
+}
+
+func (m *imageModel) compactCrop() bool {
+	return compactCropFor(m.prompt, m.height)
+}
+
+func (m *imageModel) formMetadataVisible(lines []string) bool {
+	return len(lines)+1 <= max(m.height-5, 1)
+}
+
+// fieldLineOffset returns a field's offset within formLines, mirroring the
+// error-line insertion and compact X/Y sharing used by formLines.
+func (m *imageModel) fieldLineOffset(index int) (int, bool) {
+	hasErr := m.errField >= 0 && m.err != ""
+	switch m.prompt {
+	case imageCrop:
+		if m.compactCrop() {
+			if index < 0 || index > 3 {
+				return 0, false
+			}
+			offset := []int{0, 0, 1, 2}[index]
+			if hasErr {
+				at := 1
+				if m.errField >= 2 {
+					at = m.errField
+				}
+				if offset >= at {
+					offset++
+				}
+			}
+			return offset, true
+		}
+		offset := index + 1
+		if hasErr && index > m.errField {
+			offset++
+		}
+		return offset, true
+	case imageResize:
+		offset := index + 1
+		if hasErr && index > m.errField {
+			offset++
+		}
+		return offset, true
+	case imageSaveAs:
+		if index == 0 {
+			return 1, true
+		}
+	}
+	return 0, false
+}
+
 func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
 	if msg.Action != mousePress || msg.Button != mouseLeft || m.width < 40 || m.height < 10 {
 		return nil
@@ -212,7 +265,11 @@ func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
 	if len(lines) == 0 {
 		return nil
 	}
-	buttonRow := 4 + len(lines) - 1
+	formStart := 3
+	if m.formMetadataVisible(lines) {
+		formStart++
+	}
+	buttonRow := formStart + len(lines) - 1
 	if msg.Y == buttonRow {
 		switch m.prompt {
 		case imageConfirmSave, imageConfirmQuit:
@@ -255,22 +312,19 @@ func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
 	if len(m.fields) == 0 {
 		return nil
 	}
-	fieldLine := func(index int) int {
-		switch m.prompt {
-		case imageCrop:
-			if m.height == 10 {
-				return 5 + index/2
+	if m.compactCrop() {
+		if offset, ok := m.fieldLineOffset(0); ok && msg.Y == formStart+offset {
+			focus := 0
+			if yStart := strings.Index(ansi.Strip(lines[offset]), "  Y: "); yStart >= 0 && msg.X >= 2+yStart+len("  Y: ") {
+				focus = 1
 			}
-			return 5 + index
-		case imageResize:
-			return 5 + index
-		case imageSaveAs:
-			return 5
+			m.onButtons = false
+			m.focus = focus
+			return m.fields[focus].Focus()
 		}
-		return -1
 	}
 	for i := range m.fields {
-		if msg.Y == fieldLine(i) {
+		if offset, ok := m.fieldLineOffset(i); ok && msg.Y == formStart+offset {
 			m.onButtons = false
 			m.focus = i
 			return m.fields[i].Focus()
@@ -422,7 +476,7 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *imageModel) imageFieldWidth(index int, prompt imagePrompt) int {
-	if m.height == 10 && prompt == imageCrop && index < 2 {
+	if compactCropFor(prompt, m.height) && index < 2 {
 		return max(1, (m.width-4-8)/2)
 	}
 	return max(1, m.width-18)
@@ -587,7 +641,7 @@ func (m *imageModel) formLines() []string {
 		if m.errField >= 0 && m.err != "" {
 			lines = append(lines[:m.errField+2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[m.errField+2:]...)...)
 		}
-		if m.height < 13 {
+		if m.compactCrop() {
 			compact := []string{"X: " + m.fields[0].View() + "  Y: " + m.fields[1].View(),
 				"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View(), buttons}
 			if m.errField >= 0 && m.err != "" {
@@ -724,7 +778,7 @@ func (m *imageModel) viewContent() string {
 	}
 	help := m.imageStrip()
 	forms := m.formLines()
-	showMetadata := len(forms)+1 <= max(m.height-5, 1)
+	showMetadata := m.formMetadataVisible(forms)
 	content := []string{}
 	if showMetadata {
 		metadata := fmt.Sprintf("%s  saved file: %d bytes", strings.ToUpper(img.Format()), img.FileSize())

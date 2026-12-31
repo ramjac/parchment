@@ -352,6 +352,69 @@ func TestImageCropSmallErrorKeepsButtonsVisible(t *testing.T) {
 	}
 }
 
+func TestImageCropCompactMouseHitTesting(t *testing.T) {
+	for _, height := range []int{11, 12} {
+		t.Run(fmt.Sprintf("40x%d", height), func(t *testing.T) {
+			h := newImageHarness(t)
+			h.send(tea.WindowSizeMsg{Width: 40, Height: height})
+			h.key("c")
+			if h.m.fields[0].Width() != 14 || h.m.fields[1].Width() != 14 {
+				t.Fatalf("compact X/Y field widths = %d/%d, want 14/14", h.m.fields[0].Width(), h.m.fields[1].Width())
+			}
+			click := func(x, y int) {
+				h.t.Helper()
+				h.send(mouseEvent{Action: mousePress, Button: mouseLeft, X: x, Y: y})
+			}
+			click(5, 5)
+			if h.m.focus != 2 {
+				t.Fatalf("click on Width row focused %d, want 2", h.m.focus)
+			}
+			click(5, 6)
+			if h.m.focus != 3 {
+				t.Fatalf("click on Height row focused %d, want 3", h.m.focus)
+			}
+			click(6, 4)
+			if h.m.focus != 0 {
+				t.Fatalf("click on X half focused %d, want 0", h.m.focus)
+			}
+			click(25, 4)
+			if h.m.focus != 1 {
+				t.Fatalf("click on Y half focused %d, want 1", h.m.focus)
+			}
+		})
+	}
+}
+
+func TestImageCropSmallErrorMouseHitTesting(t *testing.T) {
+	h := newImageHarness(t)
+	h.send(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.key("c")
+	click := func(x, y int) {
+		h.t.Helper()
+		h.send(mouseEvent{Action: mousePress, Button: mouseLeft, X: x, Y: y})
+	}
+	h.m.err, h.m.errField = "X must be a whole number", 0
+	click(5, 5)
+	if h.m.focus != 2 {
+		t.Fatalf("with X error, click below error row focused %d, want Width (2)", h.m.focus)
+	}
+	h.m.err, h.m.errField = "Height must be a whole number", 3
+	click(5, 5)
+	if h.m.focus != 3 {
+		t.Fatalf("with Height error, click on Height row focused %d, want 3", h.m.focus)
+	}
+	click(4, 7)
+	if h.m.prompt != imageBrowse {
+		t.Fatalf("click on visible Cancel at Y=7 did not close form (prompt=%v)", h.m.prompt)
+	}
+	h.key("c")
+	h.m.err, h.m.errField = "Height must be a whole number", 3
+	click(4, 8)
+	if h.m.prompt != imageCrop {
+		t.Fatal("click on bottom border at Y=8 triggered a button")
+	}
+}
+
 func TestImageTUIMonochromeFallback(t *testing.T) {
 	old := terminalColorProfile
 	terminalColorProfile = colorprofile.Ascii
