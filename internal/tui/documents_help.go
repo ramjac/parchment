@@ -28,7 +28,7 @@ func documentEditorBindings() []helpBinding {
 		hb("link", []string{"alt+k"}, "Alt+K", "link", false),
 		hb("image", []string{"alt+m"}, "Alt+M", "image", false),
 		hb("pagebreak", []string{"alt+p"}, "Alt+P", "page break", false),
-		hb("break", []string{"alt+s"}, "Alt+S", "line break", false),
+		hb("break", []string{"alt+s"}, "Alt+S", "Insert break", false),
 		hb("outlineUp", []string{"up", "k"}, "↑/k", "outline up", false),
 		hb("outlineDown", []string{"down", "j"}, "↓/j", "outline down", false),
 		hb("outlineJump", []string{"enter"}, "Enter", "jump to section", false),

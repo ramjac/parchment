@@ -67,6 +67,14 @@ func sheetKey(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "shift+enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift}
+	case "shift+up":
+		return tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift}
+	case "shift+down":
+		return tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift}
+	case "shift+left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModShift}
+	case "shift+right":
+		return tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModShift}
 	case "alt+enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}
 	case "esc":
@@ -1131,6 +1139,7 @@ func TestSpreadsheetRedoClampsSelectionAfterSheetDeletion(t *testing.T) {
 	}
 	driveSheet(t, m, sheetKey("d"))
 	driveSheet(t, m, sheetKey("s"))
+	driveSheet(t, m, sheetKey("y"))
 	driveSheet(t, m, sheetKey("u"))
 	driveSheet(t, m, sheetKey("tab"))
 	if m.sheet != 1 {
@@ -1531,6 +1540,7 @@ func TestSpreadsheetTUI_DeleteShortcuts(t *testing.T) {
 	m.sheet = 1
 	driveSheet(t, m, tea.KeyPressMsg{Code: 'd', Text: "d"})
 	driveSheet(t, m, tea.KeyPressMsg{Code: 's', Text: "s"})
+	driveSheet(t, m, tea.KeyPressMsg{Code: 'y', Text: "y"})
 
 	if len(m.book.Sheets) != 1 {
 		t.Fatalf("expected 1 sheet, got %d", len(m.book.Sheets))
@@ -1602,6 +1612,134 @@ func TestSpreadsheetTUI_InsertShortcutsAreBuffered(t *testing.T) {
 	}
 	if len(stored.Sheets[0].Rows) != 3 || len(stored.Sheets[0].Rows[0]) != 2 {
 		t.Fatalf("saved workbook missed buffered insertions: %#v", stored.Sheets[0].Rows)
+	}
+}
+
+func TestSpreadsheetRowColPickerStaysOpenOnInvalidKey(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "A1"}, {Value: "B1"}}, {{Value: "A2"}, {Value: "B2"}}})
+	driveSheet(t, m, sheetKey("d"))
+	if m.rowColPicker == nil || m.pendingShortcut != "d" {
+		t.Fatal("d did not open the Delete picker")
+	}
+	driveSheet(t, m, sheetKey("x"))
+	if m.rowColPicker == nil {
+		t.Fatal("invalid key closed the Delete picker")
+	}
+	driveSheet(t, m, sheetKey("down"))
+	driveSheet(t, m, sheetKey("enter"))
+	if m.rowColPicker != nil || len(m.book.Sheets[0].Rows) != 2 {
+		t.Fatalf("arrow+Enter should delete a column, not a row: picker=%v rows=%d", m.rowColPicker, len(m.book.Sheets[0].Rows))
+	}
+	driveSheet(t, m, sheetKey("i"))
+	driveSheet(t, m, sheetKey("esc"))
+	if m.rowColPicker != nil || m.pendingShortcut != "" {
+		t.Fatal("Esc did not close the Insert picker")
+	}
+}
+
+func TestSpreadsheetSheetDeleteRequiresConfirmation(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "A1"}}})
+	if !m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+		return spreadsheet.AddSheetToBook(book, "Second")
+	}) {
+		t.Fatal("add sheet failed")
+	}
+	driveSheet(t, m, sheetKey("d"))
+	driveSheet(t, m, sheetKey("s"))
+	if !m.sheetDeletePending || len(m.book.Sheets) != 2 {
+		t.Fatalf("sheet deleted without confirmation: pending=%t sheets=%d", m.sheetDeletePending, len(m.book.Sheets))
+	}
+	driveSheet(t, m, sheetKey("n"))
+	if m.sheetDeletePending || len(m.book.Sheets) != 2 {
+		t.Fatal("cancel did not keep the sheet")
+	}
+	driveSheet(t, m, sheetKey("d"))
+	driveSheet(t, m, sheetKey("s"))
+	driveSheet(t, m, sheetKey("y"))
+	if len(m.book.Sheets) != 1 {
+		t.Fatalf("confirmed deletion left %d sheets", len(m.book.Sheets))
+	}
+}
+
+func TestSpreadsheetShiftArrowStartsAndExtendsRange(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "1"}, {Value: "2"}}, {{Value: "3"}, {Value: "4"}}})
+	driveSheet(t, m, sheetKey("shift+right"))
+	if !m.selecting || m.selectionRow != 0 || m.selectionColumn != 0 || m.column != 1 {
+		t.Fatalf("Shift+Right did not start range: selecting=%t anchor=%d,%d cursor=%d,%d", m.selecting, m.selectionRow, m.selectionColumn, m.row, m.column)
+	}
+	driveSheet(t, m, sheetKey("shift+down"))
+	if m.row != 1 || m.column != 1 {
+		t.Fatalf("Shift+Down did not extend range to %d,%d", m.row, m.column)
+	}
+	if bar := m.renderFormulaBar(); !strings.Contains(bar, "Range A1:B2") || !strings.Contains(bar, "Span (m)") {
+		t.Fatalf("range line missing: %q", bar)
+	}
+}
+
+func TestSpreadsheetRangeActionMouseClicks(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "1"}, {Value: "2"}}, {{Value: "3"}, {Value: "4"}}})
+	m.clipboardWrite = func(string) error { return nil }
+	driveSheet(t, m, sheetKey("shift+right"))
+	driveSheet(t, m, sheetKey("shift+down"))
+	_ = m.View()
+	if len(m.rangeActionHits) != 4 {
+		t.Fatalf("range-action row recorded %d hit areas, want 4", len(m.rangeActionHits))
+	}
+	copyHit := m.rangeActionHits[2]
+	driveSheet(t, m, mouseEvent{X: copyHit.x + 1, Y: 2, Action: mousePress, Button: mouseLeft})
+	if m.clipboard == nil || m.selecting {
+		t.Fatalf("Copy click did not copy range: clipboard=%v selecting=%t", m.clipboard, m.selecting)
+	}
+	driveSheet(t, m, sheetKey("shift+right"))
+	driveSheet(t, m, sheetKey("shift+down"))
+	_ = m.View()
+	spanHit := m.rangeActionHits[0]
+	driveSheet(t, m, mouseEvent{X: spanHit.x + 1, Y: 2, Action: mousePress, Button: mouseLeft})
+	if m.selecting || len(m.book.Sheets[0].Spans) != 1 {
+		t.Fatalf("Span click did not span range: selecting=%t spans=%v", m.selecting, m.book.Sheets[0].Spans)
+	}
+}
+
+func TestSpreadsheetSheetDeleteMouseClicks(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "A1"}}})
+	if !m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
+		return spreadsheet.AddSheetToBook(book, "Second")
+	}) {
+		t.Fatal("add sheet failed")
+	}
+	driveSheet(t, m, sheetKey("d"))
+	driveSheet(t, m, sheetKey("s"))
+	_ = m.View()
+	if !m.sheetDeletePending || len(m.sheetDeleteHits) != 2 {
+		t.Fatalf("delete confirmation not rendered: pending=%t hits=%v", m.sheetDeletePending, m.sheetDeleteHits)
+	}
+	cancelHit := m.sheetDeleteHits[0]
+	driveSheet(t, m, mouseEvent{X: cancelHit.x + 2 + 1, Y: m.sheetDeleteRow, Action: mousePress, Button: mouseLeft})
+	if m.sheetDeletePending || len(m.book.Sheets) != 2 {
+		t.Fatalf("Cancel click did not keep sheet: pending=%t sheets=%d", m.sheetDeletePending, len(m.book.Sheets))
+	}
+	driveSheet(t, m, sheetKey("d"))
+	driveSheet(t, m, sheetKey("s"))
+	_ = m.View()
+	deleteHit := m.sheetDeleteHits[1]
+	driveSheet(t, m, mouseEvent{X: deleteHit.x + 2 + 1, Y: m.sheetDeleteRow, Action: mousePress, Button: mouseLeft})
+	if m.sheetDeletePending || len(m.book.Sheets) != 1 {
+		t.Fatalf("Delete click did not delete sheet: pending=%t sheets=%d", m.sheetDeletePending, len(m.book.Sheets))
+	}
+}
+
+func TestSpreadsheetMouseDragSelectsRange(t *testing.T) {
+	m, _, _, _ := newSheetModel(t, [][]spreadsheet.Cell{{{Value: "1"}, {Value: "2"}}, {{Value: "3"}, {Value: "4"}}})
+	m.width, m.height = 80, 20
+	start := mouseEvent{X: m.rowHeaderWidth() + 3, Y: 5, Action: mousePress, Button: mouseLeft}
+	_, _ = m.Update(start)
+	_, _ = m.Update(mouseEvent{X: m.rowHeaderWidth() + 3 + spreadsheetColumnWidth + 1, Y: 6, Action: mouseMotion, Button: mouseLeft})
+	if !m.selecting || m.row != 1 || m.column != 1 || m.selectionRow != 0 || m.selectionColumn != 0 {
+		t.Fatalf("drag did not select A1:B2: selecting=%t cursor=%d,%d anchor=%d,%d", m.selecting, m.row, m.column, m.selectionRow, m.selectionColumn)
+	}
+	_, _ = m.Update(mouseEvent{X: m.rowHeaderWidth() + 3, Y: 5, Action: mouseRelease, Button: mouseLeft})
+	if !m.selecting {
+		t.Fatal("release ended range selection")
 	}
 }
 

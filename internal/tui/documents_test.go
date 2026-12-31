@@ -1033,18 +1033,9 @@ func TestBreakPromptRequiresWholeValue(t *testing.T) {
 	h := newDocumentHarness(t, document.Draft{})
 	s := h.m.documents
 	for _, value := range []string{"2junk", "2.5", "2cc", "5", "0", "cp", "page", "1", "2"} {
-		s.finishPrompt(promptBreak, value)
+		s.applyBreak(value)
 		if s.body.Value() != "" || s.errMessage == "" {
 			t.Fatalf("break value %q accepted: body %q", value, s.body.Value())
-		}
-	}
-}
-
-func TestBreakPromptExplainsPageAndColumnChoices(t *testing.T) {
-	label := breakPromptLabel(90)
-	for _, want := range []string{"p=page break", "cb=next column", "1c-4c=continuous break", "1-4 columns"} {
-		if !strings.Contains(label, want) {
-			t.Errorf("break prompt %q does not explain %q", label, want)
 		}
 	}
 }

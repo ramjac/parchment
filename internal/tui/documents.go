@@ -256,7 +256,6 @@ const (
 	promptImage
 	promptHeader
 	promptFooter
-	promptBreak
 	promptPDF
 	promptPDFOverwrite
 )
@@ -283,26 +282,31 @@ type documentEditorState struct {
 	workbook    spreadsheet.Workbook
 	// imagesDirty and workbookDirty track changes made by events the body
 	// editor does not see (image inserts, embedded workbook commits).
-	imagesDirty      bool
-	workbookDirty    bool
-	focus            editorFocus
-	toolbarIndex     int
-	prompt           promptKind
-	promptInput      textinput.Model
-	pagesMode        bool
-	pagesPending     bool
-	pagesSession     uint64
-	pagesCancel      context.CancelFunc
-	pagesStale       bool
-	editLoaded       bool
-	editUnavailable  string
-	previewSource    document.Document
-	previewSourceSet bool
-	editPages        []document.Page
-	editLinks        []linkHitBox
-	editPage         int
-	previewMatches   []renderedMatch
-	previewMatch     int
+	imagesDirty       bool
+	workbookDirty     bool
+	focus             editorFocus
+	toolbarIndex      int
+	prompt            promptKind
+	promptInput       textinput.Model
+	pagesMode         bool
+	pagesPending      bool
+	pagesAvailCached  bool
+	pagesAvailBody    string
+	pagesAvailUnavail string
+	pagesAvailOK      bool
+	pagesAvailReason  string
+	pagesSession      uint64
+	pagesCancel       context.CancelFunc
+	pagesStale        bool
+	editLoaded        bool
+	editUnavailable   string
+	previewSource     document.Document
+	previewSourceSet  bool
+	editPages         []document.Page
+	editLinks         []linkHitBox
+	editPage          int
+	previewMatches    []renderedMatch
+	previewMatch      int
 	// editPageLine is the first page line shown by the print preview.
 	editPageLine               int
 	discardWarning             bool
@@ -416,6 +420,7 @@ type documentsScreen struct {
 	choice            *picker
 	choiceAction      string
 	choicePending     string
+	readerControlHits []hitRect
 
 	documentChangesState
 	documentEditorState

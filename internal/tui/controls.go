@@ -159,6 +159,7 @@ type picker struct {
 	title         string
 	options       []pickerOption
 	selected      int
+	pendingNote   string
 	pendingPrefix string
 }
 
@@ -223,6 +224,9 @@ func (p *picker) acceleratorMatch(key string) (string, bool) {
 // with a left bar and a non-color cue; accelerators are shown in parentheses.
 func (p *picker) view(theme Theme, width int) string {
 	lines := []string{theme.Heading.Render(p.title)}
+	if p.pendingNote != "" {
+		lines = append(lines, theme.Muted.Render(ansi.Truncate(p.pendingNote, max(width, 1), "…")))
+	}
 	for i, opt := range p.options {
 		marker := "  "
 		label := opt.label
