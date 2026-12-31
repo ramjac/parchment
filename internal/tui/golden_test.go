@@ -347,7 +347,9 @@ func TestArtifactEditorsUseViewerMarkdownColors(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.set("# Colored heading")
-			want := lipgloss.NewStyle().Foreground(lipgloss.Color(*styles.Markdown.H1.Color)).Render(" Colored heading")
+			// The cursor line keeps the viewer foreground under the
+			// cursor-line background.
+			want := styles.CursorLine.Foreground(lipgloss.Color(*styles.Markdown.H1.Color)).Render(" Colored heading")
 			if view := tt.view(); !strings.Contains(view, want) {
 				t.Fatalf("heading does not use viewer color: %q", view)
 			}

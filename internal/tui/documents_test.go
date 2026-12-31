@@ -721,7 +721,9 @@ func TestDocumentEditorPaneAndMouseCoordinates(t *testing.T) {
 			if s.body.Width != width {
 				t.Fatalf("editor width = %d, want %d", s.body.Width, width)
 			}
-			s.body.SetValue(strings.Repeat("a", width) + "bcdef")
+			// The focused editor reserves two columns for its gutter.
+			textWidth := width - 2
+			s.body.SetValue(strings.Repeat("a", textWidth) + "bcdef")
 			y := toolbarTop + s.toolbarRows() + 1
 			lines := strings.Split(ansi.Strip(h.m.View().Content), "\n")
 			for row, line := range lines {
@@ -739,17 +741,17 @@ func TestDocumentEditorPaneAndMouseCoordinates(t *testing.T) {
 				t.Fatalf("body not wrapped within the pane:\n%s\n%s", lines[y], lines[y+1])
 			}
 			s.focusToolbar()
-			h.send(mouseEvent{X: left + 2, Y: y + 1, Action: mousePress, Button: mouseLeft})
-			if s.body.Cursor != (editor.Point{Line: 0, Col: width + 2}) || s.focus != focusBody {
+			h.send(mouseEvent{X: left + 4, Y: y + 1, Action: mousePress, Button: mouseLeft})
+			if s.body.Cursor != (editor.Point{Line: 0, Col: textWidth + 2}) || s.focus != focusBody {
 				t.Fatalf("wrapped click: cursor=%+v focus=%v", s.body.Cursor, s.focus)
 			}
-			h.send(mouseEvent{X: left + 4, Y: y + 1, Action: mouseMotion, Button: mouseLeft})
-			h.send(mouseEvent{X: left + 4, Y: y + 1, Action: mouseRelease, Button: mouseLeft})
+			h.send(mouseEvent{X: left + 6, Y: y + 1, Action: mouseMotion, Button: mouseLeft})
+			h.send(mouseEvent{X: left + 6, Y: y + 1, Action: mouseRelease, Button: mouseLeft})
 			if got := s.body.SelectedText(); got != "de" {
 				t.Fatalf("drag selected %q, want %q", got, "de")
 			}
 			h.send(mouseEvent{X: tc.width - 1, Y: y, Action: mousePress, Button: mouseLeft})
-			if s.body.Cursor != (editor.Point{Line: 0, Col: width + 4}) {
+			if s.body.Cursor != (editor.Point{Line: 0, Col: textWidth + 4}) {
 				t.Fatalf("border click moved cursor: %+v", s.body.Cursor)
 			}
 		})
