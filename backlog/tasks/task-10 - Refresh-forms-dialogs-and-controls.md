@@ -1,13 +1,13 @@
 ---
 id: TASK-10
 title: Refresh forms, dialogs, and controls
-status: Done
+status: To Do
 assignee: []
 created_date: '2026-12-25T04:58:24Z'
-updated_date: '2026-12-26T05:32:56Z'
+updated_date: '2026-12-31T23:20:05Z'
 field_updated_at:
-  status: '2026-12-26T05:32:56.368Z'
-  content: '2026-12-26T05:27:01.646Z'
+  status: '2026-12-31T23:20:05.532Z'
+  content: '2026-12-31T23:20:05.532Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -49,6 +49,11 @@ workflow_history:
   - at: '2026-12-26T05:32:56Z'
     from: In Progress
     status: Done
+  - at: '2026-12-31T23:19:56Z'
+    unchecked: {ac: [1, 2, 3, 4]}
+  - at: '2026-12-31T23:20:05Z'
+    from: Done
+    status: To Do
 ---
 
 ## Description
@@ -59,10 +64,10 @@ Existing forms and prompts rely on cycled text values and typed codes. Apply the
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Apply the contract to spreadsheet chart type, Document Break, page setup and toolbar controls, PDF path prompts, image crop/resize, and discard/overwrite/recovery confirmations
-- [x] #2 Replace typed codes and cycled values with visible choices while retaining existing codes as optional accelerators
-- [x] #3 Provide before/after evidence for each form, including validation errors and a narrow terminal
-- [x] #4 Test mouse hit areas against the controls' drawn extents
+- [ ] #1 Apply the contract to spreadsheet chart type, Document Break, page setup and toolbar controls, PDF path prompts, image crop/resize, and discard/overwrite/recovery confirmations
+- [ ] #2 Replace typed codes and cycled values with visible choices while retaining existing codes as optional accelerators
+- [ ] #3 Provide before/after evidence for each form, including validation errors and a narrow terminal
+- [ ] #4 Test mouse hit areas against the controls' drawn extents
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -82,3 +87,15 @@ Existing forms and prompts rely on cycled text values and typed codes. Apply the
 <!-- SECTION:NOTES:BEGIN -->
 Shared controls in controls.go: visible choice/toggle rows, two-button confirms with hit areas, picker, discard/recovery button rendering. Chart form uses Bar/Line choice and On/Off toggles; Break and page-setup toolbar actions open visible pickers; PDF prompts in all four hosts show Export/Cancel and Overwrite buttons; image crop/resize shows field-specific errors and Apply/Cancel; discard/recovery show Keep/Discard and Recover/Discard/Quit buttons. Typed codes and cycling retained as accelerators (b/l, y/n, p/cb/1c-4c, first letters, second quit press). Evidence: regenerated goldens (spreadsheet-chart-form-after/small, image-crop-small) plus TestControls* integration tests covering narrow terminals (35x12 chart, 40x12 image) and validation focus; hit-area tests assert rects cover exactly the drawn brackets. ./scripts/check.sh passes.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-31T23:20:05Z
+
+---
+
+Returned to To Do: Glyphs are not present in testing. This task should have implemented the glyph-bearing controls (dropdown cue, glyph+text toggles, focus markers); all acceptance criteria unchecked.
+
+---
+<!-- COMMENTS:END -->

@@ -1,13 +1,13 @@
 ---
 id: TASK-14
 title: Verify terminal capability fallbacks and glyphs
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-12-25T04:58:27Z'
-updated_date: '2026-12-26T16:18:35Z'
+updated_date: '2026-12-31T23:19:49Z'
 field_updated_at:
-  status: '2026-12-26T15:45:59.661Z'
-  content: '2026-12-26T16:18:35.779Z'
+  status: '2026-12-31T23:19:49.112Z'
+  content: '2026-12-31T23:19:49.112Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -39,6 +39,11 @@ workflow_history:
     status: In Progress
   - at: '2026-12-26T16:16:33Z'
     checked: {ac: [1, 2]}
+  - at: '2026-12-31T23:19:39Z'
+    unchecked: {ac: [1, 2]}
+  - at: '2026-12-31T23:19:49Z'
+    from: In Progress
+    status: To Do
 ---
 
 ## Description
@@ -49,8 +54,8 @@ Non-ASCII glyphs and terminal protocols need deliberate fallbacks across capable
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Audit non-ASCII glyphs in internal/tui and add ASCII-profile fallbacks
-- [x] #2 Reuse terminalColorProfile and termimg.DetectProtocol instead of adding terminal queries; use glyph catalogs only as lookup aids, not dependencies
+- [ ] #1 Audit non-ASCII glyphs in internal/tui and add ASCII-profile fallbacks
+- [ ] #2 Reuse terminalColorProfile and termimg.DetectProtocol instead of adding terminal queries; use glyph catalogs only as lookup aids, not dependencies
 - [ ] #3 Record a short manual check in a capable terminal, a basic terminal, and tmux, covering graphics, keyboard, and color behavior
 <!-- AC:END -->
 
@@ -75,3 +80,15 @@ Manual check still needed by a human (AC3, left unchecked): 1) Capable terminal 
 
 Runner: checks pass, but Backlog refused Done; opening a draft PR and leaving the task In Progress. Review the open acceptance criteria.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-31T23:19:49Z
+
+---
+
+Returned to To Do: Glyphs are not present in testing. All acceptance criteria unchecked; the glyph fallback work does not show glyphs in use.
+
+---
+<!-- COMMENTS:END -->
