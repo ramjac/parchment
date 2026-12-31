@@ -394,8 +394,15 @@ func BenchmarkHistoryPresentation(b *testing.B) {
 			}
 			// Warm the cached baseline encoding so the timed loop measures
 			// repeated autosaves, not the first encoding of the baseline.
-			if _, err := model.presentationRecoveryData(workload.item.Source+"\n: recovery edit\n", workload.item.Workbook); err != nil {
-				b.Fatal(err)
+			if cmd := model.encodeBaselineEncoding(0); cmd != nil {
+				msg, ok := cmd().(presentationBaselineEncodingMsg)
+				if !ok || msg.err != nil {
+					b.Fatalf("warm baseline encoding: %+v", msg)
+				}
+				_, _ = model.Update(msg)
+			}
+			if !model.baselineEncodingValid {
+				b.Fatal("baseline encoding was not published")
 			}
 			b.ReportAllocs()
 			b.ResetTimer()

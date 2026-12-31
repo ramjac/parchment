@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ramjac/parchment/internal/artifact"
 	"github.com/ramjac/parchment/internal/filerepo"
@@ -57,14 +58,28 @@ func decodeStoredPresentationDraft(t *testing.T, repo *filerepo.Repository, path
 func runPresentationAutosave(t *testing.T, m *presentationModel) {
 	t.Helper()
 	cmd := m.saveRecovery(m.autosaveSession)
-	if cmd == nil {
-		t.Fatal("saveRecovery returned nil cmd for a dirty editor")
+	for range 4 {
+		if cmd == nil {
+			t.Fatal("saveRecovery returned nil cmd for a dirty editor")
+		}
+		msg := cmd()
+		switch msg := msg.(type) {
+		case presentationBaselineEncodingMsg:
+			_, cmd = m.Update(msg)
+			if msg.err != nil {
+				t.Fatalf("baseline encoding failed: %v", msg.err)
+			}
+		case presentationAutosaveFinishedMsg:
+			if msg.err != nil {
+				t.Fatalf("autosave cmd returned %+v", msg)
+			}
+			_, _ = m.Update(msg)
+			return
+		default:
+			t.Fatalf("autosave cmd returned %T", msg)
+		}
 	}
-	msg, ok := cmd().(presentationAutosaveFinishedMsg)
-	if !ok || msg.err != nil {
-		t.Fatalf("autosave cmd returned %+v", msg)
-	}
-	_, _ = m.Update(msg)
+	t.Fatal("autosave did not finish after baseline encoding")
 }
 
 func TestPresentationRecoveryDraftCachesBaselineAndOmitsUnchangedWorkbook(t *testing.T) {
@@ -210,5 +225,89 @@ func TestPresentationRecoveryDraftRestoresThroughHarness(t *testing.T) {
 	saved, err := h.decks.Get(ctx, h.path)
 	if err != nil || !reflect.DeepEqual(saved.Images, original.Images) || !saved.Workbook.Equal(original.Workbook) {
 		t.Fatalf("saved presentation lost baseline media: %v", err)
+	}
+}
+
+func TestPresentationBaselineEncodingRunsInBackgroundAndRejectsStaleBaseline(t *testing.T) {
+	loaded, repo, path := loadHistoryPresentationForRecoveryTest(t)
+	service := presentation.NewService(repo, 10)
+	m := newPresentationModel(service, path, Theme{}, 10)
+	m.recoveryStore = repo
+	m.setItem(loaded)
+	m.beginEdit()
+	m.editor.InsertString("\n: background encoding edit\n")
+	cmd := m.saveRecovery(m.autosaveSession)
+	if cmd == nil {
+		t.Fatal("first dirty autosave returned nil cmd")
+	}
+	msg, ok := cmd().(presentationBaselineEncodingMsg)
+	if !ok {
+		t.Fatalf("first dirty autosave encoded synchronously: %T", msg)
+	}
+	if m.baselineEncodingValid {
+		t.Fatal("baseline cache was published before the background result")
+	}
+	// A baseline change while encoding is in flight must discard the result.
+	m.invalidateBaselineEncoding()
+	_, _ = m.Update(msg)
+	if m.baselineEncodingValid {
+		t.Fatal("stale baseline encoding was published")
+	}
+	runPresentationAutosave(t, m)
+	if !m.baselineEncodingValid {
+		t.Fatal("fresh baseline encoding was not published")
+	}
+	_ = decodeStoredPresentationDraft(t, repo, path)
+}
+
+func TestPresentationLeaveEditorInvalidatesLastAutosave(t *testing.T) {
+	loaded, repo, path := loadHistoryPresentationForRecoveryTest(t)
+	service := presentation.NewService(repo, 10)
+	m := newPresentationModel(service, path, Theme{}, 10)
+	m.recoveryStore = repo
+	m.setItem(loaded)
+	m.beginEdit()
+	m.editor.InsertString("\n: redoable edit\n")
+	runPresentationAutosave(t, m)
+	if m.lastAutosave == nil || !m.draftStored {
+		t.Fatal("autosave did not record lastAutosave")
+	}
+	m.leaveEditor()
+	if m.lastAutosave != nil || m.draftStored {
+		t.Fatal("leaveEditor retained lastAutosave after deleting the draft")
+	}
+	for range 200 {
+		_, found, err := repo.LoadRecovery(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Re-entering Edit preserves the editor text, so the same source and
+	// workbook must be autosaved again rather than skipped as unchanged.
+	_ = m.enterEdit()
+	runPresentationAutosave(t, m)
+	_ = decodeStoredPresentationDraft(t, repo, path)
+}
+
+func TestPresentationEmbeddedAutosaveFinishedUpdatesLastAutosave(t *testing.T) {
+	loaded, repo, path := loadHistoryPresentationForRecoveryTest(t)
+	service := presentation.NewService(repo, 10)
+	m := newPresentationModel(service, path, Theme{}, 10)
+	m.recoveryStore = repo
+	m.setItem(loaded)
+	m.beginEdit()
+	m.embeddedEditor = &spreadsheetModel{}
+	m.editor.InsertString("\n: embedded autosave edit\n")
+	runPresentationAutosave(t, m)
+	if m.lastAutosave == nil || !m.draftStored {
+		t.Fatal("embedded autosave completion did not record lastAutosave")
+	}
+	_, _ = m.Update(presentationAutosaveFinishedMsg{session: m.autosaveSession, cleared: true})
+	if m.lastAutosave != nil || m.draftStored {
+		t.Fatal("embedded autosave clear did not invalidate lastAutosave")
 	}
 }
