@@ -288,7 +288,7 @@ func (m *spreadsheetModel) updateChartMouse(msg mouseEvent) tea.Cmd {
 	}
 	ui := &m.charts
 	if ui.mode == chartDelete {
-		if action, ok := buttonHitAt(msg.X, msg.Y, 4, []string{"Cancel", "Delete chart"}, []string{"cancel", "confirm"}, ui.deleteConfirm.focus, m.theme); ok {
+		if action, ok := buttonHitAt(msg.X, msg.Y, 4, 2, []string{"Cancel", "Delete chart"}, []string{"cancel", "confirm"}, ui.deleteConfirm.focus, m.theme); ok {
 			if action == "confirm" {
 				ui.mode = chartClosed
 				id := m.selectedChart().ID
@@ -308,7 +308,7 @@ func (m *spreadsheetModel) updateChartMouse(msg mouseEvent) tea.Cmd {
 	if ui.mode != chartForm {
 		return nil
 	}
-	left, _, _, formRows, _ := m.chartFormSize()
+	left, formWidth, _, formRows, _ := m.chartFormSize()
 	row := msg.Y - 3
 	if row < 0 || row >= formRows {
 		return nil
@@ -318,6 +318,9 @@ func (m *spreadsheetModel) updateChartMouse(msg mouseEvent) tea.Cmd {
 	formX := 2
 	if left > 0 {
 		formX += left + 1
+	}
+	if msg.X < formX || msg.X >= formX+formWidth {
+		return nil
 	}
 	switch index {
 	case 0:

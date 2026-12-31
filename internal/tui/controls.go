@@ -133,17 +133,52 @@ func (c *confirmFocus) render(cancelLabel, confirmLabel string, theme Theme) (st
 	return renderButtons([]string{cancelLabel, confirmLabel}, []string{"cancel", "confirm"}, c.focus, theme)
 }
 
-// discardStatus renders the discard confirmation as visible buttons. The
-// focused button is marked with a left bar; the original quit key remains an
-// accelerator that confirms on its second press.
-func discardStatus(focus int) string {
-	keep, discard := "[ Keep editing ]", "[ Discard and close ]"
-	if focus == 0 {
-		keep = "▸ " + keep
-	} else {
-		discard = "▸ " + discard
+// discardButtons renders the discard confirmation as visible buttons and
+// their hit areas. At narrow widths the prefix and hint are dropped so both
+// complete actions stay visible on one row.
+func discardButtons(focus, width int) (string, []hitRect) {
+	prefix := ""
+	if width >= 88 {
+		prefix = "Unsaved changes: "
 	}
-	return "Unsaved changes: " + keep + " " + discard + " — Tab focus, Enter confirm"
+	labels := []string{"Keep editing", "Discard and close"}
+	var b strings.Builder
+	b.WriteString(prefix)
+	var areas []hitRect
+	x := runewidth.StringWidth(prefix)
+	for i, label := range labels {
+		if i > 0 {
+			b.WriteByte(' ')
+			x++
+		}
+		if i == focus {
+			b.WriteString("▸ ")
+			x += 2
+		}
+		b.WriteString(buttonText(label))
+		areas = append(areas, hitRect{x: x, y: 0, width: buttonWidth(label), height: 1, action: labels[i]})
+		x += buttonWidth(label)
+	}
+	s := b.String()
+	if width >= 88 {
+		s += " — Tab focus, Enter confirm"
+	}
+	return s, areas
+}
+
+func discardStatus(focus, width int) string {
+	s, _ := discardButtons(focus, width)
+	return s
+}
+
+// discardHitAt reports the discard action under a click on the status row
+// (the last screen row), matching discardButtons at the given width.
+func discardHitAt(x, y, height, focus, width int) (string, bool) {
+	if y != height-1 {
+		return "", false
+	}
+	_, areas := discardButtons(focus, width)
+	return hitAt(areas, x, 0)
 }
 
 // pickerOption is one visible choice in a picker.
@@ -160,6 +195,7 @@ type picker struct {
 	options       []pickerOption
 	selected      int
 	pendingPrefix string
+	windowStart   int
 }
 
 func (p *picker) move(delta int) {
@@ -219,11 +255,19 @@ func (p *picker) acceleratorMatch(key string) (string, bool) {
 	return "", false
 }
 
-// view draws the title and one row per option. The selected row is marked
-// with a left bar and a non-color cue; accelerators are shown in parentheses.
-func (p *picker) view(theme Theme, width int) string {
+// view draws the title and a window of options bounded by maxRows, keeping
+// the selected option visible. windowStart records the first option drawn
+// so mouse clicks map back to option indexes.
+func (p *picker) view(theme Theme, width, maxRows int) string {
+	if maxRows < 1 {
+		maxRows = 1
+	}
+	count := min(max(1, maxRows-1), len(p.options))
+	start := min(max(p.selected-count+1, 0), max(0, len(p.options)-count))
+	p.windowStart = start
 	lines := []string{theme.Heading.Render(p.title)}
-	for i, opt := range p.options {
+	for i := start; i < start+count; i++ {
+		opt := p.options[i]
 		marker := "  "
 		label := opt.label
 		if opt.accelerator != "" {
@@ -251,14 +295,14 @@ func renderOverwriteButtons(focus int, theme Theme) (string, []hitRect) {
 }
 
 // buttonHitAt reports the action of a button row rendered by renderButtons
-// at absolute screen row `row`, given the click's absolute x. x is first
-// shifted by the pane's left border and padding (2 cells).
-func buttonHitAt(x, y, row int, labels, actions []string, focus int, theme Theme) (string, bool) {
+// at absolute screen row `row`, given the click's absolute x and the pane's
+// content origin x.
+func buttonHitAt(x, y, row, originX int, labels, actions []string, focus int, theme Theme) (string, bool) {
 	if y != row {
 		return "", false
 	}
 	_, areas := renderButtons(labels, actions, focus, theme)
-	return hitAt(areas, x-2, 0)
+	return hitAt(areas, x-originX, 0)
 }
 
 // fieldErrorLine renders a validation message in the error role, keeping the

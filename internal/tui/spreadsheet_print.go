@@ -23,6 +23,7 @@ func (m *spreadsheetModel) resizePDFPrompt() {
 }
 
 func (m *spreadsheetModel) openPDFPrompt() tea.Cmd {
+	m.closeWarning = false
 	m.pdfPrompt = promptPDF
 	m.pdfFocus = -1
 	m.pdfInput.Prompt = "PDF output path: "

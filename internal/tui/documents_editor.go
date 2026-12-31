@@ -262,7 +262,7 @@ func (s *documentsScreen) requestClose(again string) tea.Cmd {
 	if s.dirty() && !s.discardWarning {
 		s.discardWarning = true
 		s.discardFocus.reset()
-		s.status = discardStatus(s.discardFocus.focus)
+		s.status = discardStatus(s.discardFocus.focus, s.width)
 		return nil
 	}
 	s.cancelPages()
@@ -278,11 +278,11 @@ func (s *documentsScreen) handleDiscardKey(key string) (tea.Cmd, bool) {
 	switch key {
 	case "tab", "right", "down":
 		s.discardFocus.move(1)
-		s.status = discardStatus(s.discardFocus.focus)
+		s.status = discardStatus(s.discardFocus.focus, s.width)
 		return nil, true
 	case "shift+tab", "left", "up":
 		s.discardFocus.move(-1)
-		s.status = discardStatus(s.discardFocus.focus)
+		s.status = discardStatus(s.discardFocus.focus, s.width)
 		return nil, true
 	case "enter", "space", " ":
 		s.discardWarning = false
@@ -438,6 +438,27 @@ func (s *documentsScreen) focusOutline() {
 	s.body.Blur()
 }
 
+func (s *documentsScreen) promptRows() int {
+	switch s.prompt {
+	case promptPDF, promptPDFOverwrite:
+		return 2
+	case promptNone:
+		return 0
+	default:
+		return 1
+	}
+}
+
+// choiceRows bounds the picker to the content budget, leaving one row for
+// the editor body.
+func (s *documentsScreen) choiceRows() int {
+	if s.choice == nil {
+		return 0
+	}
+	budget := s.height - s.toolbarRows() - 5
+	return min(len(s.choice.options)+1, max(1, budget-1))
+}
+
 func (s *documentsScreen) layoutEditor() {
 	if s.width == 0 {
 		return
@@ -452,11 +473,9 @@ func (s *documentsScreen) layoutEditor() {
 		s.promptInput.Prompt = breakPromptLabel(s.body.Width)
 	}
 	height := s.height - s.toolbarRows() - 5
-	if s.prompt != promptNone {
-		height--
-	}
+	height -= s.promptRows()
 	if s.choice != nil {
-		height -= len(s.choice.options) + 1
+		height -= s.choiceRows()
 	}
 	s.body.SetHeight(max(height, 1))
 }
@@ -699,6 +718,12 @@ func (s *documentsScreen) updateChoiceMouse(msg mouseEvent) tea.Cmd {
 		return nil
 	}
 	top := toolbarTop + s.toolbarRows() + 1
+	if s.outlineVisible && s.wideReader() {
+		outlineWidth, _ := s.readerPaneWidths()
+		if msg.X < outlineWidth+3 {
+			return nil
+		}
+	}
 	switch msg.Button {
 	case mouseWheelDown:
 		s.choice.move(1)
@@ -707,7 +732,7 @@ func (s *documentsScreen) updateChoiceMouse(msg mouseEvent) tea.Cmd {
 		s.choice.move(-1)
 		return nil
 	case mouseLeft:
-		idx := msg.Y - top - 1
+		idx := s.choice.windowStart + msg.Y - top - 1
 		if idx >= 0 && idx < len(s.choice.options) {
 			s.choice.selected = idx
 			return s.updateChoiceKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -716,13 +741,30 @@ func (s *documentsScreen) updateChoiceMouse(msg mouseEvent) tea.Cmd {
 	return nil
 }
 
+func (s *documentsScreen) promptButtonOrigin() (x, row int) {
+	x, row = 2, toolbarTop+s.toolbarRows()+2
+	if s.reading {
+		row = 4
+		if s.wideReader() {
+			outlineWidth, _ := s.readerPaneWidths()
+			x = outlineWidth + 3
+		}
+		return x, row
+	}
+	if s.outlineVisible && s.wideReader() {
+		outlineWidth, _ := s.readerPaneWidths()
+		x = outlineWidth + 3
+	}
+	return x, row
+}
+
 func (s *documentsScreen) updatePromptMouse(msg mouseEvent) tea.Cmd {
-	if msg.Action != mousePress || msg.Button != mouseLeft {
+	if msg.Action != mousePress || msg.Button != mouseLeft || s.pagesMode {
 		return nil
 	}
-	row := toolbarTop + s.toolbarRows() + 2
+	originX, row := s.promptButtonOrigin()
 	if s.prompt == promptPDFOverwrite {
-		action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, s.pdfConfirm.focus, s.theme)
+		action, ok := buttonHitAt(msg.X, msg.Y, row, originX, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, s.pdfConfirm.focus, s.theme)
 		if !ok {
 			return nil
 		}
@@ -740,7 +782,7 @@ func (s *documentsScreen) updatePromptMouse(msg mouseEvent) tea.Cmd {
 		return nil
 	}
 	if s.prompt == promptPDF {
-		action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Export", "Cancel"}, []string{"export", "cancel"}, s.pdfFocus, s.theme)
+		action, ok := buttonHitAt(msg.X, msg.Y, row, originX, []string{"Export", "Cancel"}, []string{"export", "cancel"}, s.pdfFocus, s.theme)
 		if !ok {
 			return nil
 		}
@@ -1449,7 +1491,7 @@ func (s *documentsScreen) editorView(header string) string {
 	header = ansi.Truncate(header, max(s.width, 1), "…")
 	var content strings.Builder
 	if s.choice != nil {
-		content.WriteString(s.choice.view(s.theme, max(s.width-4, 1)) + "\n")
+		content.WriteString(s.choice.view(s.theme, max(s.width-4, 1), s.choiceRows()) + "\n")
 	} else if s.prompt != promptNone {
 		content.WriteString(s.promptView() + "\n")
 	}
@@ -1467,10 +1509,7 @@ func (s *documentsScreen) editorView(header string) string {
 		for i, line := range lines {
 			lines[i] = runewidth.Truncate(line, max(outlineWidth-2, 1), "…")
 		}
-		outlineHeight := s.body.Height
-		if s.prompt != promptNone {
-			outlineHeight++
-		}
+		outlineHeight := s.body.Height + s.promptRows()
 		outlinePane := lipgloss.NewStyle().
 			Width(outlineWidth-1).
 			Height(outlineHeight).

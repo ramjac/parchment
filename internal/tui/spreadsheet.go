@@ -483,15 +483,23 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.pasteClipboardText(msg.Content, m.book.Sheets[m.sheet].Name, m.row+1, m.column+1)
 	case tea.KeyPressMsg:
 		m.gridClicks.reset()
+		if m.pdfPrompt != promptNone && m.charts.mode == chartClosed {
+			return m, m.updatePDFPrompt(msg)
+		}
+		if m.charts.mode == chartClosed && m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
+			_, defs := m.spreadsheetBindings()
+			m.helpState.clampScroll(len(defs), m.height)
+			return m, nil
+		}
 		if m.closeWarning {
 			switch msg.String() {
 			case "tab", "right", "down":
 				m.closeFocus.move(1)
-				m.status = discardStatus(m.closeFocus.focus)
+				m.status = discardStatus(m.closeFocus.focus, m.width)
 				return m, nil
 			case "shift+tab", "left", "up":
 				m.closeFocus.move(-1)
-				m.status = discardStatus(m.closeFocus.focus)
+				m.status = discardStatus(m.closeFocus.focus, m.width)
 				return m, nil
 			case "enter", "space", " ":
 				m.closeWarning = false
@@ -501,16 +509,8 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		}
-		if m.charts.mode == chartClosed && m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
-			_, defs := m.spreadsheetBindings()
-			m.helpState.clampScroll(len(defs), m.height)
-			return m, nil
-		}
 		if m.charts.mode != chartClosed {
 			return m, m.updateCharts(msg)
-		}
-		if m.pdfPrompt != promptNone {
-			return m, m.updatePDFPrompt(msg)
 		}
 		if m.find.active {
 			return m, m.updateFindKey(msg)
@@ -527,12 +527,22 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.closeWarning && msg.Action == mousePress && msg.Button == mouseLeft {
+			if action, ok := discardHitAt(msg.X, msg.Y, m.height, m.closeFocus.focus, m.width); ok {
+				m.closeWarning = false
+				if action == "Discard and close" {
+					return m, m.close()
+				}
+				return m, nil
+			}
+			return m, nil
+		}
 		if m.charts.mode != chartClosed {
 			return m, m.updateChartMouse(msg)
 		}
 		if m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
 			if m.pdfPrompt == promptPDFOverwrite {
-				if action, ok := buttonHitAt(msg.X, msg.Y, 5, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+				if action, ok := buttonHitAt(msg.X, msg.Y, 5, 2, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
 					if action == "confirm" {
 						path := m.pdfOverwritePath
 						m.pdfOverwritePath = ""
@@ -544,7 +554,7 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-			if action, ok := buttonHitAt(msg.X, msg.Y, 5, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+			if action, ok := buttonHitAt(msg.X, msg.Y, 5, 2, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
 				if action == "cancel" {
 					m.status = "PDF export cancelled"
 					return m, m.closePDFPrompt()
@@ -1079,7 +1089,7 @@ func (m *spreadsheetModel) requestClose() tea.Cmd {
 	if m.dirty() && !m.closeWarning {
 		m.closeWarning = true
 		m.closeFocus.reset()
-		m.status, m.errMessage = discardStatus(m.closeFocus.focus), ""
+		m.status, m.errMessage = discardStatus(m.closeFocus.focus, m.width), ""
 		return nil
 	}
 	return m.close()
@@ -1527,7 +1537,7 @@ func (m *spreadsheetModel) rowHeaderWidth() int {
 func (m *spreadsheetModel) visibleRows() int {
 	promptRows := 0
 	if m.pdfPrompt != promptNone {
-		promptRows = 1
+		promptRows = 2
 	}
 	tabRows := 0
 	if m.showSheetTabs() {
@@ -1908,6 +1918,9 @@ func (m *spreadsheetModel) renderStatus() string {
 }
 
 func (m *spreadsheetModel) centerSheetIndicator(status string) string {
+	if m.closeWarning {
+		return status
+	}
 	if !m.loaded || len(m.book.Sheets) < 2 {
 		return status
 	}

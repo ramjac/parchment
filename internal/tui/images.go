@@ -12,6 +12,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/ramjac/parchment/internal/imageedit"
 	"github.com/ramjac/parchment/internal/tui/termimg"
@@ -187,13 +188,19 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
 	case mouseEvent:
+		if m.helpState.open {
+			if m.helpState.handleWheel(msg) {
+				_, defs := m.imageBindings()
+				m.helpState.clampScroll(len(defs), m.height)
+			}
+			return m, nil
+		}
+		if m.pending {
+			return m, nil
+		}
 		return m, m.updateMouse(msg)
 	}
 	if m.helpState.open {
-		if msg, ok := message.(mouseEvent); ok && m.helpState.handleWheel(msg) {
-			_, defs := m.imageBindings()
-			m.helpState.clampScroll(len(defs), m.height)
-		}
 		return m, nil
 	}
 	if len(m.fields) > 0 && !m.pending {
@@ -205,22 +212,21 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
-	if msg.Action != mousePress || msg.Button != mouseLeft || m.width < 40 || m.height < 10 {
+	if msg.Action != mousePress || msg.Button != mouseLeft || m.pending || m.helpState.open || m.width < 40 || m.height < 10 {
 		return nil
 	}
-	lines := m.formLines()
-	if len(lines) == 0 {
+	layout := m.formLayout()
+	if len(layout.lines) == 0 || layout.buttonRow < 0 {
 		return nil
 	}
-	buttonRow := 4 + len(lines) - 1
-	if msg.Y == buttonRow {
+	if msg.Y == layout.buttonRow {
 		switch m.prompt {
 		case imageConfirmSave, imageConfirmQuit:
 			labels := []string{"Cancel", "Replace"}
 			if m.prompt == imageConfirmQuit {
 				labels[1] = "Discard"
 			}
-			if action, ok := buttonHitAt(msg.X, msg.Y, buttonRow, labels, []string{"cancel", "confirm"}, m.confirm.focus, m.theme); ok {
+			if action, ok := buttonHitAt(msg.X, msg.Y, layout.buttonRow, layout.buttonOrigin, labels, []string{"cancel", "confirm"}, m.confirm.focus, m.theme); ok {
 				if action == "confirm" {
 					if m.prompt == imageConfirmQuit {
 						return m.quit()
@@ -235,11 +241,7 @@ func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
 			if len(m.fields) == 0 {
 				return nil
 			}
-			hitX := msg.X
-			if m.onButtons {
-				hitX = msg.X - 2
-			}
-			if action, ok := buttonHitAt(hitX, msg.Y, buttonRow, []string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus, m.theme); ok {
+			if action, ok := buttonHitAt(msg.X, msg.Y, layout.buttonRow, layout.buttonOrigin, []string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus, m.theme); ok {
 				m.onButtons = true
 				if action == "apply" {
 					m.btnFocus = 1
@@ -252,25 +254,8 @@ func (m *imageModel) updateMouse(msg mouseEvent) tea.Cmd {
 			return nil
 		}
 	}
-	if len(m.fields) == 0 {
-		return nil
-	}
-	fieldLine := func(index int) int {
-		switch m.prompt {
-		case imageCrop:
-			if m.height == 10 {
-				return 5 + index/2
-			}
-			return 5 + index
-		case imageResize:
-			return 5 + index
-		case imageSaveAs:
-			return 5
-		}
-		return -1
-	}
-	for i := range m.fields {
-		if msg.Y == fieldLine(i) {
+	if action, ok := hitAt(layout.fields, msg.X, msg.Y); ok {
+		if i, err := strconv.Atoi(action); err == nil && i >= 0 && i < len(m.fields) {
 			m.onButtons = false
 			m.focus = i
 			return m.fields[i].Focus()
@@ -422,7 +407,7 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *imageModel) imageFieldWidth(index int, prompt imagePrompt) int {
-	if m.height == 10 && prompt == imageCrop && index < 2 {
+	if m.height <= 12 && prompt == imageCrop && index < 2 {
 		return max(1, (m.width-4-8)/2)
 	}
 	return max(1, m.width-18)
@@ -574,45 +559,101 @@ func (m *imageModel) quit() tea.Cmd {
 	return tea.Quit
 }
 
-func (m *imageModel) formLines() []string {
-	buttons, _ := renderButtons([]string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus, m.theme)
-	if m.onButtons {
-		buttons = "▸ " + buttons
+type imageFormLayout struct {
+	lines        []string
+	fields       []hitRect
+	buttonRow    int
+	buttonOrigin int
+}
+
+func (m *imageModel) formLines() []string { return m.formLayout().lines }
+
+// formLayout builds the form lines together with field and button hit
+// rectangles in absolute screen coordinates, so mouse handling cannot
+// disagree with what is drawn (including inline error rows).
+func (m *imageModel) formLayout() imageFormLayout {
+	layout := imageFormLayout{buttonRow: -1, buttonOrigin: 2}
+	add := func(line string) int {
+		row := 4 + len(layout.lines)
+		layout.lines = append(layout.lines, line)
+		return row
+	}
+	addField := func(prefix string, index, row int) {
+		layout.fields = append(layout.fields, hitRect{
+			x: 2 + runewidth.StringWidth(prefix), y: row,
+			width: max(m.fields[index].Width()+1, 1), height: 1,
+			action: strconv.Itoa(index),
+		})
+	}
+	errAfter := func(field int) {
+		if m.errField == field && m.err != "" {
+			add(fieldErrorLine(m.err, m.theme))
+		}
+	}
+	buttons := func(labels []string, actions []string, focus int) {
+		line, _ := renderButtons(labels, actions, focus, m.theme)
+		if m.onButtons {
+			line = "\u25b8 " + line
+			layout.buttonOrigin = 4
+		}
+		layout.buttonRow = add(line)
 	}
 	switch m.prompt {
 	case imageCrop:
-		lines := []string{"Crop (oriented pixels)",
-			"X: " + m.fields[0].View(), "Y: " + m.fields[1].View(),
-			"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View(), buttons}
-		if m.errField >= 0 && m.err != "" {
-			lines = append(lines[:m.errField+2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[m.errField+2:]...)...)
+		if m.height <= 12 {
+			row := add("X: " + m.fields[0].View() + "  Y: " + m.fields[1].View())
+			addField("X: ", 0, row)
+			layout.fields = append(layout.fields, hitRect{
+				x: 2 + runewidth.StringWidth("X: ") + m.fields[0].Width() + 1 + runewidth.StringWidth("  Y: "), y: row,
+				width: max(m.fields[1].Width()+1, 1), height: 1, action: "1",
+			})
+			errAfter(0)
+			errAfter(1)
+			row = add("Width: " + m.fields[2].View())
+			addField("Width: ", 2, row)
+			errAfter(2)
+			row = add("Height: " + m.fields[3].View())
+			addField("Height: ", 3, row)
+			errAfter(3)
+		} else {
+			add("Crop (oriented pixels)")
+			prefixes := []string{"X: ", "Y: ", "Width: ", "Height: "}
+			for i, prefix := range prefixes {
+				row := add(prefix + m.fields[i].View())
+				addField(prefix, i, row)
+				errAfter(i)
+			}
 		}
-		if m.height == 10 {
-			lines = []string{"X: " + m.fields[0].View() + "  Y: " + m.fields[1].View(),
-				"Width: " + m.fields[2].View(), "Height: " + m.fields[3].View(), buttons}
-		}
-		return lines
+		buttons([]string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus)
 	case imageResize:
-		lines := []string{"Resize: blank dimension keeps ratio; both set exact size",
-			"Width: " + m.fields[0].View(), "Height: " + m.fields[1].View(), buttons}
-		if m.errField >= 0 && m.err != "" {
-			lines = append(lines[:m.errField+2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[m.errField+2:]...)...)
+		add("Resize: blank dimension keeps ratio; both set exact size")
+		for i, prefix := range []string{"Width: ", "Height: "} {
+			row := add(prefix + m.fields[i].View())
+			addField(prefix, i, row)
+			errAfter(i)
 		}
-		return lines
+		buttons([]string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus)
 	case imageSaveAs:
-		lines := []string{"Save as: .png / .jpg / .jpeg", m.fields[0].View(), buttons}
-		if m.errField >= 0 && m.err != "" {
-			lines = append(lines[:2], append([]string{fieldErrorLine(m.err, m.theme)}, lines[2:]...)...)
-		}
-		return lines
+		add("Save as: .png / .jpg / .jpeg")
+		row := add(m.fields[0].View())
+		layout.fields = append(layout.fields, hitRect{x: 2, y: row, width: max(m.fields[0].Width()+1, 1), height: 1, action: "0"})
+		errAfter(0)
+		buttons([]string{"Cancel", "Apply"}, []string{"cancel", "apply"}, m.btnFocus)
 	case imageConfirmSave:
-		confirmLine, _ := renderButtons([]string{"Cancel", "Replace"}, []string{"cancel", "confirm"}, m.confirm.focus, m.theme)
-		return []string{"Replace image?", sanitizeTerminalLine(m.prepared.target.Path()), confirmLine}
+		add("Replace image?")
+		add(sanitizeTerminalLine(m.prepared.target.Path()))
+		layout.buttonRow = add(func() string {
+			line, _ := renderButtons([]string{"Cancel", "Replace"}, []string{"cancel", "confirm"}, m.confirm.focus, m.theme)
+			return line
+		}())
 	case imageConfirmQuit:
-		confirmLine, _ := renderButtons([]string{"Cancel", "Discard"}, []string{"cancel", "confirm"}, m.confirm.focus, m.theme)
-		return []string{"Discard unsaved image edits and quit?", confirmLine}
+		add("Discard unsaved image edits and quit?")
+		layout.buttonRow = add(func() string {
+			line, _ := renderButtons([]string{"Cancel", "Discard"}, []string{"cancel", "confirm"}, m.confirm.focus, m.theme)
+			return line
+		}())
 	}
-	return nil
+	return layout
 }
 
 func (m *imageModel) previewSize() (int, int) {
@@ -725,9 +766,12 @@ func (m *imageModel) viewContent() string {
 	}
 	if m.quitting {
 		content = nil
-	} else if !m.previewGraphics {
-		if m.preview != "" {
-			content = append(content, m.preview)
+	} else if !m.previewGraphics && m.preview != "" {
+		// Clip the preview so a validation error row can never push the
+		// frame past the terminal height.
+		if room := max(0, m.height-5-len(content)); room > 0 {
+			preview := strings.Split(m.preview, "\n")
+			content = append(content, strings.Join(preview[:min(room, len(preview))], "\n"))
 		}
 	}
 	status := m.activity.View()

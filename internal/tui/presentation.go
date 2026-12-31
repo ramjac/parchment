@@ -422,15 +422,23 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		return m, nil
 	case tea.KeyPressMsg:
 		m.browseClicks.reset()
+		if m.pdfPrompt != promptNone {
+			return m, m.updatePDFPrompt(msg)
+		}
+		if m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
+			_, defs := m.presentationBindings()
+			m.helpState.clampScroll(len(defs), m.height)
+			return m, nil
+		}
 		if m.discardWarning {
 			switch msg.String() {
 			case "tab", "right", "down":
 				m.discardFocus.move(1)
-				m.status = discardStatus(m.discardFocus.focus)
+				m.status = discardStatus(m.discardFocus.focus, m.width)
 				return m, nil
 			case "shift+tab", "left", "up":
 				m.discardFocus.move(-1)
-				m.status = discardStatus(m.discardFocus.focus)
+				m.status = discardStatus(m.discardFocus.focus, m.width)
 				return m, nil
 			case "enter", "space", " ":
 				m.discardWarning = false
@@ -440,15 +448,8 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 				return m, nil
 			}
 		}
-		if m.helpState.handleKey(msg, !m.editing && !m.find.active && m.pdfPrompt == promptNone) {
-			_, defs := m.presentationBindings()
-			m.helpState.clampScroll(len(defs), m.height)
-			return m, nil
-		}
 		var cmd tea.Cmd
-		if m.pdfPrompt != promptNone {
-			cmd = m.updatePDFPrompt(msg)
-		} else if m.editing {
+		if m.editing {
 			cmd = m.updateEditKey(msg)
 		} else if m.find.active {
 			cmd = m.updateFindKey(msg)
@@ -464,11 +465,21 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 			}
 			return m, nil
 		}
+		if m.discardWarning && msg.Action == mousePress && msg.Button == mouseLeft {
+			if action, ok := discardHitAt(msg.X, msg.Y, m.height, m.discardFocus.focus, m.width); ok {
+				m.discardWarning = false
+				if action == "Discard and close" {
+					return m, m.close()
+				}
+				return m, nil
+			}
+			return m, nil
+		}
 		if m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
 			row := 5
 			if m.pdfPrompt == promptPDFOverwrite {
 				row = 4
-				if action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+				if action, ok := buttonHitAt(msg.X, msg.Y, row, 2, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
 					if action == "confirm" {
 						path := m.pdfOverwritePath
 						m.pdfOverwritePath = ""
@@ -481,7 +492,7 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 				}
 				return m, nil
 			}
-			if action, ok := buttonHitAt(msg.X, msg.Y, row, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+			if action, ok := buttonHitAt(msg.X, msg.Y, row, 2, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
 				if action == "cancel" {
 					m.closePDFPrompt()
 					m.status = "PDF export cancelled"
@@ -1031,7 +1042,7 @@ func (m *presentationModel) requestClose(again string) tea.Cmd {
 	if m.dirty() && !m.discardWarning {
 		m.discardWarning = true
 		m.discardFocus.reset()
-		m.status, m.errMessage = discardStatus(m.discardFocus.focus), ""
+		m.status, m.errMessage = discardStatus(m.discardFocus.focus, m.width), ""
 		return nil
 	}
 	return m.close()
@@ -1600,8 +1611,11 @@ func (m *presentationModel) renderPresentationImage(
 
 func (m *presentationModel) visibleLines() int {
 	promptRows := 0
-	if m.pdfPrompt != promptNone {
-		promptRows = 1
+	switch m.pdfPrompt {
+	case promptPDF:
+		promptRows = 3
+	case promptPDFOverwrite:
+		promptRows = 2
 	}
 	return max(1, m.height-5-promptRows)
 }

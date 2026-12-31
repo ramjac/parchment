@@ -17,6 +17,7 @@ type presentationPDFExportedMsg struct {
 }
 
 func (m *presentationModel) openPDFPrompt() tea.Cmd {
+	m.discardWarning = false
 	m.pdfPrompt = promptPDF
 	m.pdfFocus = -1
 	m.updatePDFInputPrompt()

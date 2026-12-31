@@ -145,7 +145,7 @@ func TestPickerAcceleratorsAndNavigation(t *testing.T) {
 	if v, sel, _ := p.handleKey("enter"); !sel || v != "cb" {
 		t.Fatalf("enter = %q,%v", v, sel)
 	}
-	view := p.view(testTheme(), 40)
+	view := p.view(testTheme(), 40, 10)
 	if !strings.Contains(ansi.Strip(view), "▸ Next column (cb)") {
 		t.Fatalf("picker view missing selected row:\n%s", view)
 	}

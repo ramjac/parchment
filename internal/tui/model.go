@@ -558,6 +558,16 @@ func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.stage == stageNote && m.discardWarning && msg.Action == mousePress && msg.Button == mouseLeft {
+		if action, ok := discardHitAt(msg.X, msg.Y, m.height, m.discardFocus.focus, m.width); ok {
+			m.discardWarning = false
+			if action == "Discard and close" {
+				return m, m.close()
+			}
+			return m, nil
+		}
+		return m, nil
+	}
 	if m.stage == stageRecovery && msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 6 {
 		_, areas := renderButtons([]string{"Recover draft", "Discard draft", "Quit"}, []string{"recover", "discard", "quit"}, m.recoveryFocus, m.theme)
 		if action, ok := hitAt(areas, msg.X, 0); ok {
@@ -575,7 +585,7 @@ func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
 	}
 	if m.stage == stageNote && m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
 		if m.pdfPrompt == promptPDFOverwrite {
-			if action, ok := buttonHitAt(msg.X, msg.Y, 4, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
+			if action, ok := buttonHitAt(msg.X, msg.Y, 4, 2, []string{"Cancel", "Overwrite"}, []string{"cancel", "confirm"}, m.pdfConfirm.focus, m.theme); ok {
 				if action == "confirm" {
 					path := m.pdfOverwritePath
 					m.pdfOverwritePath = ""
@@ -588,7 +598,7 @@ func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if action, ok := buttonHitAt(msg.X, msg.Y, 4, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
+		if action, ok := buttonHitAt(msg.X, msg.Y, 4, 2, []string{"Export", "Cancel"}, []string{"export", "cancel"}, m.pdfFocus, m.theme); ok {
 			if action == "cancel" {
 				m.closeNotePDFPrompt()
 				m.status = "PDF export cancelled"
@@ -811,11 +821,11 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 		switch key {
 		case "tab", "right", "down":
 			m.discardFocus.move(1)
-			m.status = discardStatus(m.discardFocus.focus)
+			m.status = discardStatus(m.discardFocus.focus, m.width)
 			return nil
 		case "shift+tab", "left", "up":
 			m.discardFocus.move(-1)
-			m.status = discardStatus(m.discardFocus.focus)
+			m.status = discardStatus(m.discardFocus.focus, m.width)
 			return nil
 		case "enter", "space", " ":
 			if m.discardFocus.focus == 1 {
@@ -826,7 +836,7 @@ func (m *Model) updateNoteKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	}
-	if !m.previewing && key != "esc" && key != "ctrl+c" && key != "q" {
+	if !m.previewing && key != "esc" && key != "ctrl+c" {
 		m.discardWarning = false
 	}
 	if m.previewing {
@@ -924,7 +934,7 @@ func (m *Model) requestClose(again string) tea.Cmd {
 	if m.dirty() && !m.discardWarning {
 		m.discardWarning = true
 		m.discardFocus.reset()
-		m.status = discardStatus(m.discardFocus.focus)
+		m.status = discardStatus(m.discardFocus.focus, m.width)
 		return nil
 	}
 	return m.close()

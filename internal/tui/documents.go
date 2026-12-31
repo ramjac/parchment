@@ -636,6 +636,17 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 			}
 			return nil
 		}
+		if s.discardWarning && msg.Action == mousePress && msg.Button == mouseLeft {
+			if action, ok := discardHitAt(msg.X, msg.Y, s.height, s.discardFocus.focus, s.width); ok {
+				s.discardWarning = false
+				if action == "Discard and close" {
+					s.cancelPages()
+					return s.close()
+				}
+				return nil
+			}
+			return nil
+		}
 		if s.choice != nil {
 			return s.updateChoiceMouse(msg)
 		}
