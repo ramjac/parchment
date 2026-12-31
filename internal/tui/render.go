@@ -34,10 +34,36 @@ func detectTerminalColorProfile(output *os.File, env []string) colorprofile.Prof
 }
 
 func terminalColorProfileFor(env []string, isTTY bool) colorprofile.Profile {
-	if !isTTY {
+	if isTTY {
+		return colorprofile.Env(env)
+	}
+	// Redirected output is NoTTY unless CLICOLOR_FORCE requests color,
+	// matching colorprofile.Detect's env-only result for non-TTY output.
+	// Env assumes a TTY, so it would let NO_COLOR override the forced
+	// profile; Detect's NO_COLOR check is TTY-gated, so drop NO_COLOR
+	// before delegating to Env in the forced case.
+	if !envBool(env, "CLICOLOR_FORCE") {
 		return colorprofile.NoTTY
 	}
-	return colorprofile.Env(env)
+	forced := env[:0:0]
+	for _, entry := range env {
+		if key, _, ok := strings.Cut(entry, "="); !ok || key != "NO_COLOR" {
+			forced = append(forced, entry)
+		}
+	}
+	return colorprofile.Env(forced)
+}
+
+func envBool(env []string, key string) bool {
+	// Last occurrence wins, matching colorprofile's environ map.
+	parsed, found := false, false
+	for _, entry := range env {
+		if name, value, ok := strings.Cut(entry, "="); ok && name == key {
+			parsed, _ = strconv.ParseBool(value)
+			found = true
+		}
+	}
+	return found && parsed
 }
 
 func repaintImageFrame(view string, frame uint64) string {

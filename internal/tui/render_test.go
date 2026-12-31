@@ -20,6 +20,16 @@ func TestTerminalColorProfileForIsEnvOnly(t *testing.T) {
 		{name: "dumb tty", env: []string{"TERM=dumb"}, isTTY: true, want: colorprofile.NoTTY},
 		{name: "no TERM tty", env: []string{}, isTTY: true, want: colorprofile.NoTTY},
 		{name: "non-tty", env: []string{"TERM=xterm-kitty"}, isTTY: false, want: colorprofile.NoTTY},
+		{name: "non-tty NO_COLOR", env: []string{"TERM=xterm-kitty", "NO_COLOR=1"}, isTTY: false, want: colorprofile.NoTTY},
+		{name: "non-tty CLICOLOR", env: []string{"TERM=xterm-kitty", "CLICOLOR=1"}, isTTY: false, want: colorprofile.NoTTY},
+		{name: "non-tty CLICOLOR_FORCE kitty", env: []string{"TERM=xterm-kitty", "CLICOLOR_FORCE=1"}, isTTY: false, want: colorprofile.TrueColor},
+		{name: "non-tty CLICOLOR_FORCE kitty NO_COLOR", env: []string{"TERM=xterm-kitty", "CLICOLOR_FORCE=1", "NO_COLOR=1"}, isTTY: false, want: colorprofile.TrueColor},
+		{name: "non-tty CLICOLOR_FORCE 256color", env: []string{"TERM=xterm-256color", "CLICOLOR_FORCE=1"}, isTTY: false, want: colorprofile.ANSI256},
+		{name: "non-tty CLICOLOR_FORCE 256color NO_COLOR", env: []string{"TERM=xterm-256color", "CLICOLOR_FORCE=1", "NO_COLOR=1"}, isTTY: false, want: colorprofile.ANSI256},
+		{name: "non-tty CLICOLOR_FORCE dumb", env: []string{"TERM=dumb", "CLICOLOR_FORCE=1"}, isTTY: false, want: colorprofile.ANSI},
+		{name: "non-tty CLICOLOR_FORCE dumb NO_COLOR", env: []string{"TERM=dumb", "CLICOLOR_FORCE=1", "NO_COLOR=1"}, isTTY: false, want: colorprofile.ANSI},
+		{name: "non-tty CLICOLOR_FORCE disabled", env: []string{"TERM=xterm-kitty", "CLICOLOR_FORCE=0"}, isTTY: false, want: colorprofile.NoTTY},
+		{name: "tty CLICOLOR_FORCE NO_COLOR", env: []string{"TERM=xterm-kitty", "CLICOLOR_FORCE=1", "NO_COLOR=1"}, isTTY: true, want: colorprofile.ASCII},
 		{name: "NO_COLOR tty", env: []string{"TERM=xterm-kitty", "NO_COLOR=1"}, isTTY: true, want: colorprofile.ASCII},
 		{name: "COLORTERM truecolor", env: []string{"TERM=xterm", "COLORTERM=truecolor"}, isTTY: true, want: colorprofile.TrueColor},
 	}
@@ -43,5 +53,8 @@ func TestDetectTerminalColorProfileNonTTY(t *testing.T) {
 	}
 	if got := detectTerminalColorProfile(file, []string{"TERM=xterm-kitty", "TTY_FORCE=1"}); got != colorprofile.TrueColor {
 		t.Errorf("TTY_FORCE profile = %v, want TrueColor", got)
+	}
+	if got := detectTerminalColorProfile(file, []string{"TERM=xterm-kitty", "CLICOLOR_FORCE=1"}); got != colorprofile.TrueColor {
+		t.Errorf("CLICOLOR_FORCE non-TTY profile = %v, want TrueColor", got)
 	}
 }
