@@ -2,9 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -77,50 +77,185 @@ func helpByIDs(defs []helpBinding, ids ...string) []helpBinding {
 	return out
 }
 
-func helpModel(theme Theme, width int) help.Model {
-	m := help.New()
-	m.SetWidth(width)
-	m.ShortSeparator = glyphText(" • ")
-	m.Ellipsis = ellipsis()
-	m.Styles = help.Styles{
-		ShortKey:       theme.Chrome,
-		ShortDesc:      theme.Muted,
-		ShortSeparator: theme.Muted,
-		Ellipsis:       theme.Muted,
-		FullKey:        theme.Chrome,
-		FullDesc:       theme.Muted,
-		FullSeparator:  theme.Muted,
-	}
-	return m
+// stripButtonLabel is the button text for one strip entry: its key and
+// action, so a button always shows the shortcut it performs.
+func stripButtonLabel(def helpBinding) string {
+	return def.binding.Help().Key + " " + def.binding.Help().Desc
 }
 
-func shortHelpView(defs []helpBinding, width int, theme Theme) string {
-	var bindings []key.Binding
-	for _, def := range defs {
-		if def.short && def.binding.Enabled() {
-			bindings = append(bindings, def.binding)
-		}
+// visibleStripButtons selects the short, enabled bindings that fit in width
+// after prefix, in order. Rendering and hit-testing share it so the drawn
+// buttons and their hit areas cannot disagree.
+func visibleStripButtons(defs []helpBinding, width int, prefix string) ([]helpBinding, string, int) {
+	rendered := prefix
+	if rendered != "" && runewidth.StringWidth(rendered) > width {
+		rendered = runewidth.Truncate(rendered, max(width, 1), ellipsis())
 	}
-	if len(bindings) == 0 {
+	prefixWidth := 0
+	if rendered != "" {
+		prefixWidth = runewidth.StringWidth(rendered) + runewidth.StringWidth(glyphText("  ·  "))
+	}
+	var out []helpBinding
+	used := prefixWidth
+	for _, def := range defs {
+		if !def.short || !def.binding.Enabled() {
+			continue
+		}
+		w := buttonWidth(stripButtonLabel(def))
+		if len(out) > 0 && used+1+w > width {
+			break
+		}
+		if len(out) > 0 {
+			used++ // one column between buttons
+		}
+		out = append(out, def)
+		used += w
+	}
+	return out, rendered, prefixWidth
+}
+
+func renderStripButtons(buttons []helpBinding, theme Theme) string {
+	labels := make([]string, len(buttons))
+	for i, def := range buttons {
+		labels[i] = stripButtonLabel(def)
+	}
+	line, _ := renderButtons(labels, labels, -1, theme)
+	return line
+}
+
+// shortHelpView renders the shortcut strip as a row of filled buttons, one
+// per short binding, each labelled with its key and action.
+func shortHelpView(defs []helpBinding, width int, theme Theme) string {
+	buttons, _, _ := visibleStripButtons(defs, width, "")
+	if len(buttons) == 0 {
 		return ""
 	}
-	return helpModel(theme, width).ShortHelpView(bindings)
+	return renderStripButtons(buttons, theme)
 }
 
 func shortHelpWithPrefix(prefix string, defs []helpBinding, width int, theme Theme) string {
-	if prefix == "" {
-		return shortHelpView(defs, width, theme)
+	buttons, rendered, _ := visibleStripButtons(defs, width, prefix)
+	if len(buttons) == 0 {
+		return rendered
 	}
-	prefix = runewidth.Truncate(prefix, max(width, 1), ellipsis())
-	rest := width - runewidth.StringWidth(prefix) - 4
-	if rest <= 0 {
-		return prefix
+	if rendered == "" {
+		return renderStripButtons(buttons, theme)
 	}
-	strip := shortHelpView(defs, rest, theme)
-	if strip == "" {
-		return prefix
+	return rendered + glyphText("  ·  ") + renderStripButtons(buttons, theme)
+}
+
+// stripButtonHit reports which visible strip button x falls on.
+func stripButtonHit(x int, defs []helpBinding, width int, prefix string) (helpBinding, bool) {
+	buttons, _, prefixWidth := visibleStripButtons(defs, width, prefix)
+	cx := prefixWidth
+	for i, def := range buttons {
+		if i > 0 {
+			cx++
+		}
+		if x >= cx && x < cx+buttonWidth(stripButtonLabel(def)) {
+			return def, true
+		}
+		cx += buttonWidth(stripButtonLabel(def))
 	}
-	return prefix + glyphText("  ·  ") + strip
+	return helpBinding{}, false
+}
+
+// keyPressFromString builds the key press for a binding key string such as
+// "ctrl+s", "alt+b", "f5", "shift+tab", or a single rune, so a strip button
+// click performs exactly what pressing that key would.
+func keyPressFromString(s string) (tea.KeyPressMsg, bool) {
+	parts := strings.Split(s, "+")
+	var mod tea.KeyMod
+	for _, p := range parts[:len(parts)-1] {
+		switch strings.ToLower(p) {
+		case "ctrl":
+			mod |= tea.ModCtrl
+		case "alt":
+			mod |= tea.ModAlt
+		case "shift":
+			mod |= tea.ModShift
+		case "meta":
+			mod |= tea.ModMeta
+		default:
+			return tea.KeyPressMsg{}, false
+		}
+	}
+	base := parts[len(parts)-1]
+	msg := tea.KeyPressMsg{Mod: mod}
+	switch strings.ToLower(base) {
+	case "esc", "escape":
+		msg.Code = tea.KeyEsc
+	case "enter", "return":
+		msg.Code = tea.KeyEnter
+	case "tab":
+		msg.Code = tea.KeyTab
+	case "space":
+		msg.Code = tea.KeySpace
+	case "up":
+		msg.Code = tea.KeyUp
+	case "down":
+		msg.Code = tea.KeyDown
+	case "left":
+		msg.Code = tea.KeyLeft
+	case "right":
+		msg.Code = tea.KeyRight
+	case "home":
+		msg.Code = tea.KeyHome
+	case "end":
+		msg.Code = tea.KeyEnd
+	case "pgup", "pageup":
+		msg.Code = tea.KeyPgUp
+	case "pgdown", "pagedown":
+		msg.Code = tea.KeyPgDown
+	case "backspace":
+		msg.Code = tea.KeyBackspace
+	case "delete":
+		msg.Code = tea.KeyDelete
+	default:
+		if len(base) == 2 && (base[0] == 'f' || base[0] == 'F') {
+			if n, err := strconv.Atoi(base[1:]); err == nil {
+				switch n {
+				case 1:
+					msg.Code = tea.KeyF1
+				case 2:
+					msg.Code = tea.KeyF2
+				case 3:
+					msg.Code = tea.KeyF3
+				case 4:
+					msg.Code = tea.KeyF4
+				case 5:
+					msg.Code = tea.KeyF5
+				case 6:
+					msg.Code = tea.KeyF6
+				case 7:
+					msg.Code = tea.KeyF7
+				case 8:
+					msg.Code = tea.KeyF8
+				case 9:
+					msg.Code = tea.KeyF9
+				case 10:
+					msg.Code = tea.KeyF10
+				case 11:
+					msg.Code = tea.KeyF11
+				case 12:
+					msg.Code = tea.KeyF12
+				default:
+					return tea.KeyPressMsg{}, false
+				}
+				return msg, true
+			}
+		}
+		runes := []rune(base)
+		if len(runes) != 1 {
+			return tea.KeyPressMsg{}, false
+		}
+		msg.Code = runes[0]
+		if mod == 0 {
+			msg.Text = base
+		}
+		return msg, true
+	}
+	return msg, true
 }
 
 type helpOverlay struct {

@@ -41,6 +41,24 @@ func TestButtonHitAreasMatchDrawnExtents(t *testing.T) {
 	}
 }
 
+func TestButtonRowHitMatchesRenderButtons(t *testing.T) {
+	labels := []string{"Cancel", "Overwrite"}
+	_, areas := renderButtons(labels, []string{"cancel", "confirm"}, 0, testTheme())
+	for i, a := range areas {
+		for x := a.x; x < a.x+a.width; x++ {
+			if got, ok := buttonRowHit(x, labels); !ok || got != i {
+				t.Fatalf("buttonRowHit(%d) = %d,%v, want %d", x, got, ok, i)
+			}
+		}
+	}
+	if _, ok := buttonRowHit(areas[0].x+areas[0].width, labels); ok {
+		t.Fatal("gap between buttons should not hit")
+	}
+	if _, ok := buttonRowHit(-1, labels); ok {
+		t.Fatal("negative x should not hit")
+	}
+}
+
 func TestChoiceRowHitAreasMatchDrawnExtents(t *testing.T) {
 	theme := testTheme()
 	line, areas := renderChoiceRow("Type", []string{"Bar", "Line"}, 1, true, theme)
@@ -68,21 +86,29 @@ func TestChoiceRowHitAreasMatchDrawnExtents(t *testing.T) {
 
 func TestConfirmFocusKeys(t *testing.T) {
 	var c confirmFocus
-	if action, ok := c.handleKey("enter"); !ok || action != 0 {
-		t.Fatalf("default Enter should cancel, got %d,%v", action, ok)
+	if action, decided, ok := c.handleKey("enter"); !ok || !decided || action != 0 {
+		t.Fatalf("default Enter should cancel, got %d,%v,%v", action, decided, ok)
 	}
-	c.handleKey("tab")
-	if action, ok := c.handleKey("enter"); !ok || action != 1 {
-		t.Fatalf("Enter on confirm should confirm, got %d,%v", action, ok)
+	// Arrow keys move focus without deciding: the caller must keep the
+	// confirm open. Regression: movement was treated as a cancel.
+	if _, decided, ok := c.handleKey("right"); !ok || decided || c.focus != 1 {
+		t.Fatalf("right should focus confirm without deciding: focus=%d decided=%v ok=%v", c.focus, decided, ok)
+	}
+	if _, decided, ok := c.handleKey("left"); !ok || decided || c.focus != 0 {
+		t.Fatalf("left should focus cancel without deciding: focus=%d decided=%v ok=%v", c.focus, decided, ok)
+	}
+	c.handleKey("down")
+	if action, decided, ok := c.handleKey("enter"); !ok || !decided || action != 1 {
+		t.Fatalf("Enter on confirm should confirm, got %d,%v,%v", action, decided, ok)
 	}
 	var d confirmFocus
-	if action, ok := d.handleKey("y"); !ok || action != 1 {
-		t.Fatalf("y accelerator should confirm, got %d,%v", action, ok)
+	if action, decided, ok := d.handleKey("y"); !ok || !decided || action != 1 {
+		t.Fatalf("y accelerator should confirm, got %d,%v,%v", action, decided, ok)
 	}
-	if action, ok := d.handleKey("n"); !ok || action != 0 {
-		t.Fatalf("n accelerator should cancel, got %d,%v", action, ok)
+	if action, decided, ok := d.handleKey("n"); !ok || !decided || action != 0 {
+		t.Fatalf("n accelerator should cancel, got %d,%v,%v", action, decided, ok)
 	}
-	if _, ok := d.handleKey("x"); ok {
+	if _, _, ok := d.handleKey("x"); ok {
 		t.Fatal("unrelated key should be unhandled")
 	}
 }

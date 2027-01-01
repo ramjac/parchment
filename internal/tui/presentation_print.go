@@ -65,7 +65,7 @@ func (m *presentationModel) pdfPromptView() string {
 
 func (m *presentationModel) updatePDFPrompt(msg tea.KeyPressMsg) tea.Cmd {
 	if m.pdfPrompt == promptPDFOverwrite {
-		if action, handled := m.pdfConfirm.handleKey(msg.String()); handled {
+		if action, decided, _ := m.pdfConfirm.handleKey(msg.String()); decided {
 			if action == 1 {
 				path := m.pdfOverwritePath
 				m.pdfOverwritePath = ""

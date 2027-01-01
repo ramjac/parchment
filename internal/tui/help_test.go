@@ -59,6 +59,30 @@ func TestShortHelpIncludesF1AndShortBindings(t *testing.T) {
 	}
 }
 
+func TestKeyPressFromStringRoundTrips(t *testing.T) {
+	for _, s := range []string{
+		"ctrl+s", "ctrl+p", "ctrl+f", "ctrl+z", "ctrl+shift+e", "ctrl+shift+z",
+		"alt+b", "alt+1", "alt+enter", "f1", "f2", "f3", "f4", "f5", "f6",
+		"shift+tab", "shift+enter", "esc", "enter", "tab", "space",
+		"up", "down", "left", "right", "home", "end", "pgup", "pgdown",
+		"backspace", "delete", "a", "G", "?", "/", "{", "]",
+	} {
+		msg, ok := keyPressFromString(s)
+		if !ok {
+			t.Fatalf("keyPressFromString(%q) rejected", s)
+		}
+		if msg.String() != s {
+			t.Fatalf("keyPressFromString(%q).String() = %q", s, msg.String())
+		}
+	}
+	if _, ok := keyPressFromString("ctrl+"); ok {
+		t.Fatal("empty base key should be rejected")
+	}
+	if _, ok := keyPressFromString("f13"); ok {
+		t.Fatal("f13 should be rejected")
+	}
+}
+
 func TestNoteF1NeverInsertsAndClosesRestoringState(t *testing.T) {
 	h := newHarness(t, artifact.NoteKind)
 	h.typeText("ab")

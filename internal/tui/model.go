@@ -544,6 +544,38 @@ func (m *Model) handleHistoryChanged(msg historyChangedMsg) (tea.Model, tea.Cmd)
 }
 
 func (m *Model) handleMouse(msg mouseEvent) (tea.Model, tea.Cmd) {
+	if m.stage == stageRecovery && msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 6 {
+		if idx, ok := buttonRowHit(msg.X, []string{"Recover draft", "Discard draft", "Quit"}); ok {
+			m.recoveryFocus = idx
+			return m, m.updateRecoveryKey("enter")
+		}
+		return m, nil
+	}
+	if m.stage == stageNote && !m.pending && m.pdfPrompt == promptNone && !m.find.active && msg.Y == 1 && msg.Action == mousePress && msg.Button == mouseLeft {
+		defs, prefix := m.noteStripParts()
+		if def, ok := stripButtonHit(msg.X, defs, m.width, prefix); ok && len(def.binding.Keys()) > 0 {
+			if keyMsg, ok := keyPressFromString(def.binding.Keys()[0]); ok {
+				_, cmd := m.Update(keyMsg)
+				return m, cmd
+			}
+		}
+		return m, nil
+	}
+	if m.stage == stageNote && !m.pending && m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 4 {
+		labels := []string{"Export", "Cancel"}
+		if m.pdfPrompt == promptPDFOverwrite {
+			labels = []string{"Cancel", "Overwrite"}
+		}
+		if idx, ok := buttonRowHit(msg.X-2, labels); ok {
+			if m.pdfPrompt == promptPDFOverwrite {
+				m.pdfConfirm.focus = idx
+			} else {
+				m.pdfFocus = idx
+			}
+			return m, m.updateNotePDFPrompt(tea.KeyPressMsg{Code: tea.KeyEnter})
+		}
+		return m, nil
+	}
 	if m.stage == stageNote && !m.pending && m.pdfPrompt == promptNone && !m.find.active && msg.Y == 0 && msg.Action == mousePress && msg.Button == mouseLeft {
 		if wantEdit, ok := editPreviewTabHit(msg.X, m.width, "parchment  ·  "+sanitizeTerminalLine(m.path), !m.previewing); ok && wantEdit != !m.previewing {
 			if wantEdit {

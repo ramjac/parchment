@@ -261,7 +261,7 @@ func (m *spreadsheetModel) updateCharts(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return cmd
 	case chartDelete:
-		if action, handled := ui.deleteConfirm.handleKey(key); handled && action == 1 {
+		if action, decided, _ := ui.deleteConfirm.handleKey(key); decided && action == 1 {
 			ui.mode = chartClosed
 			id := m.selectedChart().ID
 			if m.editWorkbook(func(book *spreadsheet.Spreadsheet) error {
@@ -271,7 +271,7 @@ func (m *spreadsheetModel) updateCharts(msg tea.KeyPressMsg) tea.Cmd {
 				m.status = "Chart deleted; Ctrl+S saves workbook"
 				return m.syncAutosave()
 			}
-		} else if handled {
+		} else if decided {
 			ui.mode = chartClosed
 		}
 		return nil

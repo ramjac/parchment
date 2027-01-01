@@ -149,3 +149,43 @@ func TestPresentationPDFTwoUpFromEditorAndOverwrite(t *testing.T) {
 		t.Fatal("export changed or discarded unsaved edits")
 	}
 }
+
+func TestPresentationPDFOverwriteArrowsToggleButtons(t *testing.T) {
+	h := newHarness(t, artifact.PresentationKind)
+	deck := h.m.deck
+	output := filepath.Join(t.TempDir(), "slides.pdf")
+	if err := os.WriteFile(output, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openOverwrite := func() {
+		t.Helper()
+		h.send(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+		deck.pdfInput.SetValue(output)
+		h.key("enter")
+		if deck.pdfPrompt != promptPDFOverwrite {
+			t.Fatalf("missing overwrite confirmation, prompt=%v", deck.pdfPrompt)
+		}
+	}
+	openOverwrite()
+	h.send(tea.KeyPressMsg{Code: tea.KeyRight})
+	if deck.pdfPrompt != promptPDFOverwrite || deck.pdfConfirm.focus != 1 {
+		t.Fatalf("right should focus Overwrite and stay open: prompt=%v focus=%d", deck.pdfPrompt, deck.pdfConfirm.focus)
+	}
+	h.send(tea.KeyPressMsg{Code: tea.KeyLeft})
+	if deck.pdfPrompt != promptPDFOverwrite || deck.pdfConfirm.focus != 0 {
+		t.Fatalf("left should focus Cancel and stay open: prompt=%v focus=%d", deck.pdfPrompt, deck.pdfConfirm.focus)
+	}
+	h.key("enter")
+	if deck.pdfPrompt != promptNone {
+		t.Fatalf("Enter on Cancel should close prompt, got %v", deck.pdfPrompt)
+	}
+	if got, _ := os.ReadFile(output); string(got) != "existing" {
+		t.Fatalf("Cancel changed PDF: %q", got)
+	}
+	openOverwrite()
+	h.send(tea.KeyPressMsg{Code: tea.KeyRight})
+	h.key("enter")
+	if pdf, err := os.ReadFile(output); err != nil || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+		t.Fatalf("Enter on Overwrite should export: %v, %s", err, deck.errMessage)
+	}
+}

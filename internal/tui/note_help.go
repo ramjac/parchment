@@ -33,13 +33,21 @@ func (m *Model) noteBindings() (string, []helpBinding) {
 	return "Note Edit", noteEditBindings()
 }
 
-func (m *Model) noteStrip() string {
+func (m *Model) noteStripParts() ([]helpBinding, string) {
 	if m.previewing {
-		return shortHelpView(notePreviewBindings(), m.width, m.theme)
+		return notePreviewBindings(), ""
 	}
 	state := "Editing note"
 	if m.dirty() {
 		state += " • unsaved"
 	}
-	return shortHelpWithPrefix(state, noteEditBindings(), m.width, m.theme)
+	return noteEditBindings(), state
+}
+
+func (m *Model) noteStrip() string {
+	defs, prefix := m.noteStripParts()
+	if prefix == "" {
+		return shortHelpView(defs, m.width, m.theme)
+	}
+	return shortHelpWithPrefix(prefix, defs, m.width, m.theme)
 }

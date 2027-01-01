@@ -4,10 +4,10 @@ title: Verify terminal capability fallbacks and glyphs
 status: To Do
 assignee: []
 created_date: '2026-12-25T04:58:27Z'
-updated_date: '2026-12-31T23:19:49Z'
+updated_date: '2026-12-31T23:35:16Z'
 field_updated_at:
   status: '2026-12-31T23:19:49.112Z'
-  content: '2026-12-31T23:19:49.112Z'
+  content: '2026-12-31T23:35:16.718Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -62,11 +62,12 @@ Non-ASCII glyphs and terminal protocols need deliberate fallbacks across capable
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Audit non-ASCII glyphs in internal/tui (31 distinct, 227 occurrences); add internal/tui/glyphs.go central ASCII catalog keyed on terminalColorProfile==Ascii
-2. Apply glyphText/ellipsis/focus-marker at rendering boundaries: frame, activity, help, controls, tabs, status lines, headers, outlines, charts, spreadsheet grid, theme markdown prefixes, editor focus bar
-3. Reuse terminalColorProfile and termimg.DetectProtocol only: add Ghostty (Kitty graphics) and TMUX->ProtocolNone env guards, no terminal queries, no new dependencies
-4. Add tests for glyph mapping, Ascii frame/help/activity, theme ASCII prefixes, DetectProtocol ghostty/tmux; run go test and ./scripts/check.sh
-5. Record manual-check checklist in task notes (capable/basic/tmux) as human-verification item; leave AC3 unchecked until a human runs it
+Glyph fix (redo):
+1. Fix the fallback decision: asciiProfile() must cover NoTTY as well as Ascii, and glyph fallback must not be driven by NO_COLOR (color and glyph capability are separate). Add an injectable detection seam so tests exercise real env combinations instead of forcing TrueColor.
+2. Complete the audit: route every remaining raw non-ASCII chrome literal through the glyph catalog (help state lines, reader/status strings, tab help, saved/status text, editor toolbar labels, activity labels); add a test/grep guard so no new raw glyph literal lands outside the catalog.
+3. Add detection-matrix tests: TERM=xterm-256color, COLORTERM=truecolor, NO_COLOR=1, TERM=dumb and non-TTY each produce the expected glyph or ASCII output for frame, controls, help and theme prefixes.
+4. Do the manual check (AC3) on a capable terminal (Kitty/Ghostty/iTerm2), a basic terminal (TERM=xterm) and tmux, recording graphics, keyboard and color results on this task.
+5. Land after TASK-10 (glyph implementation); re-check acceptance criteria only with that evidence.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -79,6 +80,8 @@ Capability reuse: no terminal queries added. termimg.DetectProtocol gains env-on
 Manual check still needed by a human (AC3, left unchecked): 1) Capable terminal (Kitty/WezTerm/Ghostty/iTerm2, TrueColor): open a document with embedded image and a presentation slide; confirm graphics protocol, Shift+Enter/Alt+Enter, Ctrl+Shift+Z, truecolor chrome. 2) Basic terminal (TERM=xterm, 16 colors or TERM=dumb): confirm ASCII borders/markers, no tofu boxes, half-block or textual image fallback, keyboard navigation works. 3) tmux (TERM=tmux-256color, TMUX set): confirm half-block fallback (no Kitty escape garbage), ASCII/256-color presentation, first screen appears without waiting.
 
 Runner: checks pass, but Backlog refused Done; opening a draft PR and leaving the task In Progress. Review the open acceptance criteria.
+
+Diagnosis (2026-12-31): this task only added a passthrough fallback (glyphText is a no-op unless profile==Ascii) and added no glyphs; the fallback keyed solely on colorprofile.Ascii misses NoTTY and conflates NO_COLOR with glyph capability. Glyphs exist in code/goldens but may be transliterated away before display.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

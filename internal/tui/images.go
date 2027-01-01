@@ -183,6 +183,46 @@ func (m *imageModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.activity.succeed("Saved "+msg.img.Path()), m.closePrompt())
 	case tea.KeyPressMsg:
 		return m, m.updateKey(msg)
+	case mouseEvent:
+		if msg.Y == 1 && !m.pending && !m.helpState.open && msg.Action == mousePress && msg.Button == mouseLeft {
+			_, defs := m.imageBindings()
+			if def, ok := stripButtonHit(msg.X, defs, m.width, ""); ok && len(def.binding.Keys()) > 0 {
+				if keyMsg, ok := keyPressFromString(def.binding.Keys()[0]); ok {
+					_, cmd := m.Update(keyMsg)
+					return m, cmd
+				}
+			}
+			return m, nil
+		}
+		if msg.Action != mousePress || msg.Button != mouseLeft || m.pending || m.width < 40 || m.height < 10 {
+			return m, nil
+		}
+		lines := m.formLines()
+		if len(lines) == 0 || msg.Y != 3+len(lines) {
+			return m, nil
+		}
+		xOff := 2
+		if m.onButtons {
+			xOff += 2 // focus marker prefix drawn before the buttons
+		}
+		if m.prompt == imageConfirmSave || m.prompt == imageConfirmQuit {
+			labels := []string{"Cancel", "Replace"}
+			if m.prompt == imageConfirmQuit {
+				labels = []string{"Cancel", "Discard"}
+			}
+			if idx, ok := buttonRowHit(msg.X-xOff, labels); ok {
+				m.confirm.focus = idx
+				return m, m.updateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
+			return m, nil
+		}
+		if len(m.fields) > 0 {
+			if idx, ok := buttonRowHit(msg.X-xOff, []string{"Cancel", "Apply"}); ok {
+				m.onButtons, m.btnFocus = true, idx
+				return m, m.updateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
+		}
+		return m, nil
 	}
 	if len(m.fields) > 0 && !m.pending {
 		var cmd tea.Cmd
@@ -212,7 +252,7 @@ func (m *imageModel) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if m.prompt == imageConfirmSave || m.prompt == imageConfirmQuit {
-		if action, handled := m.confirm.handleKey(key); handled {
+		if action, decided, _ := m.confirm.handleKey(key); decided {
 			if action == 1 {
 				if m.prompt == imageConfirmQuit {
 					return m.quit()

@@ -110,7 +110,7 @@ func (s *documentsScreen) documentBindings() (string, []helpBinding) {
 	}
 }
 
-func (s *documentsScreen) documentStrip() string {
+func (s *documentsScreen) documentStripParts() ([]helpBinding, string) {
 	_, defs := s.documentBindings()
 	if !s.reading && !s.showChanges {
 		state := "Editing document"
@@ -122,12 +122,18 @@ func (s *documentsScreen) documentStrip() string {
 			tracking = "on"
 		}
 		state += "  ·  tracking " + tracking
-		return shortHelpWithPrefix(state, defs, s.width, s.theme)
+		return defs, state
 	}
-	if s.reading && !s.pagesMode {
-		if s.prompt != promptNone {
-			return "Enter export PDF  ·  Esc cancel"
-		}
+	return defs, ""
+}
+
+func (s *documentsScreen) documentStrip() string {
+	if s.reading && !s.pagesMode && s.prompt != promptNone {
+		return "Enter export PDF  ·  Esc cancel"
 	}
-	return shortHelpView(defs, s.width, s.theme)
+	defs, prefix := s.documentStripParts()
+	if prefix == "" {
+		return shortHelpView(defs, s.width, s.theme)
+	}
+	return shortHelpWithPrefix(prefix, defs, s.width, s.theme)
 }

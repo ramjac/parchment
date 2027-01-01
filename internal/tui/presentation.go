@@ -451,6 +451,31 @@ func (m *presentationModel) updatePresentation(message tea.Msg) (tea.Model, tea.
 		}
 		return m, cmd
 	case mouseEvent:
+		if msg.Y == 1 && !m.pending && m.pdfPrompt == promptNone && !m.find.active && msg.Action == mousePress && msg.Button == mouseLeft {
+			_, defs := m.presentationBindings()
+			if def, ok := stripButtonHit(msg.X, defs, m.width, ""); ok && len(def.binding.Keys()) > 0 {
+				if keyMsg, ok := keyPressFromString(def.binding.Keys()[0]); ok {
+					_, cmd := m.updatePresentation(keyMsg)
+					return m, cmd
+				}
+			}
+			return m, nil
+		}
+		if !m.pending && m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 4 {
+			labels := []string{"Export", "Cancel"}
+			if m.pdfPrompt == promptPDFOverwrite {
+				labels = []string{"Cancel", "Overwrite"}
+			}
+			if idx, ok := buttonRowHit(msg.X-2, labels); ok {
+				if m.pdfPrompt == promptPDFOverwrite {
+					m.pdfConfirm.focus = idx
+				} else {
+					m.pdfFocus = idx
+				}
+				return m, m.updatePDFPrompt(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
+			return m, nil
+		}
 		if msg.Y == 0 && !m.pending && m.pdfPrompt == promptNone && !m.find.active &&
 			m.embeddedEditor == nil && msg.Action == mousePress && msg.Button == mouseLeft {
 			if wantEdit, ok := editPreviewTabHit(msg.X, m.width, m.plainHeader(), m.editing); ok && wantEdit != m.editing {

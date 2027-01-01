@@ -1189,7 +1189,7 @@ func (s *documentsScreen) promptView() string {
 
 func (s *documentsScreen) updatePrompt(msg tea.KeyPressMsg) tea.Cmd {
 	if s.prompt == promptPDFOverwrite {
-		if action, handled := s.pdfConfirm.handleKey(msg.String()); handled {
+		if action, decided, _ := s.pdfConfirm.handleKey(msg.String()); decided {
 			if action == 1 {
 				path := s.pdfOverwritePath
 				s.pdfOverwritePath = ""

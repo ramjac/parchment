@@ -511,6 +511,38 @@ func (m *spreadsheetModel) update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.updateBrowseKey(msg)
 	case mouseEvent:
+		if msg.Y == 1 && !m.pending && !m.editing && m.pdfPrompt == promptNone && !m.find.active && m.charts.mode == chartClosed && msg.Action == mousePress && msg.Button == mouseLeft {
+			_, defs := m.spreadsheetBindings()
+			if def, ok := stripButtonHit(msg.X, defs, m.width, ""); ok && len(def.binding.Keys()) > 0 {
+				if keyMsg, ok := keyPressFromString(def.binding.Keys()[0]); ok {
+					_, cmd := m.Update(keyMsg)
+					return m, cmd
+				}
+			}
+			return m, nil
+		}
+		if !m.pending && m.pdfPrompt != promptNone && msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 5 {
+			labels := []string{"Export", "Cancel"}
+			if m.pdfPrompt == promptPDFOverwrite {
+				labels = []string{"Cancel", "Overwrite"}
+			}
+			if idx, ok := buttonRowHit(msg.X-2, labels); ok {
+				if m.pdfPrompt == promptPDFOverwrite {
+					m.pdfConfirm.focus = idx
+				} else {
+					m.pdfFocus = idx
+				}
+				return m, m.updatePDFPrompt(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
+			return m, nil
+		}
+		if !m.pending && m.charts.mode == chartDelete && msg.Action == mousePress && msg.Button == mouseLeft && msg.Y == 4 {
+			if idx, ok := buttonRowHit(msg.X-2, []string{"Cancel", "Delete chart"}); ok {
+				m.charts.deleteConfirm.focus = idx
+				return m, m.updateCharts(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
+			return m, nil
+		}
 		if m.charts.mode == chartClosed && !m.pending && m.pdfPrompt == promptNone && msg.Action == mousePress && msg.Button == mouseLeft {
 			if !m.editing && !m.find.active && m.showSheetTabs() && msg.Y == m.sheetTabRow() {
 				m.gridClicks.reset()

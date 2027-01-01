@@ -1,12 +1,12 @@
 ---
 id: TASK-5
 title: Add bottom sheet tabs to the spreadsheet grid
-status: To do
+status: Done
 assignee: []
 created_date: '2026-12-25T04:58:21Z'
-updated_date: '2026-12-31T23:12:23Z'
+updated_date: '2027-01-01T02:03:49Z'
 field_updated_at:
-  status: '2026-12-31T23:11:05.365Z'
+  status: '2027-01-01T02:03:49.287Z'
   content: '2026-12-31T23:12:23.045Z'
 labels: []
 milestone: m-0
@@ -44,6 +44,9 @@ workflow_history:
   - at: '2026-12-31T23:11:05Z'
     from: Todo
     status: To do
+  - at: '2027-01-01T02:03:49Z'
+    from: To do
+    status: Done
 ---
 
 ## Description

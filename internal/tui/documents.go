@@ -622,6 +622,48 @@ func (s *documentsScreen) updateDocument(message tea.Msg) tea.Cmd {
 		s.layoutEditor()
 		return cmd
 	case mouseEvent:
+		if msg.Y == 1 && !s.pending && s.prompt == promptNone && !s.showChanges && !s.find.active && s.choice == nil && msg.Action == mousePress && msg.Button == mouseLeft {
+			defs, prefix := s.documentStripParts()
+			if def, ok := stripButtonHit(msg.X, defs, s.width, prefix); ok && len(def.binding.Keys()) > 0 {
+				if keyMsg, ok := keyPressFromString(def.binding.Keys()[0]); ok {
+					return s.update(keyMsg)
+				}
+			}
+			return nil
+		}
+		if msg.Action == mousePress && msg.Button == mouseLeft && !s.pending && s.prompt == promptNone && !s.showChanges {
+			if msg.Y == 0 {
+				if wantEdit, ok := s.tabHit(msg.X, glyphText("parchment  ·  "+sanitizeTerminalLine(s.path))); ok && wantEdit != !s.reading {
+					return s.toggleTab()
+				}
+				return nil
+			}
+		}
+		if msg.Action == mousePress && msg.Button == mouseLeft && !s.pending && (s.prompt == promptPDF || s.prompt == promptPDFOverwrite) {
+			row, xOff := toolbarTop+s.toolbarRows()+2, 2
+			if s.reading {
+				row = 4
+				if s.wideReader() {
+					outlineWidth, _ := s.readerPaneWidths()
+					xOff = outlineWidth + 2
+				}
+			}
+			if msg.Y == row {
+				labels := []string{"Export", "Cancel"}
+				if s.prompt == promptPDFOverwrite {
+					labels = []string{"Cancel", "Overwrite"}
+				}
+				if idx, ok := buttonRowHit(msg.X-xOff, labels); ok {
+					if s.prompt == promptPDFOverwrite {
+						s.pdfConfirm.focus = idx
+					} else {
+						s.pdfFocus = idx
+					}
+					return s.updatePrompt(tea.KeyPressMsg{Code: tea.KeyEnter})
+				}
+				return nil
+			}
+		}
 		if s.reading && !s.pending && !s.showChanges {
 			return s.updateReaderMouse(msg)
 		}

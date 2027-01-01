@@ -413,10 +413,13 @@ proposed for change.
 
 ## Help and shortcuts
 
-- The shortcut strip below the header shows a few common actions, followed
-  by a help hint such as `F1 help`. The complete list belongs in the help
-  overlay; a strip too long to fit means some entries belong only there.
-  Each screen has one strip, in this position.
+- The shortcut strip below the header is a row of buttons, one per common
+  action, each labelled with its key and action (such as `[ Ctrl+S save ]`
+  and `[ F1 help ]`). Clicking a strip button performs exactly what pressing
+  its key would, through the same key handling. The complete list belongs in
+  the help overlay; a strip too long to fit means some entries belong only
+  there. Each screen has one strip, in this position. The Document editor's
+  toolbar below the strip is additional editor controls, not a second strip.
 - `F1` opens a help overlay in every view; `?` also opens it wherever it
   isn't typed text. The overlay groups every binding available in the current
   context into aligned columns, scrolls when needed, closes with `Esc` or the

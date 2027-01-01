@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -42,6 +43,27 @@ func (s *documentsScreen) withTabs(header string) string {
 		header = ansi.Truncate(header, max(s.width-ansi.StringWidth(tabs), 1), ellipsis())
 	}
 	return header + tabs
+}
+
+// tabHit reports whether x falls on a tab label in the header produced by
+// withTabs, and which tab it is. The separator between the header and the
+// labels is not a target; the first segment is the active tab.
+func (s *documentsScreen) tabHit(x int, header string) (wantEdit bool, ok bool) {
+	if s.width <= 0 {
+		return false, false
+	}
+	label := s.tabLabel()
+	separator := "  ·  "
+	start := ansi.StringWidth(header)
+	if start+ansi.StringWidth(separator)+ansi.StringWidth(label) > s.width {
+		start = max(s.width-ansi.StringWidth(separator)-ansi.StringWidth(label), 0)
+	}
+	rel := x - start - ansi.StringWidth(separator)
+	if rel < 0 || rel >= ansi.StringWidth(label) {
+		return false, false
+	}
+	first := strings.IndexByte(label, ' ')
+	return (rel <= first) != s.reading, true
 }
 
 // toggleTab switches between the Edit and Preview tabs, preserving editor

@@ -24,6 +24,23 @@ func hitAt(areas []hitRect, x, y int) (string, bool) {
 	return "", false
 }
 
+// buttonRowHit reports which button in a renderButtons row x falls on, using
+// the same layout renderButtons draws (padded labels, one column between
+// buttons), so hit-testing cannot disagree with what is drawn.
+func buttonRowHit(x int, labels []string) (int, bool) {
+	cx := 0
+	for i, label := range labels {
+		if i > 0 {
+			cx++
+		}
+		if x >= cx && x < cx+buttonWidth(label) {
+			return i, true
+		}
+		cx += buttonWidth(label)
+	}
+	return 0, false
+}
+
 func buttonText(label string) string { return "[ " + label + " ]" }
 
 func buttonWidth(label string) int { return runewidth.StringWidth(label) + 4 }
@@ -105,23 +122,26 @@ func (c *confirmFocus) move(delta int) {
 	c.focus = (c.focus + delta + 2) % 2
 }
 
-// handleKey returns (action, handled): action 0 cancels, 1 confirms.
-func (c *confirmFocus) handleKey(key string) (int, bool) {
+// handleKey returns (action, decided, handled): action 0 cancels, 1
+// confirms. Movement keys only move focus (decided is false), so callers
+// must not treat a handled key as a decision.
+func (c *confirmFocus) handleKey(key string) (int, bool, bool) {
 	switch key {
 	case "tab", "right", "down":
 		c.move(1)
+		return 0, false, true
 	case "shift+tab", "left", "up":
 		c.move(-1)
+		return 0, false, true
 	case "enter", "space", " ":
-		return c.focus, true
+		return c.focus, true, true
 	case "esc", "n", "N":
-		return 0, true
+		return 0, true, true
 	case "y", "Y":
-		return 1, true
+		return 1, true, true
 	default:
-		return 0, false
+		return 0, false, false
 	}
-	return 0, true
 }
 
 func (c *confirmFocus) reset() { c.focus = 0 }
